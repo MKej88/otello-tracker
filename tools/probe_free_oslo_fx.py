@@ -9,12 +9,16 @@ from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
 
 from oslo_calendar import closing_auction, is_oslo_bors_trading_day
 
 PAIRS = ("BRLNOK", "NOKBRL", "USDNOK", "NOKUSD", "USDBRL")
 MAX_BYTES = 524288
 ONE_MINUTE = timedelta(minutes=1)
+PILOT_START = date(2026, 11, 30)
+PILOT_END = date(2026, 12, 4)
+OSLO = ZoneInfo("Europe/Oslo")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -162,11 +166,59 @@ def report(provider, series, results, start, end):
     return best
 
 
+def pilot_date(now):
+    """Only five sessions; ignore early, stale or weekend scheduled runs."""
+    day = now.astimezone(OSLO).date()
+    if not PILOT_START <= day <= PILOT_END or not is_oslo_bors_trading_day(day):
+        return None
+    elapsed = now-closing_auction(day).astimezone(UTC)
+    return day if timedelta(minutes=38) <= elapsed <= timedelta(minutes=150) else None
+
+
+def close_benchmark(public, close):
+    """Accept only the matching published EXR reference, not a later spot."""
+    try:
+        movement = public["fx_movement"]
+        if utc(public["oslo_close_at"]) != close or movement.get("reference_source") != "EXCHANGERATE_DEV":
+            return None
+        observed = utc(movement["reference_at"])
+        if close-timedelta(minutes=5) <= observed <= close+timedelta(seconds=5):
+            return observed, price(movement["reference_rate"])
+    except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
+        pass
+    return None
+
+
+def compare_close_reference(series, close, benchmark):
+    if benchmark is None:
+        return {"close_comparison": "no_exr_reference"}
+    observed, rate = benchmark
+    # Compare with the minute containing the EXR timestamp, but never use
+    # a Biquote bar ending after close. Use only matched closed bar ends.
+    boundary = observed.replace(second=0, microsecond=0)
+    if observed != boundary:
+        boundary += ONE_MINUTE
+    boundary = min(boundary, close)
+    choices = candidates(series, boundary, boundary)
+    best = choices[0] if choices else None
+    return {"close_comparison": "approximate_same_minute" if best else "no_matching_bar",
+            "exr_reference_at": iso(observed),
+            "candidate_at": iso(best[1]) if best else None,
+            "candidate_method": best[2] if best else None,
+            "difference_pct": round(float((best[3]/rate-1)*100), 4) if best else None}
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--date", type=date.fromisoformat, required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--date", type=date.fromisoformat)
+    group.add_argument("--pilot", action="store_true")
+    parser.add_argument("--provider", choices=("biquote", "awesomeapi", "both"), default="both")
     args = parser.parse_args()
-    day = args.date
+    day = pilot_date(datetime.now(UTC)) if args.pilot else args.date
+    if day is None:
+        print("HOPPET OVER: utenfor avgrenset pilotperiode eller målevindu.")
+        return 0
     if not is_oslo_bors_trading_day(day):
         raise ValueError("not_trading_day")
     close = closing_auction(day).astimezone(UTC)
@@ -176,8 +228,10 @@ def main():
     # Public EXR comparison: only when the published close session and actual
     # observation are compatible; never compare Friday close with later spot.
     benchmark = None
+    reference = None
     try:
         public = get_json("https://otellotracker.com/api/market/bemobi-after-oslo")
+        reference = close_benchmark(public, close)
         movement = public["fx_movement"]
         if (utc(public["oslo_close_at"]) == close
                 and movement.get("latest_source") == "EXCHANGERATE_DEV"):
@@ -186,9 +240,16 @@ def main():
                 benchmark = (t, price(movement["latest_rate"]))
     except Exception:
         pass
-    for provider in ("biquote", "awesomeapi"):
+    providers = ("biquote",) if args.pilot else ("biquote", "awesomeapi") if args.provider == "both" else (args.provider,)
+    print(json.dumps({"session_date": day.isoformat(), "pilot": args.pilot}, sort_keys=True))
+    for provider in providers:
         series, results = probe(provider, start, close, day)
-        report(provider, series, results, start, close)
+        best_close = report(provider, series, results, start, close)
+        if provider == "biquote":
+            comparison = compare_close_reference(series, close, reference)
+            print(json.dumps({"provider": provider, "session_date": day.isoformat(),
+                              "close_candidate_available": best_close is not None,
+                              **comparison}, sort_keys=True))
         if benchmark is None:
             print(json.dumps({"provider": provider, "exr_comparison": "unavailable"}))
             continue
