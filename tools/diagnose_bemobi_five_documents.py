@@ -4,10 +4,13 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import hashlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -16,6 +19,7 @@ from reactivate_bemobi_translation_documents import d1_client, verify_stored_doc
 from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
+from pypdf import PdfReader
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
@@ -160,15 +164,125 @@ def pdf_shape(raw):
     }
 
 
+def _prefix(raw):
+    eof = raw.rfind(b"%%EOF")
+    if not raw.startswith(b"%PDF-") or eof < 0:
+        raise ValueError("Ugyldig PDF-struktur")
+    return raw[:eof+5]
+
+
+def _trailer_id_spans(prefix):
+    # Count only the two literal hex IDs in a conventional final trailer.
+    # Never infer that arbitrary differences elsewhere are harmless metadata.
+    trailer = prefix.rfind(b"trailer")
+    if trailer < 0:
+        return ()
+    match = re.search(rb"/ID\s*\[\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*\]",
+                      prefix[trailer:])
+    if not match:
+        return ()
+    return tuple((trailer+match.start(i), trailer+match.end(i)) for i in (1,2))
+
+
+def _pdf_content(raw):
+    reader = PdfReader(io.BytesIO(raw), strict=True)
+    if reader.is_encrypted or not 1 <= len(reader.pages) <= 10:
+        raise ValueError("Uventet dokumentstruktur")
+    texts, contents, geometry, annotations = [], [], [], []
+    for page in reader.pages:
+        texts.append(page.extract_text() or "")
+        stream = page.get_contents()
+        contents.append(hashlib.sha256(stream.get_data() if stream else b"").hexdigest())
+        geometry.append((tuple(str(v) for v in page.mediabox),
+                         tuple(str(v) for v in page.cropbox), int(page.rotation)))
+        annotations.append(len(page.get("/Annots", []) or []))
+    # Metadata values are compared only in memory; never publish them.
+    metadata = reader.metadata or {}
+    fields = {key: str(metadata.get(key, "")) for key in
+              ("/Title", "/Author", "/Subject", "/Creator", "/Producer",
+               "/CreationDate", "/ModDate", "/Keywords")}
+    root = reader.trailer["/Root"]
+    return {"texts": texts, "contents": contents, "geometry": geometry,
+            "annotations": annotations, "metadata": fields,
+            "metadata_keys": set(metadata.keys()),
+            "signature_or_form": any(key in root for key in ("/AcroForm", "/Perms"))}
+
+
+def _render_equal(left, right, pages):
+    # Optional independent visual check. The workflow has no credentials in this step.
+    binary = shutil.which("pdftoppm")
+    if not binary:
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            hashes = []
+            for index, raw in enumerate((left, right)):
+                pdf = base / f"{index}.pdf"
+                pdf.write_bytes(raw)
+                stem = base / f"render-{index}"
+                subprocess.run([binary, "-f", "1", "-l", str(pages), "-r", "96",
+                                "-scale-to", "1600", "-png", str(pdf), str(stem)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=30, check=True)
+                rendered = sorted(base.glob(f"render-{index}-*.png"))
+                if len(rendered) != pages:
+                    return None
+                hashes.append([hashlib.sha256(p.read_bytes()).hexdigest() for p in rendered])
+            return hashes[0] == hashes[1]
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def compare_pdf_sources(left, right, *, render=True):
+    """Read-only comparison. Matching text/visuals alone never authorizes normalization."""
+    a, b = _prefix(left), _prefix(right)
+    same_length = len(a) == len(b)
+    offsets = [i for i, (x, y) in enumerate(zip(a, b)) if x != y] if same_length else []
+    spans_a, spans_b = _trailer_id_spans(a), _trailer_id_spans(b)
+    id_only = bool(offsets and spans_a and spans_a == spans_b and
+                   all(any(lo <= i < hi for lo, hi in spans_a) for i in offsets))
+    # Compare full transport bodies under strict parser, not merely a repaired derivative.
+    result = {"prefix_length_equal": same_length,
+              "prefix_changed_bytes": len(offsets) if same_length else None,
+              "differences_only_in_trailer_id": id_only}
+    try:
+        x, y = _pdf_content(left), _pdf_content(right)
+        xt, yt = x["texts"], y["texts"]
+        result.update(
+            strict_parse=True,
+            pages_left=len(xt), pages_right=len(yt),
+            nonempty_text=any(t.strip() for t in xt) and any(t.strip() for t in yt),
+            page_text_equal=xt == yt,
+            values_missing_left_to_right=len(validate_preserved_values("\n".join(xt), "\n".join(yt))),
+            values_missing_right_to_left=len(validate_preserved_values("\n".join(yt), "\n".join(xt))),
+            decoded_page_streams_equal=x["contents"] == y["contents"],
+            page_geometry_equal=x["geometry"] == y["geometry"],
+            annotation_counts_equal=x["annotations"] == y["annotations"],
+            metadata_keys_equal=x["metadata_keys"] == y["metadata_keys"],
+            known_metadata_fields_changed=[key for key in x["metadata"]
+                                           if x["metadata"][key] != y["metadata"][key]],
+            signature_or_form=x["signature_or_form"] or y["signature_or_form"],
+        )
+        result["rendered_pages_equal"] = (
+            _render_equal(left, right, len(xt)) if render and len(xt) == len(yt) else None)
+    except Exception:
+        result["strict_parse"] = False
+    return result
+
+
 def diagnose(folder):
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     listings = {}
     for row in load_rows(folder):
         document_id = row["document_id"]
         observed = []
+        comparison_bodies = []
         def observe(index, raw):
             shape = pdf_shape(raw)
             observed.append(shape)
+            if document_id == 8624:
+                comparison_bodies.append(raw)
             print(json.dumps({"document_id": document_id, "route": index + 1, **shape}, sort_keys=True))
         try:
             local = folder / str(document_id)
@@ -195,6 +309,13 @@ def diagnose(folder):
             print(json.dumps({"document_id": document_id, "identical_pdf_prefix":
                 bool(observed[0]["prefix_sha256"] and
                      observed[0]["prefix_sha256"] == observed[1]["prefix_sha256"])}))
+        if len(comparison_bodies) == 2:
+            try:
+                comparison = compare_pdf_sources(*comparison_bodies)
+                print(json.dumps({"document_id": document_id, "source_comparison": comparison},
+                                 sort_keys=True))
+            except Exception:
+                print(json.dumps({"document_id": document_id, "source_comparison": "unavailable"}))
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 
