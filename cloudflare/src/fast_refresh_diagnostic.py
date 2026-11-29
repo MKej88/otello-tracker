@@ -384,6 +384,15 @@ def render_translation_diagnostics(record: dict | None, unresolved: list[dict], 
                     lines.append(f"- Verdikontroll dokument {_count(item.get('document_id'))}: "
                                  f"{_count(item.get('value_chunk_retries'))} nye delforsøk; "
                                  f"{_count(item.get('value_missing_count'))} manglende verdier")
+                if "protected_value_attempts" in item:
+                    lines.append(f"- Dokument {_count(item.get('document_id'))}: "
+                                 f"{_count(item.get('protected_value_attempts'))} forsøk med beskyttede tall; "
+                                 f"{_count(item.get('protected_value_recovered', 0))} godkjent")
+                kinds = item.get("value_missing_kinds")
+                if isinstance(kinds, dict):
+                    lines.append(f"- Manglende verdityper: valuta {_count(kinds.get('currency'))}, "
+                                 f"prosent {_count(kinds.get('percent'))}, dato {_count(kinds.get('date'))}, "
+                                 f"øvrige tall {_count(kinds.get('other'))}")
                 if "parts_total" in item:
                     lines.append(f"- Dokument {_count(item.get('document_id'))}: "
                                  f"{_count(item.get('parts_saved'))} nye verifiserte deler, "

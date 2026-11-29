@@ -262,6 +262,67 @@ def _split_for_value_recovery(chunk: str) -> tuple[str, str] | None:
     return left, right
 
 
+def _protected_value_input(chunk: str) -> tuple[str, list[str]]:
+    """Use ordered alphabetic markers so financial values never depend on AI arithmetic."""
+    if "ZXQVALUE" in chunk.upper():
+        raise ValueError("Dokumentet inneholder reserverte verdimarkører")
+    values: list[str] = []
+
+    def replace_value(match):
+        index = len(values)
+        values.append(match.group())
+        # Alphabetic, fixed-width index; no numeric values inside the markers.
+        return "ZXQVALUE" + "".join(chr(65 + index // 26**power % 26) for power in (3,2,1,0)) + "QXZ"
+
+    return _VALUE_RE.sub(replace_value, chunk), values
+
+
+def _restore_protected_values(response: str, values: list[str]) -> str | None:
+    expected = ["ZXQVALUE" + "".join(chr(65 + i // 26**power % 26) for power in (3,2,1,0)) + "QXZ"
+                for i in range(len(values))]
+    markers = re.findall(r"ZXQVALUE[A-Z]{4}QXZ", response)
+    if markers != expected:
+        return None
+    remainder = re.sub(r"ZXQVALUE[A-Z]{4}QXZ", "", response)
+    # Reject invented numbers or corrupted marker fragments.
+    if _VALUE_RE.search(remainder) or "ZXQVALUE" in remainder.upper() or "QXZ" in remainder.upper():
+        return None
+    mapping = dict(zip(expected, values, strict=True))
+    return re.sub(r"ZXQVALUE[A-Z]{4}QXZ", lambda m: mapping[m.group()], response)
+
+
+async def _translate_protected_values(provider, chunk: str) -> str | None:
+    if "ZXQVALUE" in chunk.upper():
+        return None
+    masked, values = _protected_value_input(chunk)
+    if not values:
+        return None
+    translated = await provider.complete(
+        _TRANSLATE_INSTRUCTION + "\nAlle ZXQVALUE...QXZ-markører representerer originalens tallverdier. "
+        "Behold hver markør nøyaktig én gang, i samme rekkefølge og samme sammenheng. "
+        "Behold tabellrader, ikke flytt verdier mellom rader. Ikke legg til tall. "
+        "Oversett teksten omkring markørene.", masked,
+    )
+    # Require the same value-marker groups on each numeric row. Reflow of
+    # purely textual lines is fine, but moving values across rows is not.
+    def row_markers(text: str) -> list[list[str]]:
+        return [markers for line in text.splitlines()
+                if (markers := re.findall(r"ZXQVALUE[A-Z]{4}QXZ", line))]
+
+    if row_markers(masked) != row_markers(translated):
+        return None
+    restored = _restore_protected_values(translated, values)
+    if restored is None or validate_preserved_values(chunk, restored):
+        return None
+    # Exact ordered occurrences, not only the previous set-based check.
+    def normalize(value: str) -> str:
+        return re.sub(r"\s+", "", value).casefold()
+
+    if [normalize(v) for v in _VALUE_RE.findall(chunk)] != [normalize(v) for v in _VALUE_RE.findall(restored)]:
+        return None
+    return restored
+
+
 async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
                                    *, depth: int = 0) -> str:
     # Keep the exact existing value-preservation policy. Retry the entire
@@ -279,6 +340,12 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
             chunk,
         )
         missing = validate_preserved_values(chunk, translated)
+    if missing and depth == 0:
+        trace["protected_value_attempts"] = trace.get("protected_value_attempts", 0) + 1
+        protected = await _translate_protected_values(provider, chunk)
+        if protected is not None:
+            trace["protected_value_recovered"] = trace.get("protected_value_recovered", 0) + 1
+            return protected
     if missing and depth < MAX_VALUE_SPLIT_DEPTH:
         parts = _split_for_value_recovery(chunk)
         if parts is not None:
@@ -291,6 +358,13 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
     if missing:
         trace["value_missing_count"] = len(missing)
         trace["value_failed_chunk"] = chunk_id
+        # Private structured trace: no literal numbers, original text or personal IDs in logs.
+        trace["value_missing_kinds"] = {
+            "currency": sum(v.startswith(("r$", "brl")) for v in missing),
+            "percent": sum(v.endswith("%") for v in missing),
+            "date": sum(bool(re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", v)) for v in missing),
+        }
+        trace["value_missing_kinds"]["other"] = len(missing) - sum(trace["value_missing_kinds"].values())
         raise ValuePreservationError(len(missing))
     return translated
 
