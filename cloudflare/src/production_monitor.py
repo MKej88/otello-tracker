@@ -209,10 +209,12 @@ def assess_production(*, now: datetime, jobs: list[dict], sources: list[dict],
             queue = translation.get('queue') or {}
             if status in {'partial', 'error', 'failed', 'skipped'}:
                 add('Norsk Bemobi-oversettelse', False,
-                    f"{queue.get('failed', '?')} feilet, {queue.get('overdue', '?')} forsinket; status {status}",
+                    f"{queue.get('failed', '?')} feilet, {queue.get('overdue', '?')} forsinket; "
+                    f"{queue.get('retry_pending', '?')} venter etter feil; status {status}",
                     'ingen feilede eller forsinkede dokumenter', state='ADVARSEL')
             elif status == 'ok':
-                add('Norsk Bemobi-oversettelse', True, 'ingen registrerte avvik',
+                add('Norsk Bemobi-oversettelse', True,
+                    f"ingen registrerte avvik; {queue.get('historical_pending', '?')} planlagt historisk",
                     'ingen feilede eller forsinkede dokumenter')
 
     # A controlled warning is still an observation, but no longer a fatal AVVIK.

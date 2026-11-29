@@ -145,3 +145,7 @@ Se:
 - `../docs/runbook.md`
 - `../docs/migration-history.md`
 - `../docs/cloudflare-paid-cost-guard.md`
+
+## Varsler for Bemobi-oversettelser
+
+Planlagt historisk kø (24 måneder) får 24 timer fra den dokumenterte køleggingen (`translation_backfill_queued_at`), ikke fra dokumentets publiseringsdato. Historiske dokumenter innen fristen uten registrert feil telles separat som `historical_pending`. Ugyldig eller fremtidig køtidsstempel gir ingen ekstra frist. Reelle ventende feil (`retry_pending`), feilede/oppbrukte forsøk, overskredet køfrist og behandling som står fast i mer enn seks timer varsles fortsatt. Ordinære dokumenter uten historikkmarkør beholder eksisterende frist. Ingen endring av køprioritering, forsøk eller verdikontroll.
