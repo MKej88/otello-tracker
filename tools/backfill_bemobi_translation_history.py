@@ -45,13 +45,16 @@ FROM source_documents WHERE {SCOPE}
 AND CASE WHEN json_valid(metadata_json) THEN
     (COALESCE(json_extract(metadata_json,'$.translation_backfill_policy'),'')<>
         CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
-             THEN 'padding-306-v1' ELSE 'padding-v1' END
+             THEN 'padding-306-v1'
+             WHEN id=8624 AND substr(published_at,1,10)='2026-11-13'
+             THEN 'padding-8624-v1' ELSE 'padding-v1' END
      OR COALESCE(json_extract(metadata_json,'$.translation_backfill_checked_at'),'') <
     strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')) ELSE 0 END
 -- The verified incident gets the next available slot, without bypassing SCOPE,
 -- defer policy or the bounded historical buffer.
 ORDER BY CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
-              THEN 0 ELSE 1 END, published_at DESC,id DESC LIMIT ?
+              THEN 0 WHEN id=8624 AND substr(published_at,1,10)='2026-11-13'
+              THEN 1 ELSE 2 END, published_at DESC,id DESC LIMIT ?
 """
 UPDATE = f"""
 UPDATE source_documents
@@ -65,7 +68,9 @@ UPDATE source_documents
 SET metadata_json=json_set(metadata_json,'$.translation_backfill_checked_at',
        strftime('%Y-%m-%dT%H:%M:%fZ','now'),'$.translation_backfill_policy',
        CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
-            THEN 'padding-306-v1' ELSE 'padding-v1' END)
+            THEN 'padding-306-v1'
+            WHEN id=8624 AND substr(published_at,1,10)='2026-11-13'
+            THEN 'padding-8624-v1' ELSE 'padding-v1' END)
 WHERE id=? AND url=? AND substr(published_at,1,10)=? AND {SCOPE}
 """
 
