@@ -96,3 +96,33 @@ def test_empty_mapping_content_stream_still_hashes_decoded_bytes():
     decoded = stream.get_data()
     assert decoded
     assert _pdf_content(raw)["contents"] == [hashlib.sha256(decoded).hexdigest()]
+
+
+def test_attribution_does_not_confuse_page_content_with_metadata():
+    import io
+    from pypdf import PdfWriter
+    from diagnose_bemobi_five_documents import byte_diff_attribution
+    from bemobi_document_translation import render_norwegian_pdf
+    from pypdf import PdfReader
+
+    original = render_norwegian_pdf("Tittel", "2026-11-13", "A companhia tem 123 ações.")
+    writer = PdfWriter()
+    writer.append_pages_from_reader(PdfReader(io.BytesIO(original)))
+    writer.add_metadata({"/CreationDate": "D:20261113000000Z"})
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    left = buffer.getvalue()
+    # pypdf serializes ":" as the legal PDF octal escape \072.
+    assert PdfReader(io.BytesIO(left)).metadata["/CreationDate"] == "D:20261113000000Z"
+    assert left.count(b"20261113000000Z") == 1
+    right = left.replace(b"20261113000000Z", b"20261114000000Z")
+    assert PdfReader(io.BytesIO(right)).metadata["/CreationDate"] == "D:20261114000000Z"
+    result = byte_diff_attribution(left, right)
+    assert result["available"]
+    assert result["counts"]["info_date"] == 1
+    assert result["only_literal_dates_and_trailer_ids"]
+    assert b"/Producer (pypdf)" in right
+    altered = right.replace(b"/Producer (pypdf)", b"/Producer (qypdf)", 1)
+    result = byte_diff_attribution(left, altered)
+    assert result["available"] and result["counts"]["info_other"] == 1
+    assert not result["only_literal_dates_and_trailer_ids"]

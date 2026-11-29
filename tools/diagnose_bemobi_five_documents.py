@@ -184,6 +184,94 @@ def _trailer_id_spans(prefix):
     return tuple((trailer+match.start(i), trailer+match.end(i)) for i in (1,2))
 
 
+def _object_regions(prefix):
+    """Locate parsed, uncompressed object boundaries; do not guess compressed offsets."""
+    reader = PdfReader(io.BytesIO(prefix+b"\n"), strict=True)
+    if reader.is_encrypted:
+        raise ValueError("Kryptert PDF")
+    root = reader.trailer["/Root"]
+    refs = {}
+    for container, key, role in ((reader.trailer, "/Info", "info"),
+                                 (root, "/Metadata", "xmp_metadata")):
+        if key in container:
+            ref = container.raw_get(key)
+            if hasattr(ref, "idnum") and hasattr(ref, "generation"):
+                refs[(ref.generation, ref.idnum)] = role
+    regions = []
+    for generation, entries in reader.xref.items():
+        for number, offset in entries.items():
+            if number and 0 < offset < len(prefix):
+                header = re.match(rb"\s*(\d+)\s+(\d+)\s+obj\b", prefix[offset:offset+80])
+                if header and (int(header[1]), int(header[2])) == (number, generation):
+                    regions.append((offset, generation, number, refs.get((generation, number), "other")))
+    regions.sort()
+    # End at the next object, but never classify its inter-object gap as metadata.
+    result = []
+    for i, (offset, generation, number, role) in enumerate(regions):
+        limit = regions[i+1][0] if i+1 < len(regions) else len(prefix)
+        end = prefix.rfind(b"endobj", offset, limit)
+        if end >= offset:
+            result.append((offset, end+6, generation, number, role))
+    return result
+
+
+def _date_spans(prefix, regions):
+    # Only literal or hex PDF creation/modification date values in the parsed Info object.
+    spans = []
+    for start, end, _, _, role in regions:
+        if role != "info":
+            continue
+        for match in re.finditer(
+            rb"/(?:CreationDate|ModDate)\s*(?:\((D(?::|\\072)[0-9TZtz+\-']{4,40})\)|<([0-9a-fA-F]{8,160})>)",
+            prefix[start:end],
+        ):
+            group = 1 if match[1] is not None else 2
+            spans.append((start+match.start(group), start+match.end(group)))
+    return spans
+
+
+def byte_diff_attribution(left, right):
+    """Attribute every differing byte, without logging document content or metadata values."""
+    a, b = _prefix(left), _prefix(right)
+    if len(a) != len(b) or len(a) > 2*1024*1024:
+        return {"available": False}
+    ra, rb = _object_regions(a), _object_regions(b)
+    if ra != rb:
+        return {"available": False, "same_object_layout": False}
+    date_a, date_b = _date_spans(a, ra), _date_spans(b, rb)
+    ids_a, ids_b = _trailer_id_spans(a), _trailer_id_spans(b)
+    counts = {"info_date": 0, "trailer_id": 0, "info_other": 0,
+              "xmp_metadata": 0, "other_object": 0, "outside_objects": 0}
+    object_counts = {}
+    first = last = None
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x == y:
+            continue
+        first = i if first is None else first
+        last = i
+        if date_a == date_b and any(lo <= i < hi for lo, hi in date_a):
+            counts["info_date"] += 1
+            continue
+        if ids_a == ids_b and any(lo <= i < hi for lo, hi in ids_a):
+            counts["trailer_id"] += 1
+            continue
+        region = next((item for item in ra if item[0] <= i < item[1]), None)
+        if region is None:
+            counts["outside_objects"] += 1
+            continue
+        role = {"info": "info_other", "xmp_metadata": "xmp_metadata"}.get(region[4], "other_object")
+        counts[role] += 1
+        key = (region[2], region[3], role)
+        object_counts[key] = object_counts.get(key, 0)+1
+    total = sum(counts.values())
+    return {"available": True, "same_object_layout": True, "changed_bytes": total,
+            "first_changed_offset": first, "last_changed_offset": last,
+            "counts": counts,
+            "affected_objects": [{"generation": g, "object": n, "role": role, "bytes": count}
+                                 for (g,n,role),count in sorted(object_counts.items())][:30],
+            "only_literal_dates_and_trailer_ids": bool(total and total == counts["info_date"]+counts["trailer_id"])}
+
+
 def _pdf_content(raw):
     reader = PdfReader(io.BytesIO(raw), strict=True)
     if reader.is_encrypted or not 1 <= len(reader.pages) <= 10:
@@ -264,6 +352,10 @@ def compare_pdf_sources(left, right, *, render=True):
                                            if x["metadata"][key] != y["metadata"][key]],
             signature_or_form=x["signature_or_form"] or y["signature_or_form"],
         )
+        try:
+            result["byte_attribution"] = byte_diff_attribution(left, right)
+        except Exception:
+            result["byte_attribution"] = {"available": False}
         result["rendered_pages_equal"] = (
             _render_equal(left, right, len(xt)) if render and len(xt) == len(yt) else None)
     except Exception:
