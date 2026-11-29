@@ -220,14 +220,14 @@ class Default(WorkerEntrypoint):
         # Independent deadline check: never depend on GitHub's cron or the
         # outcome of the fast writer. Only the morning ticks do any work.
         if cron == FAST_REFRESH_CRON:
-            from nightly_diagnostic_watchdog import watchdog_due, run_watchdog
-            if watchdog_due(now):
-                try:
+            try:
+                from nightly_diagnostic_watchdog import watchdog_due, run_watchdog
+                if watchdog_due(now):
                     watchdog = await run_watchdog(bindings, now=now)
                     print("Nightly diagnostic watchdog: " + json.dumps(watchdog, ensure_ascii=False))
-                except Exception as exc:
-                    # A diagnostic outage must not interrupt market-data ingestion.
-                    print("Nightly diagnostic watchdog failed: " + type(exc).__name__)
+            except Exception as exc:
+                # A diagnostic outage, including an import error, must not interrupt ingestion.
+                print("Nightly diagnostic watchdog failed: " + type(exc).__name__)
         result = await run_scheduled(
             bindings.DB,
             cron=cron,

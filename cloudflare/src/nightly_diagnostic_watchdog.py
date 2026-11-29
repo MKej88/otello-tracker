@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from bounded_response import read_response_text
-from repository import D1WriteRepository
 
 ISSUE_URL = "https://api.github.com/repos/MKej88/otello-tracker/issues/164"
 STATE_PREFIX = "nightly_diagnostic_watchdog_v1:"
@@ -119,7 +118,11 @@ async def run_watchdog(env, *, now: datetime, repository=None, reader=read_issue
                        notifier=send_alert) -> dict:
     if not watchdog_due(now):
         return {"status": "skipped", "reason": "not_due"}
-    repo = repository if repository is not None else D1WriteRepository(env.DB)
+    if repository is None:
+        from repository import D1WriteRepository
+
+        repository = D1WriteRepository(env.DB)
+    repo = repository
     day = target_date(now)
     key = STATE_PREFIX + day
     # The second morning tick can recover from a missed first tick. A claimed
