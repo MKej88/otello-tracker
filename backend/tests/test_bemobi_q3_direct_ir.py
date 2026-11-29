@@ -55,6 +55,10 @@ class IssuerRepository:
         raise AssertionError(sql)
 
     async def all(self, sql, parameters=()):
+        if "FROM source_documents sd JOIN sources s" in sql:
+            assert parameters == ("BEMOBI_IR_FILING_PDF",)
+            # This fixture has not processed any IR translations yet.
+            return []
         assert "FROM company_news" in sql
         # CVM has not published the new IPE/ITR ZIP yet.
         return []
@@ -195,6 +199,9 @@ def test_issuer_release_ingests_q3_even_when_cvm_has_no_new_document(monkeypatch
     assert len(news) == 1
     assert news[0]["category"] == "RESULTS"
     assert news[0]["url"] == RELEASE_URL
+    assert news[0]["translation_status"] == "UNQUEUED"
+    assert news[0]["translated_pdf_url"] is None
+    assert news[0]["summary"] is None
 
 
 class ExistingQ3MarginRepository(IssuerRepository):
