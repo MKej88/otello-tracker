@@ -3,6 +3,7 @@ import { usePollingResource } from "./usePollingResource";
 import { formatDate, formatDateTime } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { fastRefreshIssue, type SecondaryWarning } from "./fastRefreshQuality";
+import { osloFxExplanation, snapshotStatusLabel, snapshotReasonLabel } from "./dataQualityMessages";
 import "./data-quality.css";
 
 const REFRESH_MS = 60_000;
@@ -143,21 +144,6 @@ const AFFECTED_AREAS: Record<string, string> = {
   result_release: "Bemobi og NAV",
   consensus: "Konsensus",
   xp_preview: "Konsensus",
-};
-
-const OSLO_FX_REASONS: Record<string, string> = {
-  missing_oslo_close_fx_reference: "Godkjent valutakurs nær Oslo-stenging mangler.",
-  invalid_oslo_close_fx_reference: "Lagret referansekurs oppfylte ikke kontrollene.",
-  missing_fx_after_oslo_close: "Det finnes ingen nyere godkjent EXR-kurs etter Oslo-stenging.",
-  invalid_latest_fx: "Nyeste EXR-kurs kunne ikke valideres.",
-  observation_not_near_oslo_close: "Valutakursens tidsstempel var utenfor det tillatte intervallet før børsslutt.",
-  capture_not_recorded: "Ingen referanseinnhenting er registrert for denne børsslutten.",
-  awaiting_closer_reference: "En eldre kandidat ble lagret, men ingen gyldig referanse ble etablert.",
-  upstream_error: "Valutaleverandøren svarte med en HTTP-feil.",
-  provider_error: "Forespørselen til valutaleverandøren feilet eller svaret ble avvist.",
-  missing_sanity_reference: "Norges Bank-referanse manglet for rimelighetskontroll.",
-  deviation_from_official_rate: "Kursen avvek for mye fra Norges Bank-referansen.",
-  fx_disabled_or_not_approved: "EXR-innhentingen er deaktivert eller ikke godkjent.",
 };
 
 const CRITICAL_INPUTS = [
@@ -385,7 +371,7 @@ export default function DataQualityPage() {
         id: "dashboard-quality",
         title: "NAV-data har et aktivt kvalitetsavvik",
         state: normalizeStatus(currentQuality.status),
-        detail: reasons.join(" ") || "Dashboardkvaliteten er ikke godkjent som OK.",
+        detail: reasons.join(" ") || "Datakvaliteten for NAV er ikke godkjent.",
         checkedAt: runtime?.checked_at,
         affects: "NAV og Oversikt",
       });
@@ -419,18 +405,13 @@ export default function DataQualityPage() {
 
     const osloFx = runtime?.oslo_close_fx;
     if (osloFx?.status === "DEGRADED") {
-      const code = osloFx.reason === "missing_fx_after_oslo_close"
-        ? osloFx.reason
-        : osloFx.capture_reason && osloFx.capture_reason !== "already_captured"
-          ? osloFx.capture_reason
-          : osloFx.reason ?? "unknown";
       next.push({
         id: "brlnok-oslo-close",
-        title: "BRL/NOK ved Oslo-slutt mangler",
+        title: "BRL/NOK ved børsstenging i Oslo mangler",
         state: "DEGRADED",
-        detail: `Feilkode: ${code}. ${OSLO_FX_REASONS[code] ?? "Nødvendig kursgrunnlag er ikke tilgjengelig."}${osloFx.capture_error_type ? ` Feiltype: ${osloFx.capture_error_type}.` : ""}${osloFx.capture_observed_at ? ` Sist avvist observasjon: ${formatDateTime(osloFx.capture_observed_at)}.` : ""} Systemet beregner ikke en usikker valutaeffekt.`,
+        detail: osloFxExplanation(osloFx),
         checkedAt: osloFx.capture_checked_at ?? runtime?.checked_at,
-        affects: "Bemobi etter Oslo-slutt og samlet OTEC-effekt",
+        affects: "Bemobi etter børsstenging og samlet effekt på Otello",
       });
     }
 
@@ -439,7 +420,7 @@ export default function DataQualityPage() {
         id: "runtime-api",
         title: "Kunne ikke oppdatere driftsstatus",
         state: "DEGRADED",
-        detail: "Viser siste gode driftsstatus fordi siste API-oppdatering feilet.",
+        detail: "Viser siste gode driftsstatus fordi siste oppdatering feilet.",
         checkedAt: runtime?.checked_at,
         affects: "Datakvalitet",
       });
@@ -449,7 +430,7 @@ export default function DataQualityPage() {
         id: "source-api",
         title: "Kunne ikke oppdatere kildestatus",
         state: "DEGRADED",
-        detail: "Viser siste gode kildestatus fordi siste API-oppdatering feilet.",
+        detail: "Viser siste gode kildestatus fordi siste oppdatering feilet.",
         checkedAt: sources?.checked_at,
         affects: "Datakvalitet",
       });
@@ -475,7 +456,7 @@ export default function DataQualityPage() {
   const reportSteps: Array<{ label: string; state: PipelineState }> = [
     { label: "NewsWeb", state: pipeline.newsweb_processed ? "OK" : "VENTER" },
     { label: "PDF hentet", state: pipeline.pdf_downloaded ? "OK" : "VENTER" },
-    { label: "R2 arkivert", state: pipeline.r2_archived ? "OK" : "VENTER" },
+    { label: "Dokument arkivert", state: pipeline.r2_archived ? "OK" : "VENTER" },
     {
       label: "Validering",
       state: validationFailed ? "FEIL" : pipeline.parsed ? "OK" : reportState === "WAITING" ? "KJØRER" : "VENTER",
@@ -552,13 +533,13 @@ export default function DataQualityPage() {
       <section className="card cardStandard qualityCriticalCard">
         <div className="cardHeader">
           <div>
-            <span className="label">KRITISKE NAV-INPUTS</span>
+            <span className="label">KRITISKE GRUNNLAGSDATA FOR NAV</span>
             <h2>Dataene som faktisk driver verdsettelsen</h2>
           </div>
         </div>
         <div className="qualityCriticalTable">
           <div className="qualityCriticalHead" aria-hidden="true">
-            <span>Input</span><span>Kilde</span><span>Datadato</span><span>Status</span>
+            <span>Grunnlagsdata</span><span>Kilde</span><span>Datadato</span><span>Status</span>
           </div>
           {CRITICAL_INPUTS.map((definition) => {
             const item = sourceMap.get(definition.key);
@@ -605,9 +586,9 @@ export default function DataQualityPage() {
                 </summary>
                 <div className="qualitySourceDetail">
                   <span><b>Brukes av</b>{AFFECTED_AREAS[item.key] ?? "Supplerende investorinformasjon"}</span>
-                  <span><b>Siste gode hent</b>{formatDateTime(item.last_good_at)}</span>
+                  <span><b>Siste vellykkede innhenting</b>{formatDateTime(item.last_good_at)}</span>
                   <span><b>Detalj</b>{item.detail ?? "Ingen ekstra merknad."}</span>
-                  {item.uses_last_good && <span><b>Fallback</b>Siste gode data er beholdt.</span>}
+                  {item.uses_last_good && <span><b>Reservegrunnlag</b>Siste gode data er beholdt.</span>}
                   {item.url && <a href={item.url} target="_blank" rel="noreferrer">Åpne kilde ↗</a>}
                 </div>
               </details>
@@ -635,16 +616,16 @@ export default function DataQualityPage() {
             <div className="qualityReportSummary">
               <span><b>Periode</b>{report.source_period ?? "–"}</span>
               <span><b>Rapportdato</b>{formatDate(report.report_date)}</span>
-              <span><b>Parser</b>{report.parser_version ?? "–"}</span>
+              <span><b>Innlesingsversjon</b>{report.parser_version ?? "–"}</span>
               {report.source_url && <a href={report.source_url} target="_blank" rel="noreferrer">Kilde-PDF ↗</a>}
             </div>
             <details className="qualityReportDetails" open={reportNeedsAttention}>
-              <summary>{reportNeedsAttention ? "Rapportinnlesingen krever oppmerksomhet" : "Vis rapportpipeline"}</summary>
+              <summary>{reportNeedsAttention ? "Rapportinnlesingen krever oppmerksomhet" : "Vis trinn i rapportinnlesingen"}</summary>
               <div className="qualityPipeline">
                 {reportSteps.map((step) => <PipelineStep key={step.label} {...step} />)}
               </div>
               {validationFailed && (
-                <p className="qualityAlert">Rapporten er stoppet av fail-closed-kontrollen. {report.validation?.issue_count ?? 0} valideringsavvik er registrert.</p>
+                <p className="qualityAlert">Rapportinnlesingen er stoppet fordi kvalitetskontrollen ikke ble bestått. {report.validation?.issue_count ?? 0} valideringsavvik er registrert.</p>
               )}
             </details>
           </>
@@ -655,10 +636,10 @@ export default function DataQualityPage() {
         <summary>
           <span>
             <span className="label">TEKNISK DIAGNOSTIKK</span>
-            <h2>Oppdateringsjobber, cache og preflight</h2>
+            <h2>Oppdateringsjobber, mellomlagring og forhåndskontroll</h2>
           </span>
           <span className="qualityDiagnosticsSummary">
-            Full refresh {nightlyLabel} · Fast refresh {statusLabel(runtime?.fast_refresh?.status)} · Cache {snapshot?.cache_status ?? "UKJENT"}
+            Nattoppdatering {nightlyLabel} · Løpende oppdatering {statusLabel(runtime?.fast_refresh?.status)} · Mellomlagring {snapshotStatusLabel(snapshot?.cache_status)}
           </span>
         </summary>
         <div className="qualityDiagnosticsBody">
@@ -680,9 +661,9 @@ export default function DataQualityPage() {
               <small>{formatDateTime(runtime?.fast_refresh?.finished_at ?? runtime?.fast_refresh?.started_at)}</small>
             </div>
             <div>
-              <span>Førsteside-cache</span>
-              <strong>{snapshot?.cache_status ?? "UKJENT"}</strong>
-              <small>{snapshot?.age_seconds == null ? snapshot?.reason ?? "–" : `${Math.round(snapshot.age_seconds / 60)} min gammel`}</small>
+              <span>Mellomlagret førsteside</span>
+              <strong>{snapshotStatusLabel(snapshot?.cache_status)}</strong>
+              <small>{snapshot?.age_seconds == null ? snapshotReasonLabel(snapshot?.reason) : `${Math.round(snapshot.age_seconds / 60)} min gammel`}</small>
             </div>
             <div>
               <span>Valuta</span>
@@ -690,7 +671,7 @@ export default function DataQualityPage() {
               <small>Siste felles dato {formatDate(runtime?.fx?.latest_common_date)}</small>
             </div>
             <div>
-              <span>Dashboardkvalitet</span>
+              <span>NAV-datakvalitet</span>
               <strong>{statusLabel(currentQuality?.status)}</strong>
               <small>{currentQuality?.as_of_date ? `Datadato ${formatDate(currentQuality.as_of_date)}` : "–"}</small>
               {currentQuality?.model_information?.map((info) => <small key={info}>Modellinformasjon: {info}</small>)}
@@ -699,7 +680,7 @@ export default function DataQualityPage() {
 
           {nightly?.preflight && (
             <div className="qualityPreflight">
-              <h3>Preflight</h3>
+              <h3>Forhåndskontroll</h3>
               <p>
                 {countLabel(nightly.preflight.blocker_count ?? 0, "blokkering", "blokkeringer")} · {countLabel(nightly.preflight.warning_count ?? 0, "advarsel", "advarsler")}.
                 {nightly.preflight.ready
