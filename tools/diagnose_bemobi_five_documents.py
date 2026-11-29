@@ -222,7 +222,7 @@ def _date_spans(prefix, regions):
         if role != "info":
             continue
         for match in re.finditer(
-            rb"/(?:CreationDate|ModDate)\s*(?:\((D:[0-9TZtz+\-']{4,40})\)|<([0-9a-fA-F]{8,160})>)",
+            rb"/(?:CreationDate|ModDate)\s*(?:\((D(?::|\\072)[0-9TZtz+\-']{4,40})\)|<([0-9a-fA-F]{8,160})>)",
             prefix[start:end],
         ):
             group = 1 if match[1] is not None else 2

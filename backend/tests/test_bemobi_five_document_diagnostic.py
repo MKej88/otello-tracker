@@ -112,14 +112,17 @@ def test_attribution_does_not_confuse_page_content_with_metadata():
     buffer = io.BytesIO()
     writer.write(buffer)
     left = buffer.getvalue()
-    assert b"D:20261113000000Z" in left
-    right = left.replace(b"D:20261113000000Z", b"D:20261114000000Z")
+    # pypdf serializes ":" as the legal PDF octal escape \072.
+    assert PdfReader(io.BytesIO(left)).metadata["/CreationDate"] == "D:20261113000000Z"
+    assert left.count(b"20261113000000Z") == 1
+    right = left.replace(b"20261113000000Z", b"20261114000000Z")
+    assert PdfReader(io.BytesIO(right)).metadata["/CreationDate"] == "D:20261114000000Z"
     result = byte_diff_attribution(left, right)
     assert result["available"]
     assert result["counts"]["info_date"] == 1
     assert result["only_literal_dates_and_trailer_ids"]
-    altered = right.replace(b"123", b"999", 1)
-    # Content bytes may be encoded by the renderer; only assert when changed.
-    if altered != right:
-        result = byte_diff_attribution(left, altered)
-        assert not result["available"] or not result["only_literal_dates_and_trailer_ids"]
+    assert b"/Producer (pypdf)" in right
+    altered = right.replace(b"/Producer (pypdf)", b"/Producer (qypdf)", 1)
+    result = byte_diff_attribution(left, altered)
+    assert result["available"] and result["counts"]["info_other"] == 1
+    assert not result["only_literal_dates_and_trailer_ids"]
