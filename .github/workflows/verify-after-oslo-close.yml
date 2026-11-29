@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/verify-after-oslo-close.yml
       - tools/verify_after_oslo_close.py
+      - tools/probe_free_oslo_fx.py
+      - tools/tests/test_probe_free_oslo_fx.py
       - tools/tests/test_verify_after_oslo_close.py
       - cloudflare/src/bemobi_after_oslo.py
       - cloudflare/src/scheduled.py
@@ -18,6 +20,8 @@ on:
     paths:
       - .github/workflows/verify-after-oslo-close.yml
       - tools/diagnose_oslo_close_fx.py
+      - tools/probe_free_oslo_fx.py
+      - tools/tests/test_probe_free_oslo_fx.py
       - cloudflare/src/after_oslo_fx.py
   schedule:
     # 17:15 Oslo time, summer and winter UTC alternatives.
@@ -46,6 +50,7 @@ jobs:
         run: |
           PYTHONPATH=cloudflare/src python -m unittest discover -s cloudflare/tests -p test_after_oslo_close_refresh.py
           PYTHONPATH=cloudflare/src:tools python -m unittest discover -s tools/tests -p test_verify_after_oslo_close.py
+          PYTHONPATH=cloudflare/src:tools python -m unittest discover -s tools/tests -p test_probe_free_oslo_fx.py
 
   verify:
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
@@ -76,3 +81,18 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME || 'otello-nav' }}
         run: python tools/diagnose_oslo_close_fx.py
+
+  probe_free_fx:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Gratis historisk valutakontroll – kun lesing
+        env:
+          PYTHONPATH: cloudflare/src:tools
+        run: python3 tools/probe_free_oslo_fx.py --date 2026-11-27
