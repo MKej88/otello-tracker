@@ -1,0 +1,65 @@
+name: "27 – Bemobi – ett nytt forsøk for CVM-dokument 292"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - tools/retry_bemobi_cvm_292.py
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/bemobi-cvm-292-retry.yml
+      - tools/retry_bemobi_cvm_292.py
+      - backend/tests/test_bemobi_292_retry.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bemobi-292-retry-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
+      - run: python3 -m pytest -q backend/tests/test_bemobi_292_retry.py
+  recover:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
+      - name: Les kun den avgrensede feilraden
+        env:
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 tools/retry_bemobi_cvm_292.py collect "$RUNNER_TEMP/bemobi-292-retry"
+      - name: Verifiser offisiell CVM-original uten tilganger
+        run: python3 tools/retry_bemobi_cvm_292.py verify "$RUNNER_TEMP/bemobi-292-retry"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "22"
+      - run: npm ci --prefix cloudflare --no-audit --no-fund
+      - name: Verifiser lagret original og gi ett nytt forsøk
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
+        run: python3 tools/retry_bemobi_cvm_292.py recover "$RUNNER_TEMP/bemobi-292-retry"
