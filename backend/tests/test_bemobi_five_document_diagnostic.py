@@ -3,11 +3,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from diagnose_bemobi_five_documents import IDS, SQL, classify_error, source_metrics, pdf_shape
+from diagnose_bemobi_five_documents import IDS, PDF_PROBE_IDS, SQL, classify_error, source_metrics, pdf_shape
 
 
 def test_fixed_scope_and_redaction():
-    assert IDS == (7538, 7537, 5282, 1475, 292, 306)
+    assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624)
+    assert PDF_PROBE_IDS == {306, 8624}
     assert SQL.lstrip().startswith("SELECT")
     assert classify_error("translation:ValueError: Dokumentet overskrider sikker behandlingsgrense") == {"reason": "max_document_chunks"}
     assert classify_error("value_validation:ValuePreservationError: verdikontroll feilet (8 mangler) secret") == {"reason": "missing_values", "missing_count": 8}
