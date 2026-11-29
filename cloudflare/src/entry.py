@@ -570,6 +570,11 @@ class FullRefreshWorkflow(WorkflowEntrypoint):
                             or DEFAULT_WORKERS_AI_MODEL
                         ),
                     )
+                    from bemobi_ir_translation_intake import stage_ir_translations
+                    try:
+                        await stage_ir_translations(repository, target_date=target_date)
+                    except Exception:
+                        print("Bemobi IR: separat oversettelsesinntak feilet")
                     return await run_translation_queue(repository, self.env.SOURCE_ARCHIVE, provider)
 
                 try:

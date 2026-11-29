@@ -520,8 +520,6 @@ async def get_news_events(
 
 @app.get("/api/bemobi-translations/{news_id}.pdf")
 async def get_bemobi_translation(news_id: int, request: Request) -> Response:
-    from bemobi_document_translation import is_safe_translated_key
-
     row = await _repository(request).first(
         """SELECT sd.translated_pdf_key, sd.translation_status
            FROM company_news cn JOIN source_documents sd ON sd.id=cn.source_document_id
@@ -529,6 +527,23 @@ async def get_bemobi_translation(news_id: int, request: Request) -> Response:
            WHERE cn.id=? AND i.symbol='BMOB3' LIMIT 1""",
         (news_id,),
     )
+    return await _serve_bemobi_translation(row, request)
+
+
+@app.get("/api/bemobi-ir-translations/{document_id}.pdf")
+async def get_bemobi_ir_translation(document_id: int, request: Request) -> Response:
+    from bemobi_ir_translation_intake import DOCUMENT_TYPE
+    row = await _repository(request).first(
+        """SELECT sd.translated_pdf_key,sd.translation_status
+           FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+           WHERE sd.id=? AND s.code='BEMOBI_IR' AND sd.document_type=? LIMIT 1""",
+        (document_id,DOCUMENT_TYPE),
+    )
+    return await _serve_bemobi_translation(row, request)
+
+
+async def _serve_bemobi_translation(row, request: Request) -> Response:
+    from bemobi_document_translation import is_safe_translated_key
     key = str(row.get("translated_pdf_key") or "") if row else ""
     if not row or row.get("translation_status") != "READY" or not is_safe_translated_key(key):
         raise HTTPException(status_code=404, detail="Norsk oversettelse er ikke tilgjengelig")

@@ -132,6 +132,13 @@ def _news_item(row: dict[str, Any]) -> dict[str, Any]:
                 headline=headline, summary=summary, metadata=metadata
             )
     translation_status = row.get("translation_status")
+    if row.get("symbol") == "BMOB3":
+        if category == "JCP" and row.get("summary_status") != "READY":
+            headline = "Melding til aksjonærene – renter på egenkapital"
+        if row.get("summary_status") != "READY":
+            summary = None
+        if not translation_status:
+            translation_status = "UNQUEUED"
     translated_url = (
         f"/api/bemobi-translations/{int(row['id'])}.pdf"
         if translation_status == "READY" and row.get("translated_pdf_key")
@@ -551,9 +558,20 @@ async def news_and_events(
         for key, ids in cvm_equivalent_ids.items()
         if len(ids) == 1 and ir_counts.get(key) == 1
     }
-    news = [item for item in news if item["id"] not in matched_cvm_ids]
+    # Keep the complete CVM card and its own original source rather than
+    # transferring a translation between merely similar titles.
+    complete_cvm_ids = {item["id"] for item in news if item["id"] in matched_cvm_ids
+                        and item.get("translated_pdf_url") and item.get("summary")}
+    keep_cvm_keys = {key for key, ids in cvm_equivalent_ids.items()
+                     if len(ids) == 1 and ids[0] in complete_cvm_ids}
+    translated_ir_keys = {item["deduplication_key"] for item in ir_items
+                          if item.get("translated_pdf_url") and item.get("summary")}
+    keep_cvm_keys -= translated_ir_keys
+    keep_cvm_ids = {cvm_equivalent_ids[key][0] for key in keep_cvm_keys}
+    news = [item for item in news if item["id"] not in matched_cvm_ids or item["id"] in keep_cvm_ids]
     for item in ir_items:
-        item.pop("deduplication_key")
+        if item.pop("deduplication_key") in keep_cvm_keys:
+            continue
         if item["id"] not in seen_documents:
             seen_documents.add(item["id"])
             news.append(item)

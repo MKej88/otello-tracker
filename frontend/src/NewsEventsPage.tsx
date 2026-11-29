@@ -12,7 +12,7 @@ const CALENDAR_LIMIT = 8;
 type CompanyFilter = "Alle" | "Otello" | "Bemobi";
 
 type NewsItem = {
-  id: number;
+  id: number | string;
   company: "Otello" | "Bemobi";
   headline: string;
   published_at?: string | null;
@@ -22,7 +22,7 @@ type NewsItem = {
   source?: string | null;
   url?: string | null;
   original_url?: string | null;
-  translation_status?: "PENDING" | "PROCESSING" | "READY" | "FAILED" | "NOT_REQUIRED" | null;
+  translation_status?: "PENDING" | "PROCESSING" | "READY" | "FAILED" | "NOT_REQUIRED" | "UNQUEUED" | null;
   translated_pdf_url?: string | null;
 };
 
@@ -67,6 +67,8 @@ function NewsSourceMeta({ item }: { item: NewsItem }) {
       {item.translated_pdf_url && <><a className="newsSourceLink" href={item.translated_pdf_url} target="_blank" rel="noreferrer">Les norsk oversettelse ↗</a>{" · "}</>}
       {item.translation_status === "PROCESSING" || item.translation_status === "PENDING" ? <span>Norsk oversettelse behandles … · </span> : null}
       {item.translation_status === "FAILED" ? <span>Norsk oversettelse er foreløpig ikke tilgjengelig. · </span> : null}
+      {item.company === "Bemobi" && (item.translation_status === "UNQUEUED" || item.translation_status == null) ? <span>Avventer norsk oversettelse · </span> : null}
+      {item.company === "Bemobi" && item.translation_status === "NOT_REQUIRED" && !item.translated_pdf_url ? <span>Norsk PDF ikke tilgjengelig · </span> : null}
       Offisiell · <SourceLink source="Original PDF" url={item.original_url ?? item.url} />
     </span>
   );
@@ -154,8 +156,8 @@ export default function NewsEventsPage() {
         <div className="newsColumn" id="latest-filings">
           <div className="sectionHeading">
             <div>
-              <span className="label">SISTE FILINGS</span>
-              <h2>Filings og nyheter</h2>
+              <span className="label">SISTE MELDINGER</span>
+              <h2>Meldinger og nyheter</h2>
             </div>
             {regularNews.length > 0 && <span className="pill">{Math.min(visibleCount, regularNews.length)} AV {regularNews.length}</span>}
           </div>
@@ -173,7 +175,7 @@ export default function NewsEventsPage() {
                     </div>
                   </div>
                   <h3>{item.headline}</h3>
-                  {item.summary && <><strong className="newsSummaryLabel">Kort fortalt</strong><p>{item.summary}</p></>}
+                  {item.summary ? <><strong className="newsSummaryLabel">Kort fortalt</strong><p>{item.summary.replace(/^Kort fortalt:\s*/i, "")}</p></> : item.company === "Bemobi" ? <p>Norsk innholdssammendrag er ikke ferdig. Se originaldokumentet.</p> : null}
                   <div className="newsCardFooter newsCardFooterCompact">
                     <time dateTime={item.published_at ?? undefined}>{dateLabel(item.published_at, true)}</time>
                     <NewsSourceMeta item={item} />

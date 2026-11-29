@@ -138,6 +138,13 @@ class CompanyNameTest(unittest.TestCase):
         self.assertEqual(item["original_url"], "https://cvm.example/original.pdf")
         self.assertEqual(item["translated_pdf_url"], "/api/bemobi-translations/7.pdf")
 
+    def test_metadata_is_not_a_summary_and_jcp_category_is_respected(self):
+        item = _news_item({"id":1,"symbol":"BMOB3","category":"JCP","headline":"Dividendos",
+                           "summary":"Generic","metadata_json":'{"cvm_category":"Aviso aos acionistas","cvm_subject":"Dividendos"}'})
+        self.assertEqual(item["headline"], "Melding til aksjonærene – renter på egenkapital")
+        self.assertIsNone(item["summary"])
+        self.assertEqual(item["translation_status"], "UNQUEUED")
+
     def test_processing_or_failed_translation_never_gets_pdf_link(self) -> None:
         for status in ("PROCESSING", "FAILED"):
             item = _news_item(
