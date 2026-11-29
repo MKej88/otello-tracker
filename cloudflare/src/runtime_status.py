@@ -260,7 +260,7 @@ def _public_translation_progress(row: dict[str, Any] | None) -> dict[str, Any] |
     queue = translation.get("queue")
     counts = {}
     if isinstance(queue, dict):
-        for key in ("pending", "processing", "failed", "exhausted", "overdue"):
+        for key in ("pending", "processing", "failed", "exhausted", "overdue", "historical_pending", "retry_pending"):
             value = counter(queue.get(key))
             if value is not None:
                 counts[key] = value

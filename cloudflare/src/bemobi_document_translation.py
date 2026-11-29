@@ -917,24 +917,47 @@ async def process_pending_translations(
 
 
 async def translation_queue_health(repository: Any) -> dict[str, Any]:
-    """Count unresolved documents; do not expose document text or URLs."""
+    """Distinguish planned historical work from real errors and missed deadlines."""
     row = await repository.first(
-        """SELECT
+        """WITH queue AS (
+            SELECT translation_status, translation_attempts, translation_processed_at,
+                   translation_error, published_at,
+                   CASE WHEN json_valid(sd.metadata_json)
+                        THEN json_extract(sd.metadata_json,'$.translation_backfill_queued_at')
+                        ELSE NULL END AS staged_at
+            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+            WHERE s.code IN ('CVM','BEMOBI_IR')
+        ), classified AS (
+            SELECT *,
+                   CASE WHEN julianday(staged_at) IS NOT NULL
+                             AND julianday(staged_at)<=julianday('now')
+                        THEN julianday(staged_at) ELSE NULL END AS staged_day
+            FROM queue
+        )
+        SELECT
            SUM(CASE WHEN translation_status='PENDING' THEN 1 ELSE 0 END) AS pending,
            SUM(CASE WHEN translation_status='PROCESSING' THEN 1 ELSE 0 END) AS processing,
            SUM(CASE WHEN translation_status='FAILED' THEN 1 ELSE 0 END) AS failed,
            SUM(CASE WHEN translation_status='FAILED' AND translation_attempts>=3 THEN 1 ELSE 0 END) AS exhausted,
            SUM(CASE WHEN translation_status='PENDING'
-                        AND substr(published_at,1,10)<date('now','-1 day')
-                    OR translation_status='PROCESSING'
-                        AND (translation_processed_at IS NULL OR translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours'))
-                    THEN 1 ELSE 0 END) AS overdue
-           FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-           WHERE s.code IN ('CVM','BEMOBI_IR')""",
+                         AND COALESCE(trim(translation_error),'')<>'' THEN 1 ELSE 0 END) AS retry_pending,
+           SUM(CASE WHEN translation_status='PENDING' AND staged_day IS NOT NULL
+                         AND staged_day>=julianday('now','-24 hours')
+                         AND COALESCE(trim(translation_error),'')=''
+                    THEN 1 ELSE 0 END) AS historical_pending,
+           SUM(CASE WHEN (translation_status='PENDING' AND
+                         (CASE WHEN staged_day IS NOT NULL
+                               THEN staged_day<julianday('now','-24 hours')
+                               ELSE substr(published_at,1,10)<date('now','-1 day') END))
+                     OR (translation_status='PROCESSING'
+                         AND (translation_processed_at IS NULL OR translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')))
+                     THEN 1 ELSE 0 END) AS overdue
+            FROM classified""",
         (),
     ) or {}
     return {key: int(row.get(key) or 0) for key in
-            ("pending", "processing", "failed", "exhausted", "overdue")}
+            ("pending", "processing", "failed", "exhausted", "overdue",
+             "historical_pending", "retry_pending")}
 
 
 async def probe_workers_ai(provider: WorkersAIProvider) -> dict[str, Any]:
@@ -976,7 +999,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     diagnostics: list[dict[str, Any]] = []
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     queue = await translation_queue_health(repository)
-    warning = bool(queue["failed"] or queue["overdue"] or result["failed"])
+    warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,
         "model": provider.model,
@@ -984,7 +1007,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         "diagnostics": diagnostics,
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
-                      f"{queue['overdue']} forsinket, {result['failed']} feil i denne kjøringen"} if warning else {}),
+                      f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "
+                      f"{result['failed']} feil i denne kjøringen"} if warning else {}),
     }
 
 

@@ -82,11 +82,13 @@ class FastRefreshDiagnosticTests(unittest.TestCase):
     def test_public_translation_warning_only_exposes_curated_counts(self):
         item = record("PARTIAL", errors=[{"step": "bemobi_translation", "error": "secret"}],
                       steps={"bemobi_translation": {"status": "partial", "non_critical": True,
-                               "queue": {"failed": 9, "exhausted": 1, "overdue": 1, "secret": "private"},
+                               "queue": {"failed": 9, "exhausted": 1, "overdue": 1, "historical_pending": 4,
+                                          "retry_pending": 2, "secret": "private"},
                                "failed": 1}, "dirty_nav": {"status": "ok"}})
         self.assertEqual(public_fast_refresh_warning(item, now=NOW, max_age=timedelta(minutes=90)),
                          {"steps": ["bemobi_translation"], "translation_queue": {
-                             "failed": 9, "exhausted": 1, "overdue": 1, "failed_this_run": 1}})
+                             "failed": 9, "exhausted": 1, "overdue": 1, "historical_pending": 4,
+                              "retry_pending": 2, "failed_this_run": 1}})
         metadata = json.loads(item["metadata_json"])
         metadata["source_errors"].append({"step": "dirty_nav"})
         item["metadata_json"] = json.dumps(metadata)
