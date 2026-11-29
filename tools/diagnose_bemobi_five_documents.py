@@ -1,8 +1,9 @@
-"""Read-only incident diagnosis for five known Bemobi translation failures."""
+"""Read-only incident diagnosis for known Bemobi translation and PDF failures."""
 from __future__ import annotations
 
 import argparse
 import http.cookiejar
+import hashlib
 import json
 import os
 import re
@@ -12,14 +13,21 @@ from datetime import date
 from pathlib import Path
 
 from reactivate_bemobi_translation_documents import d1_client, verify_stored_document
-from mirror_bemobi_translation_queue import ROOT, NoRedirect, build_document, bounded_read
+from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
+from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
 )
 
-IDS = (7538, 7537, 5282, 1475, 292)
+IDS = (7538, 7537, 5282, 1475, 292, 306)
+PDF_PROBE_ID = 306
+AI_CATEGORIES = frozenset({
+    'timeout', 'quota', 'capacity', 'account_access', 'model_unavailable',
+    'request_too_large', 'invalid_request', 'provider_error', 'binding_error',
+    'invalid_response', 'truncated', 'empty_response', 'probe_validation',
+})
 SQL = """
 SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
@@ -42,7 +50,14 @@ def classify_error(error):
     if "WorkersAIError" in error:
         match = re.search(r"\bai_code=(\d{4})\b", error)
         code = int(match.group(1)) if match else None
-        return {"reason": "ai_error", "ai_code": code if code in AI_ERROR_CODES else None}
+        result = {"reason": "ai_error", "ai_code": code if code in AI_ERROR_CODES else None}
+        category = re.search(r"\bai_category=([a-z_]{1,40})(?:;|$)", error)
+        if category and category.group(1) in AI_CATEGORIES:
+            result["ai_category"] = category.group(1)
+        http = re.search(r"\bai_http=([45]\d{2})(?:;|$)", error)
+        if http:
+            result["ai_http"] = int(http.group(1))
+        return result
     if "krever OCR" in error:
         return {"reason": "ocr_required"}
     if "originaldokument HTTP " in error:
@@ -86,7 +101,7 @@ def collect(folder):
         attempts = row.get("attempts")
         info = {
             "document_id": document_id, "delivery": delivery,
-            "status": status if status in {"FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED"} else "unknown",
+            "status": status if status in {"FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED"} else "UNQUEUED" if not status else "unknown",
             "attempts": attempts if type(attempts) is int and 0 <= attempts <= 100 else None,
             **classify_error(row.get("error")),
         }
@@ -127,24 +142,59 @@ def load_rows(folder):
     return rows
 
 
+def pdf_shape(raw):
+    eof = raw.rfind(b"%%EOF")
+    tail = raw[eof + 5:] if eof >= 0 else None
+    return {
+        "bytes": len(raw),
+        "pdf_header": raw.startswith(b"%PDF-"),
+        "has_eof": eof >= 0,
+        "eof_in_last_2048": b"%%EOF" in raw[-2048:],
+        "tail_bytes": len(tail) if tail is not None else None,
+        "tail_only_padding": not bool(tail.strip(PADDING)) if tail is not None else None,
+        "padding_length_allowed": 2048 <= len(tail) <= MAX_PADDING if tail is not None else False,
+        "prefix_sha256": hashlib.sha256(raw[:eof+5]).hexdigest() if eof >= 0 else None,
+        "possible_signature_or_form": bool(re.search(
+            rb"/(?:ByteRange|Sig|SubFilter|AcroForm|Perms)(?=[\s/<>\[\]()]|$)", raw
+        )),
+    }
+
+
 def diagnose(folder):
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     listings = {}
     for row in load_rows(folder):
         document_id = row["document_id"]
+        observed = []
+        def observe(index, raw):
+            shape = pdf_shape(raw)
+            observed.append(shape)
+            print(json.dumps({"document_id": document_id, "route": index + 1, **shape}, sort_keys=True))
         try:
             local = folder / str(document_id)
-            if (local / "verified").is_file():
+            if (local / "verified").is_file() and document_id != PDF_PROBE_ID:
                 with (local / "original.pdf").open("rb") as handle:
                     raw = bounded_read(handle, MAX_PDF)
                 route = "verified_r2"
             else:
-                _, raw = build_document(opener, row, listings)
+                manifest, raw = build_document(
+                    opener, row, listings, observe_pdf=observe if document_id == PDF_PROBE_ID else None
+                )
+                if manifest["schema"] == 2:
+                    from bemobi_7540_normalization import normalize_padding
+                    raw = normalize_padding(raw)
                 route = "verified_official"
             metrics = source_metrics(extract_pdf_text(raw))
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))
+        except MirrorFailure as exc:
+            print(json.dumps({"document_id": document_id, "original": "not_verified_or_unreadable",
+                              "reason": exc.code}))
         except Exception:
             print(json.dumps({"document_id": document_id, "original": "not_verified_or_unreadable"}))
+        if len(observed) == 2:
+            print(json.dumps({"document_id": document_id, "identical_pdf_prefix":
+                bool(observed[0]["prefix_sha256"] and
+                     observed[0]["prefix_sha256"] == observed[1]["prefix_sha256"])}))
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 

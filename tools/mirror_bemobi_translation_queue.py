@@ -101,7 +101,7 @@ class MirrorFailure(ValueError):
         super().__init__(code)
 
 
-def build_document(opener, row, listings):
+def build_document(opener, row, listings, *, observe_pdf=None):
     identity = filing_identity(row["url"])
     try:
         delivery = date.fromisoformat(row["delivery"]).isoformat()
@@ -131,6 +131,8 @@ def build_document(opener, row, listings):
                 if resp.status != 200 or resp.geturl() != url:
                     raise ValueError("Uventet PDF-respons")
                 raw = bounded_read(resp, MAX_PDF)
+            if observe_pdf is not None:
+                observe_pdf(index, raw)
             if index == 0:
                 canonical = raw
             digest = hashlib.sha256(raw).hexdigest()
