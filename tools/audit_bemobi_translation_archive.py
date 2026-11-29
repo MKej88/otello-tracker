@@ -19,6 +19,7 @@ WITH inventory AS (
                 THEN 'UNQUEUED' ELSE 'OTHER' END AS status,
            CASE WHEN s.code='CVM' AND sd.document_type='CVM_IPE_METADATA' THEN 'CVM_IPE_METADATA'
                 WHEN s.code='CVM' THEN 'CVM_OTHER'
+                WHEN sd.document_type='BEMOBI_IR_FILING_PDF' AND date(sd.published_at) BETWEEN date('now','-24 months') AND date('now') THEN 'IR_FILING_ROLLING'
                 WHEN upper(sd.document_type) LIKE '%PDF%' THEN 'IR_PDF'
                 WHEN lower(sd.url) LIKE '%.pdf' OR lower(sd.url) LIKE '%.pdf?%' THEN 'IR_PDF_URL'
                 ELSE 'IR_OTHER' END AS kind,
@@ -66,12 +67,20 @@ SELECT year,status,COUNT(*) AS total,
        SUM(status='READY' AND has_summary=0) AS ready_without_summary
 FROM inventory WHERE rolling_scope=1 GROUP BY year,status ORDER BY year,status
 """
+IR_ROLLING = BASE + """
+SELECT year,status,COUNT(*) AS total,
+       SUM(status='FAILED' AND exhausted=1) AS exhausted,
+       SUM(status='READY' AND has_pdf=0) AS ready_without_pdf,
+       SUM(status='READY' AND has_summary=0) AS ready_without_summary
+FROM inventory WHERE kind='IR_FILING_ROLLING' GROUP BY year,status ORDER BY year,status
+"""
 # All values from these queries are fixed classifications, numeric years or counts.
 # No row-level titles, URLs or source content leave D1.
 
 def report(query):
     for name, sql in (("ARKIV_PER_ÅR", COUNTS), ("UAVKLARTE_PER_TYPE", DETAIL),
-                      ("VERSJONER_OG_STATUS", VERSIONS), ("RULLERENDE_24_MÅNEDER", ROLLING)):
+                      ("VERSJONER_OG_STATUS", VERSIONS), ("RULLERENDE_24_MÅNEDER", ROLLING),
+                      ("IR_RULLERENDE_24_MÅNEDER", IR_ROLLING)):
         rows = query(sql, ())["results"]
         print(name + ": " + json.dumps(rows, ensure_ascii=False, sort_keys=True))
     print("Skrivebeskyttet kartlegging fullført; ingen dokumenter endret.")

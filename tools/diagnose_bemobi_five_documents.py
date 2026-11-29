@@ -25,7 +25,7 @@ from bemobi_document_translation import (
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
 )
 
-IDS = (7538, 7537, 5282, 1475, 292, 306, 8624)
+IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301)
 PDF_PROBE_IDS = frozenset({306, 8624})
 AI_CATEGORIES = frozenset({
     'timeout', 'quota', 'capacity', 'account_access', 'model_unavailable',

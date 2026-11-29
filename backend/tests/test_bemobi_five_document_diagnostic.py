@@ -7,7 +7,7 @@ from diagnose_bemobi_five_documents import IDS, PDF_PROBE_IDS, SQL, classify_err
 
 
 def test_fixed_scope_and_redaction():
-    assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624)
+    assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301)
     assert PDF_PROBE_IDS == {306, 8624}
     assert SQL.lstrip().startswith("SELECT")
     assert classify_error("translation:ValueError: Dokumentet overskrider sikker behandlingsgrense") == {"reason": "max_document_chunks"}
