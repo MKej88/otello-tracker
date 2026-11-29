@@ -181,8 +181,8 @@ def diagnose(folder):
                     opener, row, listings, observe_pdf=observe if document_id == PDF_PROBE_ID else None
                 )
                 if manifest["schema"] == 2:
-                    from bemobi_7540_normalization import normalize_padding
-                    raw = normalize_padding(raw)
+                    from bemobi_cvm_padding_normalization import processing_copy
+                    raw = processing_copy(raw, manifest)
                 route = "verified_official"
             metrics = source_metrics(extract_pdf_text(raw))
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))

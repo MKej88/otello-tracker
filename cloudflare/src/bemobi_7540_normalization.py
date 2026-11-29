@@ -39,7 +39,7 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def normalize_padding(raw):
+def normalize_padding(raw, *, max_padding=MAX_PADDING):
     if not 0 < len(raw) <= MAX_PDF or not raw.startswith(b"%PDF-"):
         raise ValueError("Ugyldig PDF-original")
     eof = raw.rfind(b"%%EOF")
@@ -47,7 +47,7 @@ def normalize_padding(raw):
         raise ValueError("PDF mangler sluttmarkør")
     core = raw[:eof + 5]
     tail = raw[eof + 5:]
-    if not 2048 <= len(tail) <= MAX_PADDING or tail.strip(PADDING):
+    if not 2048 <= len(tail) <= max_padding or tail.strip(PADDING):
         raise ValueError("Kun bekreftet utfylling kan fjernes")
     if any(marker in core for marker in (b"/ByteRange", b"/Type /Sig", b"/SubFilter",
                                           b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02")):
@@ -67,8 +67,8 @@ def _pdf_fingerprint(raw):
     return len(pages), _sha(json.dumps(pages, ensure_ascii=False).encode())
 
 
-def verify_pair(original, normalized):
-    if normalize_padding(original) != normalized:
+def verify_pair(original, normalized, *, max_padding=MAX_PADDING):
+    if normalize_padding(original, max_padding=max_padding) != normalized:
         raise ValueError("Behandlingskopien avviker fra tillatt normalisering")
     original_info = _pdf_fingerprint(original)
     if original_info != _pdf_fingerprint(normalized):
