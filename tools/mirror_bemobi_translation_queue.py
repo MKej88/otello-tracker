@@ -196,9 +196,8 @@ def build(folder):
 
 def write_local_pair(out, manifest, raw):
     if manifest.get("schema") == 2:
-        from bemobi_7540_normalization import normalize_padding
-        from bemobi_cvm_padding_normalization import verify_manifest_pair
-        processing = normalize_padding(raw)
+        from bemobi_cvm_padding_normalization import processing_copy, verify_manifest_pair
+        processing = processing_copy(raw, manifest)
         verify_manifest_pair(manifest, raw, processing)
         (out / "processing.pdf").write_bytes(processing)
     (out / "original.pdf").write_bytes(raw)

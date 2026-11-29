@@ -65,3 +65,40 @@ def test_worker_reads_verified_pair_not_padded_direct_response():
     async def fetcher(*args,**kwargs):
         return SimpleNamespace(ok=False,status=526)
     assert asyncio.run(_download_original(url,Bucket(),fetcher,delivery=DELIVERY))==processing
+
+
+def test_306_exception_is_pinned_to_exact_prefix_date_and_size(monkeypatch, tmp_path):
+    import hashlib
+    import bemobi_cvm_padding_normalization as policy
+    core = sample_pdf()
+    prefix = core[:core.rfind(b"%%EOF")+5]
+    alternative = prefix + b"\0"*211034
+    canonical = alternative + b"x"*25
+    # Synthetic equivalent of the independently measured production fingerprint.
+    monkeypatch.setattr(policy, "PREFIX_306_SHA256", hashlib.sha256(prefix).hexdigest())
+    monkeypatch.setattr(policy, "PREFIX_306_BYTES", len(prefix))
+    monkeypatch.setattr(policy, "ORIGINAL_306_BYTES", len(alternative))
+    monkeypatch.setattr(policy, "CANONICAL_306_BYTES", len(canonical))
+    listing = fixture()["listing"]
+    listing["d"]["dados"] = listing["d"]["dados"].replace("12/11/2026", "15/05/2026")
+    manifest, processing = build_manifest(IDENTITY, policy.DELIVERY_306, listing, canonical, alternative)
+    assert manifest["policy"] == policy.POLICY_306
+    assert processing == prefix+b"\n"
+    write_local_pair(tmp_path, manifest, alternative)
+    assert len(verify_local_pair(tmp_path, manifest, IDENTITY, policy.DELIVERY_306)) == 2
+    assert (tmp_path/"original.pdf").read_bytes() == alternative
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, DELIVERY, fixture()["listing"], canonical, alternative)
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, policy.DELIVERY_306, listing, canonical+b"x", alternative)
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, policy.DELIVERY_306, listing, canonical, alternative[:-1]+b"x")
+    wrong = b"%PDF-1.9"+alternative[8:]
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, policy.DELIVERY_306, listing, wrong+b"x"*25, wrong)
+    changed = copy.deepcopy(manifest)
+    changed["policy"] = policy.POLICY
+    with pytest.raises(ValueError):
+        validate_manifest(changed, IDENTITY, policy.DELIVERY_306)
+    with pytest.raises(ValueError):
+        policy.processing_copy(wrong, manifest)

@@ -43,3 +43,28 @@ def test_rolling_scope_and_compare_and_set():
     assert [r["document_id"] for r in db.execute(SELECT,(6,))]==[1]
     assert db.execute("SELECT translation_status FROM source_documents WHERE id=6").fetchone()[0] is None
     db.close()
+
+
+def test_only_document_306_gets_new_defer_policy():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+    CREATE TABLE sources(id INTEGER,code TEXT);
+    INSERT INTO sources VALUES(1,'CVM');
+    CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,url TEXT,
+       published_at TEXT,metadata_json TEXT,translation_status TEXT,translation_attempts INTEGER,
+       extraction_status TEXT,summary_status TEXT);
+    """)
+    import json
+    metadata = json.dumps({"is_latest_version": True, "translation_backfill_policy": "padding-v1",
+                           "translation_backfill_checked_at": db.execute(
+                               "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')").fetchone()[0]})
+    for doc in (306,307):
+        db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA',?,'2026-05-15',?,NULL,0,NULL,NULL)",
+                   (doc,str(doc),metadata))
+    # The fixed delivery date remains inside the rolling window until May 2028.
+    if db.execute("SELECT date('2026-05-15') BETWEEN date('now','-24 months') AND date('now')").fetchone()[0]:
+        assert [r["document_id"] for r in db.execute(SELECT,(6,))] == [306]
+        assert db.execute(DEFER,(306,"306","2026-05-15")).rowcount == 1
+        assert list(db.execute(SELECT,(6,))) == []
+    db.close()

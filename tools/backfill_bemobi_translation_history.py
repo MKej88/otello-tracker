@@ -43,7 +43,9 @@ SELECT = f"""
 SELECT id AS document_id,url,substr(published_at,1,10) AS delivery
 FROM source_documents WHERE {SCOPE}
 AND CASE WHEN json_valid(metadata_json) THEN
-    (COALESCE(json_extract(metadata_json,'$.translation_backfill_policy'),'')<>'padding-v1'
+    (COALESCE(json_extract(metadata_json,'$.translation_backfill_policy'),'')<>
+        CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
+             THEN 'padding-306-v1' ELSE 'padding-v1' END
      OR COALESCE(json_extract(metadata_json,'$.translation_backfill_checked_at'),'') <
     strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')) ELSE 0 END
 ORDER BY published_at DESC,id DESC LIMIT ?
@@ -58,7 +60,9 @@ WHERE id=? AND url=? AND substr(published_at,1,10)=? AND {SCOPE}
 DEFER = f"""
 UPDATE source_documents
 SET metadata_json=json_set(metadata_json,'$.translation_backfill_checked_at',
-       strftime('%Y-%m-%dT%H:%M:%fZ','now'),'$.translation_backfill_policy','padding-v1')
+       strftime('%Y-%m-%dT%H:%M:%fZ','now'),'$.translation_backfill_policy',
+       CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
+            THEN 'padding-306-v1' ELSE 'padding-v1' END)
 WHERE id=? AND url=? AND substr(published_at,1,10)=? AND {SCOPE}
 """
 
