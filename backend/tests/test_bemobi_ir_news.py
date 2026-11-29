@@ -35,6 +35,9 @@ class Repository:
     async def run(self, query, parameters=()):
         self.value = parameters[1]
 
+    async def all(self, query, parameters=()):
+        return []
+
 
 def test_parser_preserves_dates_links_and_rejects_untrusted_documents():
     parsed = ir.parse_ir_filings(payload([row(), row()]), target_date="2026-10-17")

@@ -187,24 +187,44 @@ async def official_ir_news(repository, *, target_date: str) -> tuple[list[dict],
     if snapshot.get("report_feed_status") in {"partial", "empty"}:
         report_warning = "Bemobi IR: resultatdokumenter ble ikke fullstendig verifisert"
         warning = "; ".join(filter(None, (warning, report_warning)))
+    from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
+    from bemobi_document_translation import is_safe_translated_key
+    translated_rows = await repository.all(
+        """SELECT sd.id,sd.external_id,sd.url,sd.translation_status,sd.summary_status,
+                  sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key
+           FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+           WHERE s.code='BEMOBI_IR' AND sd.document_type=?""", (DOCUMENT_TYPE,)) if records else []
+    by_identity = {r["external_id"]: r for r in translated_rows if r.get("external_id")}
     items = []
     for record in records:
         if record["date"] > target_date:
             continue
         title = ir_norwegian_title(record["title"], record["original_title"])
+        candidate = by_identity.get(official_identity(record), {})
+        if candidate.get("url") != record["url"]:
+            candidate = {}
+        ready = (candidate.get("translation_status") == "READY"
+                 and candidate.get("summary_status") == "READY"
+                 and bool(candidate.get("norwegian_title"))
+                 and bool(candidate.get("norwegian_summary"))
+                 and is_safe_translated_key(candidate.get("translated_pdf_key") or ""))
         is_report = record.get("document_kind") in {
             "EARNINGS_RELEASE", "FINANCIAL_STATEMENTS", "EARNINGS_PRESENTATION",
         }
         items.append(dict(
-            id="bemobi-ir-" + record["id"], company="Bemobi", headline=title,
+            id="bemobi-ir-" + record["id"], company="Bemobi",
+            headline=candidate["norwegian_title"] if ready else title,
             published_at=record["date"],
             category="RESULTS" if is_report else "CORPORATE",
             category_label="Resultatrapport" if is_report else "Selskapsmelding",
             importance="MEDIUM", classification="REVIEW",
             reason="Offisielt Bemobi-dokument; innholdet må vurderes.",
-            case_effect=None, nav_impact="NONE", summary=None,
-            source="Bemobi IR", url=record["url"], original_url=record["url"], translation_status="UNQUEUED",
-            translated_pdf_url=None, content_type="OFFICIAL",
+            case_effect=None, nav_impact="NONE",
+            summary=candidate["norwegian_summary"] if ready else None,
+            source="Bemobi IR", url=record["url"], original_url=record["url"],
+            translation_status=candidate.get("translation_status") or "UNQUEUED",
+            translated_pdf_url=f"/api/bemobi-ir-translations/{int(candidate['id'])}.pdf" if ready else None,
+            content_type="OFFICIAL",
             deduplication_key=filing_key(record["original_title"], record["date"]),
         ))
     return items, warning

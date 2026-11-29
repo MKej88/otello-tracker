@@ -659,7 +659,13 @@ async def run_fast_refresh(
             DEFAULT_WORKERS_AI_MODEL, WorkersAIProvider, run_translation_queue,
         )
 
+        from bemobi_ir_translation_intake import stage_ir_translations
         translation_errors: list[dict[str, str]] = []
+        await _safe_async_step(
+            "bemobi_translation_intake",
+            lambda: stage_ir_translations(repository, target_date=newsweb_date),
+            steps=steps, errors=translation_errors, timings_ms=timings_ms,
+        )
         await _safe_async_step(
             "bemobi_translation",
             lambda: run_translation_queue(
