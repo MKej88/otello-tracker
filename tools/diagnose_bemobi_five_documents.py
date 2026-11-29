@@ -192,7 +192,7 @@ def _pdf_content(raw):
     for page in reader.pages:
         texts.append(page.extract_text() or "")
         stream = page.get_contents()
-        contents.append(hashlib.sha256(stream.get_data() if stream else b"").hexdigest())
+        contents.append(hashlib.sha256(stream.get_data() if stream is not None else b"").hexdigest())
         geometry.append((tuple(str(v) for v in page.mediabox),
                          tuple(str(v) for v in page.cropbox), int(page.rotation)))
         annotations.append(len(page.get("/Annots", []) or []))

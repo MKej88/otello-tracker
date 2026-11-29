@@ -81,3 +81,18 @@ def test_trailer_id_only_is_strictly_bounded():
     assert _trailer_id_spans(a)
     assert compare_pdf_sources(a, b, render=False)["differences_only_in_trailer_id"]
     assert not compare_pdf_sources(a, b.replace(b"1.4", b"1.5"), render=False)["differences_only_in_trailer_id"]
+
+
+def test_empty_mapping_content_stream_still_hashes_decoded_bytes():
+    from diagnose_bemobi_five_documents import _pdf_content
+    from bemobi_document_translation import render_norwegian_pdf
+    import hashlib
+    import io
+    from pypdf import PdfReader
+
+    raw = render_norwegian_pdf("Tittel", "2026-11-13", "A companhia tem 123 ações.")
+    stream = PdfReader(io.BytesIO(raw), strict=True).pages[0].get_contents()
+    assert stream is not None
+    decoded = stream.get_data()
+    assert decoded
+    assert _pdf_content(raw)["contents"] == [hashlib.sha256(decoded).hexdigest()]
