@@ -384,6 +384,14 @@ def render_translation_diagnostics(record: dict | None, unresolved: list[dict], 
                     lines.append(f"- Verdikontroll dokument {_count(item.get('document_id'))}: "
                                  f"{_count(item.get('value_chunk_retries'))} nye delforsøk; "
                                  f"{_count(item.get('value_missing_count'))} manglende verdier")
+                if "table_attempts" in item:
+                    lines.append(f"- Dokument {_count(item.get('document_id'))}: "
+                                 f"{_count(item.get('table_attempts'))} tabellforsøk; "
+                                 f"{_count(item.get('table_rows_preserved', 0))} rader bevart; "
+                                 f"{_count(item.get('table_fallbacks', 0))} reservebehandlinger")
+                if "table_rows_unverified" in item:
+                    lines.append(f"- Dokument {_count(item.get('document_id'))}: "
+                                 f"{_count(item.get('table_rows_unverified'))} tabellrader ikke verifisert")
                 if "protected_value_attempts" in item:
                     lines.append(f"- Dokument {_count(item.get('document_id'))}: "
                                  f"{_count(item.get('protected_value_attempts'))} forsøk med beskyttede tall; "
