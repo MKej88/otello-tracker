@@ -96,3 +96,30 @@ def test_empty_mapping_content_stream_still_hashes_decoded_bytes():
     decoded = stream.get_data()
     assert decoded
     assert _pdf_content(raw)["contents"] == [hashlib.sha256(decoded).hexdigest()]
+
+
+def test_attribution_does_not_confuse_page_content_with_metadata():
+    import io
+    from pypdf import PdfWriter
+    from diagnose_bemobi_five_documents import byte_diff_attribution
+    from bemobi_document_translation import render_norwegian_pdf
+    from pypdf import PdfReader
+
+    original = render_norwegian_pdf("Tittel", "2026-11-13", "A companhia tem 123 ações.")
+    writer = PdfWriter()
+    writer.append_pages_from_reader(PdfReader(io.BytesIO(original)))
+    writer.add_metadata({"/CreationDate": "D:20261113000000Z"})
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    left = buffer.getvalue()
+    assert b"D:20261113000000Z" in left
+    right = left.replace(b"D:20261113000000Z", b"D:20261114000000Z")
+    result = byte_diff_attribution(left, right)
+    assert result["available"]
+    assert result["counts"]["info_date"] == 1
+    assert result["only_literal_dates_and_trailer_ids"]
+    altered = right.replace(b"123", b"999", 1)
+    # Content bytes may be encoded by the renderer; only assert when changed.
+    if altered != right:
+        result = byte_diff_attribution(left, altered)
+        assert not result["available"] or not result["only_literal_dates_and_trailer_ids"]
