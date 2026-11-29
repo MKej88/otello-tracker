@@ -567,6 +567,11 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
                 or hashlib.sha256(translated.encode()).hexdigest() != checkpoint["translation_sha256"]
                 or validate_preserved_values(original, translated)):
             return None
+        # Existing verified text checkpoints can be reused, but recognized table
+        # parts must also pass the newly introduced signed cell/row control.
+        if "part" in identity and plan_financial_rows(original) is not None:
+            if financial_row_signature(original) != financial_row_signature(translated):
+                return None
         return translated
     except Exception:
         return None

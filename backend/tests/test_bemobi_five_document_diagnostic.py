@@ -126,3 +126,10 @@ def test_attribution_does_not_confuse_page_content_with_metadata():
     result = byte_diff_attribution(left, altered)
     assert result["available"] and result["counts"]["info_other"] == 1
     assert not result["only_literal_dates_and_trailer_ids"]
+
+
+def test_metrics_report_recognized_financial_rows_without_content():
+    metrics = source_metrics("Receita 100 200\nCustos (30) (40)\nTexto da companhia")
+    assert metrics["financial_table_parts"] == 1
+    assert metrics["financial_table_rows"] == 2
+    assert metrics["values_lost_by_chunking"] == 0

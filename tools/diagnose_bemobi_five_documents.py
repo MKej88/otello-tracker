@@ -20,6 +20,7 @@ from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, bui
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
 from pypdf import PdfReader
+from bemobi_financial_rows import financial_row_signature, plan_financial_rows
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
@@ -79,7 +80,10 @@ def classify_error(error):
 def source_metrics(text):
     chunks = stable_chunks(text)
     joined = "\n\n".join(chunk for _, chunk in chunks)
+    table_parts = [chunk for _, chunk in chunks if plan_financial_rows(chunk) is not None]
     return {
+        "financial_table_parts": len(table_parts),
+        "financial_table_rows": sum(len(financial_row_signature(chunk)) for chunk in table_parts),
         "language": detect_language(text),
         "characters": len(text),
         "chunks": len(chunks),
