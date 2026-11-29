@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,12 +68,12 @@ _SKIPPED_DETAILS = {
 _NOT_AVAILABLE_RESULTS = {
     ("xp_preview", "no_public_preview_for_next_quarter"): (
         "WAITING",
-        "Ingen offentlig XP-preview funnet for neste kvartal.",
+        "Ingen offentlig forhåndsrapport fra XP er funnet for neste kvartal.",
         False,
     ),
     ("xp_preview", "next_quarter_not_initialized"): (
         "WAITING",
-        "Ingen offentlig XP-preview funnet for neste kvartal.",
+        "Ingen offentlig forhåndsrapport fra XP er funnet for neste kvartal.",
         False,
     ),
 }
@@ -86,6 +87,51 @@ def _sub_result(metadata: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+# Public descriptions are deliberately bounded; provider messages and exceptions
+# can contain English technical codes, URLs or other diagnostic details.
+_REASON_DETAILS = {
+    "rotating_cpu_budget": "Kontrollen er utsatt til en senere oppdatering.",
+    "official_ir_refresh_failed": "Bemobis offisielle selskapsinformasjon kunne ikke oppdateres.",
+    "official_distribution_ingestion_failed": "Offisielle opplysninger om utdelinger kunne ikke leses inn.",
+    "confirmed_distribution_cash_sync_failed": "Bekreftede utdelinger kunne ikke avstemmes mot kontantdata.",
+    "analyst_coverage_refresh_failed": "Analytikerdekningen kunne ikke oppdateres.",
+    "no_new_result": "Ingen nyere resultatrapport er identifisert.",
+    "no_official_result_document": "Ingen offisiell resultatrapport ble funnet.",
+    "post_result_cvm_refresh_failed": "Oppfølgingen mot CVM etter resultatrapporten kunne ikke fullføres.",
+    "custom_web_fetcher": "Kontrollen ble ikke utført i denne kjøringen.",
+    "checked_by_daily_q3_watch": "Kontrollen håndteres av den daglige rapportkontrollen.",
+    "q3_watch_not_pending": "Ingen ny rapportkontroll er påkrevd.",
+    "index_discovery_incomplete": "Dokumentoversikten kunne ikke kontrolleres fullstendig.",
+    "official_result_financial_fields_not_found": "Nødvendige regnskapstall ble ikke funnet i den offisielle rapporten.",
+    "official_result_margin_backfill_unavailable": "Historiske margintall kunne ikke bekreftes.",
+    "newer_result_documents_not_parseable": "En nyere resultatrapport ble funnet, men kunne ikke leses inn.",
+    "stored_cvm_period_mismatch": "Den lagrede CVM-rapporten gjelder feil regnskapsperiode.",
+    "live_cvm_result_not_parseable": "Ny resultatrapport fra CVM kunne ikke leses inn.",
+    "result_documents_not_parseable": "Resultatdokumentene kunne ikke leses inn.",
+    "next_quarter_not_initialized": "Neste kvartal er ennå ikke klargjort.",
+}
+
+def _public_error_detail(reason: str, error: str, fallback: str) -> str:
+    if reason in _REASON_DETAILS:
+        return _REASON_DETAILS[reason]
+    if re.search(r"\b(?:HTTP\s*)?(?:403|401)\b", error, re.IGNORECASE):
+        return "Datakilden avviste automatisk tilgang."
+    if re.search(r"\b(?:HTTP\s*)?429\b", error, re.IGNORECASE):
+        return "Datakilden begrenset antall forespørsler."
+    if re.search(r"timeout|timed out|tidsavbrudd", error, re.IGNORECASE):
+        return "Datakilden svarte ikke innen fristen."
+    if re.search(r"\bHTTP\s+5\d\d\b", error, re.IGNORECASE):
+        return "Datakilden hadde en midlertidig serverfeil."
+    # Only fixed, known descriptions may be returned, never arbitrary upstream text.
+    known = {
+        "nettfeil": "Nettverksforbindelsen til datakilden feilet.",
+        "Ufullstendig respons": "Datakilden leverte et ufullstendig svar.",
+        "Ufullstendig respons fra Otello IR": "Otello IR leverte et ufullstendig svar.",
+        "Otello IR svarte ikke": "Otello IR svarte ikke.",
+    }
+    return known.get(error, fallback)
+
+
 def _display_status(key: str, result: dict[str, Any]) -> tuple[str, str, bool]:
     status = str(result.get("status") or "").lower()
     reason = str(result.get("reason") or "")
@@ -94,7 +140,7 @@ def _display_status(key: str, result: dict[str, Any]) -> tuple[str, str, bool]:
         return "OK", "Siste kontroll fullført uten feil.", False
     if status == "skipped":
         detail = _SKIPPED_DETAILS.get(
-            (key, reason), reason.replace("_", " ") or "Ingen ny data å behandle."
+            (key, reason), _REASON_DETAILS.get(reason, "Ingen nye data ble behandlet i denne kontrollen.")
         )
         return "OK", detail, False
     if status == "not_available":
@@ -103,7 +149,7 @@ def _display_status(key: str, result: dict[str, Any]) -> tuple[str, str, bool]:
         ):
             return (
                 "BLOCKED",
-                "XP avviste automatisk tilgang (HTTP 403). "
+                "XP avviste automatisk tilgang. "
                 "Den offentlige rapportoversikten kan åpnes manuelt. "
                 "Ingen nye XP-estimater er bekreftet; eventuelle tidligere "
                 "validerte estimater beholdes.",
@@ -111,19 +157,19 @@ def _display_status(key: str, result: dict[str, Any]) -> tuple[str, str, bool]:
             )
         if key == "xp_preview" and error:
             detail = (
-                "Den valgfrie kontrollen hos XP kunne ikke fullføres. "
-                f"{error} Ingen nye estimater er hentet."
+                "Den valgfrie kontrollen hos XP kunne ikke fullføres. " +
+                _public_error_detail(reason, error, "Årsaken er ikke bekreftet.") + " Ingen nye estimater er hentet."
             )
             return "WAITING", detail, False
         known_result = _NOT_AVAILABLE_RESULTS.get((key, reason))
         if known_result is not None:
             return known_result
-        return "DEGRADED", error or reason.replace("_", " ") or "Kilden var ikke tilgjengelig.", True
+        return "DEGRADED", _public_error_detail(reason, error, "Datakilden var ikke tilgjengelig. Årsaken er ikke bekreftet."), True
     if status == "partial":
         return "DEGRADED", "Deler av innhentingen feilet; siste gode data beholdes.", True
     if status in {"error", "failed", "down"}:
-        return "ERROR", error or "Kildekontrollen feilet.", True
-    return "UNKNOWN", "Ingen ny Full Refresh-kontroll er registrert etter aktivering.", False
+        return "ERROR", _public_error_detail(reason, error, "Kildekontrollen feilet. Årsaken er ikke bekreftet."), True
+    return "UNKNOWN", "Ingen ny fulloppdatering er registrert etter aktivering.", False
 
 
 def _result_release_status(
@@ -197,13 +243,14 @@ def _operational_display_status(
 
     health_status = raw_health_status or "UNKNOWN"
     status = "ERROR" if health_status == "DOWN" else health_status
-    detail = values.get("error_message")
+    error = str(values.get("error_message") or "")
+    detail = None
     if status == "UNKNOWN":
         detail = "Ingen kildekontroll er registrert ennå."
     elif status == "OK":
         detail = "Siste kontroll fullført uten feil."
-    elif not detail:
-        detail = "Kilden har et registrert avvik; siste gode data beholdes."
+    else:
+        detail = _public_error_detail("", error, "Datakilden har et registrert avvik. Årsaken er ikke bekreftet.")
     return status, detail
 
 

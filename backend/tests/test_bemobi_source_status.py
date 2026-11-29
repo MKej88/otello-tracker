@@ -120,7 +120,7 @@ def test_optional_xp_access_error_is_waiting_not_data_degradation() -> None:
 
     assert status == "BLOCKED"
     assert "XP avviste automatisk tilgang" in detail
-    assert "HTTP 403" in detail
+    assert "HTTP 403" not in detail
     assert "Ingen nye XP-estimater er bekreftet" in detail
     assert uses_last_good is True
 
@@ -290,7 +290,7 @@ def test_otello_explicit_degraded_status_is_preserved(tmp_path: Path) -> None:
 
     assert otello["status"] == "DEGRADED"
     assert otello["uses_last_good"] is True
-    assert otello["detail"] == "Ufullstendig respons fra Otello IR"
+    assert otello["detail"] == "Otello IR leverte et ufullstendig svar."
 
 
 def test_otello_explicit_error_status_is_preserved(tmp_path: Path) -> None:
@@ -317,7 +317,7 @@ def test_otello_explicit_error_status_is_preserved(tmp_path: Path) -> None:
 
     assert otello["status"] == "ERROR"
     assert otello["uses_last_good"] is True
-    assert otello["detail"] == "Otello IR svarte ikke"
+    assert otello["detail"] == "Otello IR svarte ikke."
 
 
 def test_operational_source_status_uses_one_database_query(tmp_path: Path) -> None:

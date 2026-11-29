@@ -21,12 +21,12 @@ def test_display_status_preserves_general_status_policy() -> None:
     )
     assert _display_status("ir", {"status": "failed", "error": "nettfeil"}) == (
         "ERROR",
-        "nettfeil",
+        "Nettverksforbindelsen til datakilden feilet.",
         True,
     )
     assert _display_status("ir", {}) == (
         "UNKNOWN",
-        "Ingen ny Full Refresh-kontroll er registrert etter aktivering.",
+        "Ingen ny fulloppdatering er registrert etter aktivering.",
         False,
     )
 
@@ -53,7 +53,7 @@ def test_display_status_preserves_source_specific_exceptions() -> None:
         {"status": "not_available", "reason": "next_quarter_not_initialized"},
     ) == (
         "WAITING",
-        "Ingen offentlig XP-preview funnet for neste kvartal.",
+        "Ingen offentlig forhåndsrapport fra XP er funnet for neste kvartal.",
         False,
     )
 
@@ -145,7 +145,7 @@ def test_otello_explicit_degraded_status_is_preserved() -> None:
     )
 
     assert status == "DEGRADED"
-    assert detail == "Ufullstendig respons"
+    assert detail == "Datakilden leverte et ufullstendig svar."
 
 
 def test_otello_explicit_down_status_becomes_error() -> None:
@@ -166,4 +166,14 @@ def test_otello_explicit_down_status_becomes_error() -> None:
     )
 
     assert status == "ERROR"
-    assert detail == "Otello IR svarte ikke"
+    assert detail == "Otello IR svarte ikke."
+
+
+def test_public_source_errors_never_show_unrecognized_provider_details():
+    raw = "RuntimeError: secret_internal_code https://private.example"
+    state, detail, fallback = _display_status("ir", {"status": "failed", "error": raw})
+    assert state == "ERROR" and fallback
+    assert "secret_internal_code" not in detail and "RuntimeError" not in detail
+    assert _display_status("ir", {"status": "skipped", "reason": "unknown_internal_code"})[1] == "Ingen nye data ble behandlet i denne kontrollen."
+    assert "innen fristen" in _display_status("ir", {"status": "not_available", "error": "TimeoutError"})[1]
+    assert "nyere resultatrapport" in _display_status("result_release", {"status": "not_available", "reason": "newer_result_documents_not_parseable"})[1]
