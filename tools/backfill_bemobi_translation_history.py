@@ -48,7 +48,10 @@ AND CASE WHEN json_valid(metadata_json) THEN
              THEN 'padding-306-v1' ELSE 'padding-v1' END
      OR COALESCE(json_extract(metadata_json,'$.translation_backfill_checked_at'),'') <
     strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')) ELSE 0 END
-ORDER BY published_at DESC,id DESC LIMIT ?
+-- The verified incident gets the next available slot, without bypassing SCOPE,
+-- defer policy or the bounded historical buffer.
+ORDER BY CASE WHEN id=306 AND substr(published_at,1,10)='2026-05-15'
+              THEN 0 ELSE 1 END, published_at DESC,id DESC LIMIT ?
 """
 UPDATE = f"""
 UPDATE source_documents

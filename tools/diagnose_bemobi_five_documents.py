@@ -21,8 +21,8 @@ from bemobi_document_translation import (
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
 )
 
-IDS = (7538, 7537, 5282, 1475, 292, 306)
-PDF_PROBE_ID = 306
+IDS = (7538, 7537, 5282, 1475, 292, 306, 8624)
+PDF_PROBE_IDS = frozenset({306, 8624})
 AI_CATEGORIES = frozenset({
     'timeout', 'quota', 'capacity', 'account_access', 'model_unavailable',
     'request_too_large', 'invalid_request', 'provider_error', 'binding_error',
@@ -172,13 +172,13 @@ def diagnose(folder):
             print(json.dumps({"document_id": document_id, "route": index + 1, **shape}, sort_keys=True))
         try:
             local = folder / str(document_id)
-            if (local / "verified").is_file() and document_id != PDF_PROBE_ID:
+            if (local / "verified").is_file() and document_id not in PDF_PROBE_IDS:
                 with (local / "original.pdf").open("rb") as handle:
                     raw = bounded_read(handle, MAX_PDF)
                 route = "verified_r2"
             else:
                 manifest, raw = build_document(
-                    opener, row, listings, observe_pdf=observe if document_id == PDF_PROBE_ID else None
+                    opener, row, listings, observe_pdf=observe if document_id in PDF_PROBE_IDS else None
                 )
                 if manifest["schema"] == 2:
                     from bemobi_cvm_padding_normalization import processing_copy

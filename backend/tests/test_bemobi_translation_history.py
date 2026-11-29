@@ -68,3 +68,26 @@ def test_only_document_306_gets_new_defer_policy():
         assert db.execute(DEFER,(306,"306","2026-05-15")).rowcount == 1
         assert list(db.execute(SELECT,(6,))) == []
     db.close()
+
+
+def test_verified_306_prioritized_without_bypassing_capacity_scope_or_defer():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+    CREATE TABLE sources(id INTEGER,code TEXT);
+    INSERT INTO sources VALUES(1,'CVM');
+    CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,url TEXT,
+       published_at TEXT,metadata_json TEXT,translation_status TEXT,translation_attempts INTEGER,
+       extraction_status TEXT,summary_status TEXT);
+    INSERT INTO source_documents VALUES
+      (306,1,'CVM_IPE_METADATA','u306','2026-05-15','{"is_latest_version":true}',NULL,0,NULL,NULL),
+      (9000,1,'CVM_IPE_METADATA','u9000',date('now'),'{"is_latest_version":true}',NULL,0,NULL,NULL);
+    """)
+    if db.execute("SELECT date('2026-05-15') BETWEEN date('now','-24 months') AND date('now')").fetchone()[0]:
+        assert list(db.execute(SELECT,(0,))) == []
+        assert [r["document_id"] for r in db.execute(SELECT,(1,))] == [306]
+        assert db.execute(DEFER,(306,"u306","2026-05-15")).rowcount == 1
+        assert [r["document_id"] for r in db.execute(SELECT,(1,))] == [9000]
+        db.execute("UPDATE source_documents SET metadata_json='{\"is_latest_version\":false}' WHERE id=306")
+        assert [r["document_id"] for r in db.execute(SELECT,(6,))] == [9000]
+    db.close()
