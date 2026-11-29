@@ -8,6 +8,7 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from bounded_response import read_response_text
+from bemobi_news_translation import ir_norwegian_title
 
 COMPANY_ID = "deed72f2-beae-4c6f-b423-db57178bae31"
 SOURCE_URL = "https://ri.bemobi.com.br/en/financial-information/documents-filed-at-cvm/"
@@ -190,9 +191,7 @@ async def official_ir_news(repository, *, target_date: str) -> tuple[list[dict],
     for record in records:
         if record["date"] > target_date:
             continue
-        title = record["title"]
-        if "significant equity interest" in title.lower():
-            title = "Bemobi – melding om salg av vesentlig aksjepost"
+        title = ir_norwegian_title(record["title"], record["original_title"])
         is_report = record.get("document_kind") in {
             "EARNINGS_RELEASE", "FINANCIAL_STATEMENTS", "EARNINGS_PRESENTATION",
         }
@@ -203,8 +202,8 @@ async def official_ir_news(repository, *, target_date: str) -> tuple[list[dict],
             category_label="Resultatrapport" if is_report else "Selskapsmelding",
             importance="MEDIUM", classification="REVIEW",
             reason="Offisielt Bemobi-dokument; innholdet må vurderes.",
-            case_effect=None, nav_impact="NONE", summary="Offentlig dokument fra Bemobis IR-side. Ingen automatisk endring i NAV eller kontantstrøm.",
-            source="Bemobi IR", url=record["url"], original_url=record["url"], translation_status="NOT_REQUIRED",
+            case_effect=None, nav_impact="NONE", summary=None,
+            source="Bemobi IR", url=record["url"], original_url=record["url"], translation_status="UNQUEUED",
             translated_pdf_url=None, content_type="OFFICIAL",
             deduplication_key=filing_key(record["original_title"], record["date"]),
         ))

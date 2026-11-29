@@ -126,6 +126,11 @@ def test_live_news_merge_prefers_ir_without_duplicate(tmp_path):
     result = asyncio.run(news_and_events(repository, as_of_date="2026-10-17"))
     assert len(result["news"]) == 1
     assert result["news"][0]["source"] == "Bemobi IR"
+    connection.execute("UPDATE source_documents SET translation_status='READY',summary_status='READY',norwegian_title='Norsk tittel',norwegian_summary='Norsk sammendrag',translated_pdf_key=? WHERE id=?", ("translated/bemobi/"+ "a"*64 +"/bemobi-norsk.pdf",document))
+    result = asyncio.run(news_and_events(repository, as_of_date="2026-10-17"))
+    assert len(result["news"]) == 1
+    assert result["news"][0]["headline"] == "Norsk tittel"
+    assert result["news"][0]["translated_pdf_url"]
     connection.close()
 
 
@@ -237,3 +242,16 @@ def test_retired_feed_does_not_mask_notice_failure():
     assert result["status"] == "not_available"
     assert result["report_feed_status"] == "retired"
     assert repository.value == before
+
+
+def test_ir_jcp_is_norwegian_and_untranslated_content_is_not_a_summary():
+    repo = Repository()
+    notice = row()
+    notice.update(file_title="Notice to Shareholders - Interest on Equity",
+                  file_name_original="Aviso aos Acionistas - Juros sobre Capital Próprio")
+    repo.value = json.dumps(dict(checked_date="2026-10-17",
+        rows=ir.parse_ir_filings(payload([notice]), target_date="2026-10-17")))
+    items, _ = asyncio.run(ir.official_ir_news(repo, target_date="2026-10-17"))
+    assert items[0]["headline"] == "Melding til aksjonærene – renter på egenkapital"
+    assert items[0]["translation_status"] == "UNQUEUED"
+    assert items[0]["summary"] is None

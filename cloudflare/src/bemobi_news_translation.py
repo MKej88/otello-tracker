@@ -70,3 +70,21 @@ def translate_bemobi_news(
         return translated_headline, " | ".join(summary_parts)
 
     return str(headline or "Bemobi-melding"), str(summary) if summary else None
+
+
+def ir_norwegian_title(title: Any, original: Any = None) -> str:
+    """Known official labels only, never an invented content summary."""
+    text = f"{title or ''} {original or ''}".casefold()
+    if "interest on equity" in text or "juros sobre capital próprio" in text:
+        return "Melding til aksjonærene – renter på egenkapital"
+    if "statement of disposal of a significant equity interest" in text:
+        return "Bemobi – melding om salg av vesentlig aksjepost"
+    if "significant equity interest" in text or "participação acionária relevante" in text:
+        return "Bemobi – melding om vesentlig aksjepost"
+    if "earnings presentation" in text or "apresentação de resultados" in text:
+        return "Resultatpresentasjon"
+    if "earnings release" in text or "release de resultados" in text:
+        return "Resultatrapport"
+    if "dividend" in text:
+        return "Melding til aksjonærene – utbytte"
+    return str(title or original or "Bemobi-melding")

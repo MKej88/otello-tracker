@@ -394,7 +394,7 @@ def render_norwegian_pdf(title: str, published_at: str, body: str) -> bytes:
     return bytes(result)
 
 
-_TRANSLATE_INSTRUCTION = """Oversett hele portugisiske dokumentdelen til norsk bokmål. Bevar overskrifter, avsnitt, nummerering og tabellstruktur. Ikke endre, utelat eller tolke tall, valuta, prosenter, datoer, selskapsnavn, personnavn eller registreringsnumre. Bruk konsekvent: juros sobre capital próprio = renter på egenkapital (JCP), programa de recompra de ações = tilbakekjøpsprogram for aksjer, fato relevante = vesentlig melding, assembleia geral = generalforsamling, conselho de administração = styret. Returner bare oversettelsen."""
+_TRANSLATE_INSTRUCTION = """Oversett hele dokumentdelen fra portugisisk eller engelsk til norsk bokmål. Bevar overskrifter, avsnitt, nummerering og tabellstruktur. Ikke endre, utelat eller tolke tall, valuta, prosenter, datoer, selskapsnavn, personnavn eller registreringsnumre. Bruk konsekvent: juros sobre capital próprio = renter på egenkapital (JCP), programa de recompra de ações = tilbakekjøpsprogram for aksjer, fato relevante = vesentlig melding, assembleia geral = generalforsamling, conselho de administração = styret. Returner bare oversettelsen."""
 _SUMMARY_INSTRUCTION = """Skriv på norsk bokmål en faktabasert investorsammendrag på 2–5 korte setninger, innledet med «Kort fortalt:». Ta bare med hendelser, beløp, datoer og Otello-effekt som dokumentet gir dekning for. Skill tydelig mellom fakta, beregning og tolkning. Ikke klassifiser vesentlighet og ikke finn på tall. Returner nøyaktig ett JSON-objekt med strengfeltene title og summary. Ingen Markdown, kodegjerder eller forklaring utenfor objektet. Escape anførselstegn og linjeskift som gyldig JSON."""
 
 
@@ -794,7 +794,9 @@ async def process_pending_translations(
             if len(re.sub(r"\s+", "", text)) < 80:
                 raise ValueError("PDF-en mangler lesbar tekst og krever OCR")
             language = detect_language(text)
-            if language != "pt":
+            if language == "unknown":
+                raise ValueError("Dokumentspråket kunne ikke identifiseres sikkert")
+            if language == "nb":
                 await repository.run(
                     """UPDATE source_documents SET original_language=?, extraction_status='READY',
                        translation_status='NOT_REQUIRED', summary_status='NOT_REQUIRED',
@@ -855,13 +857,14 @@ async def process_pending_translations(
             await bucket.put(key, pdf, http_metadata={"contentType": "application/pdf"})
             stage = "database_write"
             await repository.run(
-                """UPDATE source_documents SET content_sha256=?, original_language='pt',
+                """UPDATE source_documents SET content_sha256=?, original_language=?,
                    extraction_status='READY', translation_status='READY', summary_status='READY',
                    norwegian_title=?, norwegian_summary=?, translated_pdf_key=?, translation_error=NULL,
                    translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                    translator_model=?, translator_version=?, translation_character_count=? WHERE id=?""",
                 (
                     content_hash,
+                    language,
                     title,
                     norwegian_summary,
                     key,
