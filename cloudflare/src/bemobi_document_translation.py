@@ -13,6 +13,9 @@ from typing import Any, Awaitable, Callable, Protocol
 from pypdf import PdfReader
 
 from bounded_response import read_response_bytes
+from bemobi_financial_rows import (
+    financial_row_signature, plan_financial_rows, translate_financial_rows,
+)
 
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_CHUNK_CHARACTERS = 4_000
@@ -325,12 +328,33 @@ async def _translate_protected_values(provider, chunk: str) -> str | None:
 
 async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
                                    *, depth: int = 0) -> str:
+    # A confidently identified table is handled before ordinary AI translation:
+    # the model never sees its numeric cells and the program copies them exactly.
+    table_plan = plan_financial_rows(chunk) if depth == 0 else None
+    table_signature = financial_row_signature(chunk) if table_plan is not None else ()
+
+    def table_ok(value: str) -> bool:
+        return not table_signature or financial_row_signature(value) == table_signature
+
+    def ordered_values(value: str) -> list[str]:
+        return [re.sub(r"\s+", "", item).casefold() for item in _VALUE_RE.findall(value)]
+
+    if table_plan is not None:
+        trace["table_attempts"] = trace.get("table_attempts", 0) + 1
+        rendered = await translate_financial_rows(
+            provider, table_plan, validate=validate_preserved_values, values=ordered_values,
+        )
+        if rendered is not None and table_ok(rendered) and not validate_preserved_values(chunk, rendered):
+            trace["table_rows_preserved"] = trace.get("table_rows_preserved", 0) + len(table_signature)
+            return rendered
+        trace["table_fallbacks"] = trace.get("table_fallbacks", 0) + 1
+
     # Keep the exact existing value-preservation policy. Retry the entire
     # affected chunk, not just the missing numbers, to preserve their context.
     # Do not include a numbered artificial chunk identifier in the AI input.
     translated = await provider.complete(_TRANSLATE_INSTRUCTION, chunk)
     missing = validate_preserved_values(chunk, translated)
-    if missing:
+    if missing or not table_ok(translated):
         trace["value_chunk_retries"] = trace.get("value_chunk_retries", 0) + 1
         translated = await provider.complete(
             _TRANSLATE_INSTRUCTION + "\nForrige svar manglet tall eller datoer. "
@@ -340,13 +364,13 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
             chunk,
         )
         missing = validate_preserved_values(chunk, translated)
-    if missing and depth == 0:
+    if (missing or not table_ok(translated)) and depth == 0:
         trace["protected_value_attempts"] = trace.get("protected_value_attempts", 0) + 1
         protected = await _translate_protected_values(provider, chunk)
-        if protected is not None:
+        if protected is not None and table_ok(protected):
             trace["protected_value_recovered"] = trace.get("protected_value_recovered", 0) + 1
             return protected
-    if missing and depth < MAX_VALUE_SPLIT_DEPTH:
+    if (missing or not table_ok(translated)) and depth < MAX_VALUE_SPLIT_DEPTH:
         parts = _split_for_value_recovery(chunk)
         if parts is not None:
             trace["value_chunk_splits"] = trace.get("value_chunk_splits", 0) + 1
@@ -366,6 +390,9 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         }
         trace["value_missing_kinds"]["other"] = len(missing) - sum(trace["value_missing_kinds"].values())
         raise ValuePreservationError(len(missing))
+    if not table_ok(translated):
+        trace["table_rows_unverified"] = len(table_signature)
+        raise ValueError("Finansielle tabellrader kunne ikke verifiseres")
     return translated
 
 
@@ -406,7 +433,7 @@ def render_norwegian_pdf(title: str, published_at: str, body: str) -> bytes:
         "",
         "UOFFISIELL NORSK OVERSETTELSE",
         "Denne oversettelsen er generert automatisk for å gjøre dokumentet lettere",
-        "tilgjengelig. Det portugisiske originaldokumentet fra Bemobi/CVM er den",
+        "tilgjengelig. Originaldokumentet fra Bemobi/CVM er den",
         "autoritative kilden.",
         "",
     ]
