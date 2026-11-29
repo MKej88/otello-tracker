@@ -13,6 +13,9 @@ import scheduled  # noqa: E402
 
 
 class _Repository:
+    async def run(self, *args, **kwargs):
+        return None
+
     def __init__(self) -> None:
         self.finished_status: str | None = None
 

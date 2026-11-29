@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from bemobi_news_translation import translate_bemobi_news
 from cvm_freshness import CVM_IPE_MAX_AGE_DAYS
+from newsweb_fast_check import KEY as NEWSWEB_FAST_CHECK_KEY, latest_newsweb_check
 from bemobi_ir_news import official_ir_news, filing_key
 from bemobi_agenda import agenda_events, merge_agenda_events
 
@@ -204,7 +205,7 @@ def _event(
 
 async def news_source_freshness(repository, *, now: datetime | None = None) -> dict:
     """Measure source checks, not the age of the most recent company announcement."""
-    rows, archive = await asyncio.gather(
+    rows, archive, fast_newsweb = await asyncio.gather(
         repository.all(
         """SELECT s.code, sh.checked_at, sh.status
         FROM sources s
@@ -214,11 +215,18 @@ async def news_source_freshness(repository, *, now: datetime | None = None) -> d
         )
         WHERE s.code IN ('NEWSWEB', 'CVM', 'BEMOBI_IR')""", ()),
         repository.first("SELECT value FROM runtime_state WHERE key=? LIMIT 1", ("cvm_ipe_archive_freshness",)),
+        repository.first("SELECT value,updated_at FROM runtime_state WHERE key=? LIMIT 1", (NEWSWEB_FAST_CHECK_KEY,)),
     )
     by_code = {row["code"]: row for row in rows}
     current = now or datetime.now(UTC)
+    nightly_newsweb = by_code.get("NEWSWEB", {})
+    by_code["NEWSWEB"] = latest_newsweb_check(nightly_newsweb, fast_newsweb, current)
     timestamps = []
     problems = []
+    # A healthy fast poll must not conceal an unresolved nightly archive/group failure.
+    if (nightly_newsweb.get("status") in {"DOWN", "DEGRADED"}
+            and by_code["NEWSWEB"] is not nightly_newsweb):
+        problems.append("NewsWeb: avvik ved siste fullkontroll")
     for code, label, max_hours in (
         ("NEWSWEB", "NewsWeb", 2),
         ("CVM", "CVM", 36),
