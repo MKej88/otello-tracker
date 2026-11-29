@@ -21,6 +21,7 @@ try:
     from .life360_market_data import repair_life360_lif_if_stale
     from .nav_refresh import refresh_dirty_nav_layers
     from .newsweb_fast_refresh import collect_newsweb_fast
+    from .newsweb_fast_check import record_newsweb_fast_check
     from .oslo_calendar import is_oslo_bors_trading_day
     from .otec_activity import refresh_otec_daily_activity
     from .otec_ingestion import (
@@ -47,6 +48,7 @@ except ImportError:
     from life360_market_data import repair_life360_lif_if_stale
     from nav_refresh import refresh_dirty_nav_layers
     from newsweb_fast_refresh import collect_newsweb_fast
+    from newsweb_fast_check import record_newsweb_fast_check
     from oslo_calendar import is_oslo_bors_trading_day
     from otec_activity import refresh_otec_daily_activity
     from otec_ingestion import (
@@ -412,6 +414,13 @@ async def run_fast_refresh(
         }
 
     await renew("after NewsWeb")
+    await _safe_async_step(
+        "newsweb_check_record",
+        lambda: record_newsweb_fast_check(repository, newsweb),
+        steps=steps,
+        errors=errors,
+        timings_ms=timings_ms,
+    )
 
     if archive_bucket is None:
         report_result = {

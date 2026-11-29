@@ -14,6 +14,46 @@ from news_events import _company_name, _news_item, news_and_events, news_source_
 
 
 class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
+    async def test_fast_newsweb_status_overrides_old_success_not_other_sources(self):
+        import json
+
+        class Repository:
+            status = "OK"
+            stamp = "2026-09-30T10:55:00Z"
+            nightly = "OK"
+            cvm = "OK"
+
+            async def first(self, query, parameters=()):
+                if parameters == ("newsweb_fast_check_v1",):
+                    return {"value": json.dumps({"status": self.status}), "updated_at": self.stamp}
+                return None
+
+            async def all(self, query, parameters):
+                return [
+                    {"code": "NEWSWEB", "checked_at": "2026-09-30T03:40:00Z", "status": self.nightly},
+                    {"code": "CVM", "checked_at": "2026-09-30T03:41:00Z", "status": self.cvm},
+                    {"code": "BEMOBI_IR", "checked_at": "2026-09-30T03:42:00Z", "status": "OK"},
+                ]
+
+        repo = Repository()
+        now = datetime(2026, 9, 30, 11, 10, tzinfo=UTC)
+        result = await news_source_freshness(repo, now=now)
+        self.assertIsNone(result["warning"])
+        self.assertEqual(result["checked_at"], "2026-09-30T03:41:00+00:00")
+        repo.status = "DOWN"
+        self.assertIn("NewsWeb: avvik ved siste kontroll", (await news_source_freshness(repo, now=now))["warning"])
+        repo.status = "OK"
+        repo.cvm = "DOWN"
+        repo.nightly = "DEGRADED"
+        result = await news_source_freshness(repo, now=now)
+        self.assertIn("NewsWeb: avvik ved siste fullkontroll", result["warning"])
+        self.assertIn("CVM: avvik ved siste kontroll", result["warning"])
+        repo.nightly = repo.cvm = "OK"
+        repo.stamp = "2026-09-30T04:00:00Z"
+        self.assertIn("NewsWeb: kontrollen er forsinket", (await news_source_freshness(repo, now=now))["warning"])
+        repo.stamp = "2026-09-30T12:00:00Z"
+        self.assertIn("NewsWeb: kontrollen er forsinket", (await news_source_freshness(repo, now=now))["warning"])
+
     async def test_uses_oldest_source_check_and_does_not_require_new_announcements(self):
         class Repository:
             async def first(self, query, parameters=()):

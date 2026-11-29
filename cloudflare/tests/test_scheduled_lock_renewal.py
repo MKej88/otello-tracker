@@ -13,6 +13,9 @@ import scheduled  # noqa: E402
 
 
 class _Repository:
+    async def run(self, *args, **kwargs):
+        return None
+
     async def start_job(self, **kwargs: object) -> int:
         return 42
 
