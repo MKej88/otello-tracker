@@ -102,3 +102,55 @@ def test_306_exception_is_pinned_to_exact_prefix_date_and_size(monkeypatch, tmp_
         validate_manifest(changed, IDENTITY, policy.DELIVERY_306)
     with pytest.raises(ValueError):
         policy.processing_copy(wrong, manifest)
+
+
+def test_8624_requires_both_exact_metadata_fingerprints(monkeypatch, tmp_path):
+    import io
+    import hashlib
+    from pypdf import PdfReader, PdfWriter
+    import bemobi_cvm_padding_normalization as policy
+
+    writer = PdfWriter()
+    writer.append_pages_from_reader(PdfReader(io.BytesIO(sample_pdf())))
+    writer.add_metadata({"/CreationDate": "D:20261113000000Z"})
+    out = io.BytesIO()
+    writer.write(out)
+    prefix = out.getvalue()
+    prefix = prefix[:prefix.rfind(b"%%EOF")+5]
+    assert prefix.count(b"20261113000000Z") == 1
+    canonical_prefix = prefix.replace(b"20261113000000Z", b"20261113000001Z")
+    alternative = prefix + b"\0"*96141
+    canonical = canonical_prefix + b"\0"*96141 + b"x"*25
+    for name, value in {
+        "PREFIX_8624_BYTES": len(prefix),
+        "ORIGINAL_8624_BYTES": len(alternative),
+        "CANONICAL_8624_BYTES": len(canonical),
+        "ORIGINAL_8624_PREFIX_SHA256": hashlib.sha256(prefix).hexdigest(),
+        "CANONICAL_8624_PREFIX_SHA256": hashlib.sha256(canonical_prefix).hexdigest(),
+    }.items():
+        monkeypatch.setattr(policy, name, value)
+    listing = fixture()["listing"]
+    listing["d"]["dados"] = listing["d"]["dados"].replace("12/11/2026", "13/11/2026")
+    manifest, processing = build_manifest(IDENTITY, policy.DELIVERY_8624, listing, canonical, alternative)
+    assert manifest["policy"] == policy.POLICY_8624
+    assert manifest["canonical_prefix_sha256"] == policy.CANONICAL_8624_PREFIX_SHA256
+    assert processing == prefix+b"\n"
+    write_local_pair(tmp_path, manifest, alternative)
+    assert len(verify_local_pair(tmp_path, manifest, IDENTITY, policy.DELIVERY_8624)) == 2
+    assert (tmp_path/"original.pdf").read_bytes() == alternative
+    assert verify_manifest_pair(manifest, alternative, processing) == processing
+    for bad in (canonical.replace(b"20261113000001Z", b"20261113000002Z"), canonical+b"x"):
+        with pytest.raises(ValueError):
+            build_manifest(IDENTITY, policy.DELIVERY_8624, listing, bad, alternative)
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, policy.DELIVERY_8624, listing, canonical, alternative[:-1]+b"x")
+    with pytest.raises(ValueError):
+        build_manifest(IDENTITY, DELIVERY, fixture()["listing"], canonical, alternative)
+    changed = copy.deepcopy(manifest)
+    changed["canonical_prefix_sha256"] = "0"*64
+    with pytest.raises(ValueError):
+        validate_manifest(changed, IDENTITY, policy.DELIVERY_8624)
+    with pytest.raises(ValueError):
+        verify_manifest_pair(changed, alternative, processing)
+    with pytest.raises(ValueError):
+        verify_manifest_pair(manifest, alternative.replace(b"20261113000000Z", b"20261113000003Z"), processing)

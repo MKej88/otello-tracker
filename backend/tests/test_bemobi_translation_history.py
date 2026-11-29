@@ -91,3 +91,28 @@ def test_verified_306_prioritized_without_bypassing_capacity_scope_or_defer():
         db.execute("UPDATE source_documents SET metadata_json='{\"is_latest_version\":false}' WHERE id=306")
         assert [r["document_id"] for r in db.execute(SELECT,(6,))] == [9000]
     db.close()
+
+
+def test_8624_recheck_is_scoped_and_prioritized():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+    CREATE TABLE sources(id INTEGER,code TEXT);
+    INSERT INTO sources VALUES(1,'CVM');
+    CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,url TEXT,
+       published_at TEXT,metadata_json TEXT,translation_status TEXT,translation_attempts INTEGER,
+       extraction_status TEXT,summary_status TEXT);
+    INSERT INTO source_documents VALUES
+      (8624,1,'CVM_IPE_METADATA','u8624','2026-11-13','{"is_latest_version":true}',NULL,0,NULL,NULL),
+      (8625,1,'CVM_IPE_METADATA','u8625','2026-11-13','{"is_latest_version":true}',NULL,0,NULL,NULL),
+      (9000,1,'CVM_IPE_METADATA','u9000',date('now'),'{"is_latest_version":true}',NULL,0,NULL,NULL);
+    UPDATE source_documents SET metadata_json=json_set(metadata_json,
+       '$.translation_backfill_policy','padding-v1',
+       '$.translation_backfill_checked_at',strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       WHERE id IN (8624,8625);
+    """)
+    if db.execute("SELECT date('2026-11-13') BETWEEN date('now','-24 months') AND date('now')").fetchone()[0]:
+        assert [r["document_id"] for r in db.execute(SELECT,(1,))] == [8624]
+        assert db.execute(DEFER,(8624,"u8624","2026-11-13")).rowcount == 1
+        assert [r["document_id"] for r in db.execute(SELECT,(6,))] == [9000]
+    db.close()
