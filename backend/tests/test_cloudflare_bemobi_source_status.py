@@ -30,7 +30,7 @@ def test_optional_xp_access_error_is_waiting_not_data_degradation() -> None:
 
     assert status == "BLOCKED"
     assert "XP avviste automatisk tilgang" in detail
-    assert "HTTP 403" in detail
+    assert "HTTP 403" not in detail
     assert "Ingen nye XP-estimater er bekreftet" in detail
     assert uses_last_good is True
 
@@ -133,3 +133,18 @@ def test_investor_sources_keep_definition_order_queries_and_labels() -> None:
         "consensus", "FORWARD_CONSENSUS", None,
         "xp_preview", "NEXT_QUARTER", "XP",
     )
+
+
+def test_public_source_explanations_match_reference_for_errors():
+    from app.bemobi.source_status import _display_status as reference_status
+    for key, result in (
+        ("ir", {"status": "failed", "error": "RuntimeError: internal_secret"}),
+        ("ir", {"status": "skipped", "reason": "rotating_cpu_budget"}),
+        ("result_release", {"status": "not_available", "reason": "newer_result_documents_not_parseable"}),
+        ("xp_preview", {"status": "not_available", "error": "HTTP 403"}),
+        ("xp_preview", {"status": "not_available", "error": "TimeoutError"}),
+        ("ir", {}),
+    ):
+        actual = _display_status(key, result)
+        assert actual == reference_status(key, result)
+        assert "internal_secret" not in actual[1]
