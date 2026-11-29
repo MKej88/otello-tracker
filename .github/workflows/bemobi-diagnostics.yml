@@ -105,7 +105,7 @@ jobs:
         with:
           node-version: "22"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-      - name: Les kun de ni avgrensede dokumentradene
+      - name: Les kun de sju dokumentradene
         env:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

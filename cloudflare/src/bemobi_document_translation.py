@@ -305,15 +305,19 @@ async def _translate_protected_values(provider, chunk: str) -> str | None:
     )
     # Require the same value-marker groups on each numeric row. Reflow of
     # purely textual lines is fine, but moving values across rows is not.
-    row_markers = lambda text: [markers for line in text.splitlines()
-                                if (markers := re.findall(r"ZXQVALUE[A-Z]{4}QXZ", line))]
+    def row_markers(text: str) -> list[list[str]]:
+        return [markers for line in text.splitlines()
+                if (markers := re.findall(r"ZXQVALUE[A-Z]{4}QXZ", line))]
+
     if row_markers(masked) != row_markers(translated):
         return None
     restored = _restore_protected_values(translated, values)
     if restored is None or validate_preserved_values(chunk, restored):
         return None
     # Exact ordered occurrences, not only the previous set-based check.
-    normalize = lambda v: re.sub(r"\s+", "", v).casefold()
+    def normalize(value: str) -> str:
+        return re.sub(r"\s+", "", value).casefold()
+
     if [normalize(v) for v in _VALUE_RE.findall(chunk)] != [normalize(v) for v in _VALUE_RE.findall(restored)]:
         return None
     return restored
