@@ -2,7 +2,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from probe_free_oslo_fx import awesome_points, biquote_points, candidates
+from probe_free_oslo_fx import awesome_points, biquote_points, candidates, pilot_date, close_benchmark, compare_close_reference
 
 
 class ProbeTests(unittest.TestCase):
@@ -38,6 +38,32 @@ class ProbeTests(unittest.TestCase):
         t = datetime(2026,11,27,15,25,tzinfo=UTC)
         result = candidates({"NOKBRL": {t: Decimal("0.5")}}, t-timedelta(minutes=5), t)
         self.assertEqual(result[0][2:], ("inverse", Decimal("2")))
+
+
+    def test_pilot_is_limited_to_five_sessions_and_postclose_window(self):
+        for day in (30,):
+            self.assertEqual(pilot_date(datetime(2026,11,day,16,15,tzinfo=UTC)).isoformat(), "2026-11-30")
+        for day in range(1,5):
+            self.assertEqual(pilot_date(datetime(2026,12,day,16,15,tzinfo=UTC)).day, day)
+        for stamp in ("2026-11-27T16:15:00Z", "2026-11-30T15:15:00Z",
+                      "2026-12-04T18:30:00Z", "2026-12-07T16:15:00Z"):
+            self.assertIsNone(pilot_date(datetime.fromisoformat(stamp)))
+
+    def test_close_comparison_requires_correct_session_and_matching_bar(self):
+        close = datetime(2026,11,30,15,25,tzinfo=UTC)
+        observed = close-timedelta(seconds=1)
+        public = {"oslo_close_at": close.isoformat(), "fx_movement": {
+            "reference_source": "EXCHANGERATE_DEV", "reference_at": observed.isoformat(),
+            "reference_rate": "2.0", "latest_rate": "999"}}
+        reference = close_benchmark(public, close)
+        self.assertEqual(reference, (observed, Decimal("2.0")))
+        series = {"USDNOK": {close: Decimal("10.01")},
+                  "USDBRL": {close: Decimal("5")}}
+        report = compare_close_reference(series, close, reference)
+        self.assertEqual(report["close_comparison"], "approximate_same_minute")
+        self.assertEqual(report["difference_pct"], 0.1)
+        self.assertEqual(compare_close_reference({}, close, reference)["close_comparison"], "no_matching_bar")
+        self.assertIsNone(close_benchmark(public, close+timedelta(days=1)))
 
 
 if __name__ == "__main__":
