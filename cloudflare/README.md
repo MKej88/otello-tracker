@@ -39,9 +39,16 @@ GET /api/news-events
 ```text
 Fast refresh:   */30 * * * *
 Full Workflow:  35 3 * * * UTC
+Diagnosevakt:    05:30 og 06:00 UTC via halvtimestriggeren
 ```
 
 Begge write-paths bruker `runtime_state`-låsen `cloudflare_refresh_writer_lock`. Fast refresh hopper kontrollert over dersom Full Workflow holder låsen. Full Workflow bruker garantert cleanup for å forsøke å frigjøre låsen også ved feil, og låsen har expiry som siste sikkerhetsnett. En startet D1-jobb som fortsatt står `RUNNING` terminaliseres til `FAILED` ved hard Workflow-feil.
+
+## Uavhengig fristkontroll
+
+Cloudflare sjekker den offentlige GitHub-statusrapporten #164 på morgenens halvtimestriggere 05:30 og 06:00 UTC (06:30 og 07:00 CET; 07:30 og 08:00 CEST). Kontrollen kjøres før hurtigoppdateringen og er uavhengig av GitHubs cron. Hvis forventet datadato mangler eller rapporten ikke kan leses, kontrolleres lagret D1-fulljobb, preflight, NAV, kildehelse og seneste hurtigjobb. Dette er en avgrenset reservekontroll, ikke en erstatning for alle GitHub-diagnosens kontroller. Den skriver ikke markedsdata, starter ikke fulloppdatering og oppdaterer ikke #164.
+
+Varsel sendes via eksisterende STATUS_EMAIL-binding, maksimalt ett forsøk per datadato. En atomisk registrering i runtime_state dedupliserer også usikre e-postsvar; resultat og eventuell leveringsfeil lagres. Ingen GitHub-token er nødvendig. Feil i kontrollen skal ikke stanse hurtigoppdateringen. Verifiser første ordinære cron og status/varsling i produksjon før #977 lukkes.
 
 ## Fast refresh
 
@@ -138,3 +145,7 @@ Se:
 - `../docs/runbook.md`
 - `../docs/migration-history.md`
 - `../docs/cloudflare-paid-cost-guard.md`
+
+## Varsler for Bemobi-oversettelser
+
+Planlagt historisk kø (24 måneder) får 24 timer fra den dokumenterte køleggingen (`translation_backfill_queued_at`), ikke fra dokumentets publiseringsdato. Historiske dokumenter innen fristen uten registrert feil telles separat som `historical_pending`. Ugyldig eller fremtidig køtidsstempel gir ingen ekstra frist. Reelle ventende feil (`retry_pending`), feilede/oppbrukte forsøk, overskredet køfrist og behandling som står fast i mer enn seks timer varsles fortsatt. Ordinære dokumenter uten historikkmarkør beholder eksisterende frist. Ingen endring av køprioritering, forsøk eller verdikontroll.

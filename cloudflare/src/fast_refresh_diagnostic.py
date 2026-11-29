@@ -222,7 +222,7 @@ def public_fast_refresh_warning(record: dict, *, now: datetime, max_age: timedel
         translation = _metadata(record.get("metadata_json"))["steps"]["bemobi_translation"]
         queue = translation.get("queue")
         if isinstance(queue, dict):
-            counts = {key: queue[key] for key in ("failed", "exhausted", "overdue")
+            counts = {key: queue[key] for key in ("failed", "exhausted", "overdue", "historical_pending", "retry_pending")
                       if type(queue.get(key)) is int and queue[key] >= 0}
             failed = translation.get("failed")
             if type(failed) is int and failed >= 0:

@@ -20,6 +20,7 @@ from bemobi_document_translation import (  # noqa: E402
     WorkersAIProvider,
     probe_workers_ai,
     run_translation_queue,
+    translation_queue_health,
     _download_original,
     _official_document_fallbacks,
     _summarize_document,
@@ -713,3 +714,77 @@ class BoundedDocumentProgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("translation_status='PENDING'", query)
         self.assertEqual(params, (9, 3))
         self.assertEqual(diagnostics[0]["outcome"], "progress")
+
+
+class TranslationQueueWarningPolicyTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            CREATE TABLE sources(id INTEGER PRIMARY KEY, code TEXT);
+            INSERT INTO sources VALUES (1,'CVM'),(2,'BEMOBI_IR'),(3,'OTHER');
+            CREATE TABLE source_documents(
+                source_id INTEGER, translation_status TEXT, translation_attempts INTEGER,
+                translation_processed_at TEXT, translation_error TEXT,
+                published_at TEXT, metadata_json TEXT);
+        """)
+
+    def tearDown(self):
+        self.db.close()
+
+    def add(self, status="PENDING", *, source=1, attempts=0, error=None,
+            staged=None, age="-30 days", processed=None, metadata=None):
+        if metadata is None:
+            metadata = "{}"
+            if staged is not None:
+                stamp = self.db.execute("SELECT datetime('now',?)", (staged,)).fetchone()[0]
+                metadata = json.dumps({"translation_backfill_queued_at": stamp})
+        stamp = None if processed is None else self.db.execute(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now',?)", (processed,)).fetchone()[0]
+        self.db.execute("""
+            INSERT INTO source_documents VALUES(?,?,?,?,?,date('now',?),?)
+        """, (source,status,attempts,stamp,error,age,metadata))
+
+    async def first(self, sql, parameters):
+        return dict(self.db.execute(sql, parameters).fetchone())
+
+    async def test_fresh_historical_queue_does_not_warn(self):
+        self.add(staged="-2 hours")
+        self.add(staged="-3 hours", attempts=1, processed="-1 hour")
+        self.add(age="-10 days", source=3)
+        with patch("bemobi_document_translation.process_pending_translations",
+                   return_value={"selected":0,"completed":0,"failed":0}):
+            result = await run_translation_queue(self, object(), SimpleNamespace(model="test"))
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["queue"]["historical_pending"], 2)
+        self.assertEqual(result["queue"]["overdue"], 0)
+
+    async def test_real_failures_are_not_hidden_by_recent_staging(self):
+        self.add(staged="-2 hours", attempts=1, error="AI error")
+        self.add("FAILED", staged="-2 hours", attempts=3)
+        self.add("PROCESSING", staged="-1 hour", processed="-7 hours")
+        self.add("PROCESSING", staged="-1 hour", processed="-1 hour")
+        queue = await translation_queue_health(self)
+        self.assertEqual(queue["retry_pending"], 1)
+        self.assertEqual(queue["failed"], 1)
+        self.assertEqual(queue["exhausted"], 1)
+        self.assertEqual(queue["overdue"], 1)
+        self.assertEqual(queue["historical_pending"], 0)
+
+    async def test_pending_retry_alone_warns(self):
+        self.add(staged="-2 hours", attempts=1, error="AI error")
+        with patch("bemobi_document_translation.process_pending_translations",
+                   return_value={"selected":0,"completed":0,"failed":0}):
+            result = await run_translation_queue(self, object(), SimpleNamespace(model="test"))
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["queue"]["retry_pending"], 1)
+
+    async def test_old_staging_and_invalid_metadata_still_warn(self):
+        self.add(staged="-25 hours")
+        self.add()
+        self.add(metadata="{broken")
+        self.add(staged="+2 days")
+        self.add(age="0 days", source=2)
+        queue = await translation_queue_health(self)
+        self.assertEqual(queue["overdue"], 4)
+        self.assertEqual(queue["historical_pending"], 0)

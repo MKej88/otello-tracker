@@ -39,15 +39,16 @@ def test_python_cron_handler_keeps_documented_four_parameter_signature() -> None
     ]
 
 
-def _run_handler(cron: str, *, fallback_env: bool = False):
+def _run_handler(cron: str, *, fallback_env: bool = False, watchdog_due: bool = False, watchdog_fails: bool = False):
     import asyncio
+    import json
     import sys
     import types
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock, Mock, patch
 
     scheduled = _scheduled_method()
-    namespace = {"datetime": datetime, "UTC": UTC}
+    namespace = {"datetime": datetime, "UTC": UTC, "json": json}
     exec(
         compile(ast.Module(body=[scheduled], type_ignores=[]), str(ENTRYPOINT), "exec"),
         namespace,
@@ -71,12 +72,22 @@ def _run_handler(cron: str, *, fallback_env: bool = False):
         return {"status": "SUCCESS"}
 
 
+    async def watchdog(*args, **kwargs):
+        events.append("watchdog")
+        if watchdog_fails:
+            raise RuntimeError("diagnostic unavailable")
+        return {"status": "published"}
+
     nightly_mock = AsyncMock(side_effect=nightly)
     bindings = types.SimpleNamespace(
         DB=object(), FULL_REFRESH=object(), SOURCE_ARCHIVE=object()
     )
     controller = types.SimpleNamespace(cron=cron, scheduledTime=1790654400000)
     modules = {
+        "nightly_diagnostic_watchdog": types.SimpleNamespace(
+            watchdog_due=Mock(return_value=watchdog_due),
+            run_watchdog=AsyncMock(side_effect=watchdog),
+        ),
         "bemobi_after_oslo": types.SimpleNamespace(
             REFERENCE_CRONS=("37-43 14,15 * * 1-5", "17-23 11,12 * * 1-5"),
             run_reference_capture=AsyncMock(side_effect=reference),
@@ -137,3 +148,17 @@ def test_post_close_cron_runs_independent_refresh_without_nightly() -> None:
     assert result["status"] == "SUCCESS"
     assert events == ["postclose"]
     nightly.assert_not_awaited()
+
+
+def test_morning_watchdog_runs_before_fast_refresh() -> None:
+    result, events, _, _ = _run_handler("*/30 * * * *", watchdog_due=True)
+    assert events == ["watchdog", "fast", "nightly"]
+    assert result["status"] == "SUCCESS"
+
+
+def test_watchdog_failure_does_not_block_fast_refresh() -> None:
+    result, events, _, _ = _run_handler(
+        "*/30 * * * *", watchdog_due=True, watchdog_fails=True
+    )
+    assert events == ["watchdog", "fast", "nightly"]
+    assert result["nightly_trigger"]["status"] == "STARTED"
