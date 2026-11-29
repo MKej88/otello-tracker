@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from audit_bemobi_translation_archive import COUNTS, DETAIL, VERSIONS, report
+from audit_bemobi_translation_archive import COUNTS, DETAIL, VERSIONS, ROLLING, report
 
 
 def test_inventory_does_not_confuse_superseded_versions_and_unqueued(capsys):
@@ -25,16 +25,18 @@ def test_inventory_does_not_confuse_superseded_versions_and_unqueued(capsys):
       (6,3,'2020-01-01','FAILED','OTHER','https://secret.example/f','{}',3,NULL,NULL),
       (7,2,NULL,'READY','IR_PDF','https://secret.example/g','{}',1,NULL,NULL);
     """)
+    db.execute("""INSERT INTO source_documents VALUES(8,1,date('now'),NULL,'CVM_IPE_METADATA','https://secret.example/h','{"is_latest_version":true}',0,NULL,NULL)""")
+    assert [dict(r) for r in db.execute(ROLLING)] == [{"year": db.execute("SELECT strftime('%Y','now')").fetchone()[0], "status":"UNQUEUED", "total":1, "exhausted":0, "ready_without_pdf":0, "ready_without_summary":0}]
     before = db.total_changes
     rows = [dict(r) for r in db.execute(COUNTS)]
-    cvm = next(r for r in rows if r["source"] == "CVM")
+    cvm = next(r for r in rows if r["source"] == "CVM" and r["year"] == "2021")
     assert cvm["total"] == 4 and cvm["unqueued"] == 2 and cvm["exhausted"] == 1
     unknown = next(r for r in rows if r["year"] == "UNKNOWN")
     assert unknown["ready_without_pdf"] == unknown["ready_without_summary"] == 1
     detail = [dict(r) for r in db.execute(DETAIL)]
     assert any(r["version"] == "LATEST" and r["status"] == "UNQUEUED" for r in detail)
     assert any(r["version"] == "SUPERSEDED" and r["status"] == "UNQUEUED" for r in detail)
-    assert sum(r["total"] for r in db.execute(VERSIONS)) == 6
+    assert sum(r["total"] for r in db.execute(VERSIONS)) == 7
     report(lambda sql, params: {"results": [dict(r) for r in db.execute(sql, params)]})
     assert "secret.example" not in capsys.readouterr().out
     assert db.total_changes == before

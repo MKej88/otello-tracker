@@ -35,7 +35,13 @@ AI_CATEGORIES = frozenset({
 SQL = """
 SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
-       sd.translation_error AS error
+       sd.translation_error AS error,
+       CASE WHEN sd.translation_status IN ('FAILED','PENDING') AND sd.translation_attempts BETWEEN 1 AND 2
+            THEN CASE WHEN sd.translation_processed_at IS NULL OR sd.translation_processed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')
+                      THEN 'eligible' ELSE 'cooldown' END
+            ELSE 'not_applicable' END AS retry_state,
+       CASE WHEN sd.translation_status IN ('FAILED','PENDING') AND sd.translation_attempts BETWEEN 1 AND 2
+            THEN strftime('%Y-%m-%dT%H:%M:%SZ',sd.translation_processed_at,'+6 hours') ELSE NULL END AS retry_after
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
 WHERE s.code='CVM' AND sd.id=?
 """
@@ -107,6 +113,8 @@ def collect(folder):
             "document_id": document_id, "delivery": delivery,
             "status": status if status in {"FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED"} else "UNQUEUED" if not status else "unknown",
             "attempts": attempts if type(attempts) is int and 0 <= attempts <= 100 else None,
+            "retry_state": row.get("retry_state") if row.get("retry_state") in {"eligible","cooldown","not_applicable"} else None,
+            "retry_after": row.get("retry_after") if isinstance(row.get("retry_after"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", row["retry_after"]) else None,
             **classify_error(row.get("error")),
         }
         print(json.dumps(info, sort_keys=True))

@@ -477,22 +477,30 @@ class TranslationRetryTest(unittest.IsolatedAsyncioTestCase):
                         (4,1,'https://example.com/recent.pdf','Nylig','FAILED',strftime('%Y-%m-%dT%H:%M:%fZ','now'),1),
                         (5,1,'https://example.com/exhausted.pdf','Oppbrukt','FAILED',strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 hours'),3),
                         (6,1,'https://example.com/retry.pdf','Vent','PENDING',strftime('%Y-%m-%dT%H:%M:%fZ','now'),1);
+                    INSERT INTO source_documents
+                        (id,source_id,url,title,published_at,translation_status,translation_attempts)
+                        VALUES (7,1,'https://example.com/queued.pdf','Ny kø',date('now'),'PENDING',0);
+                    UPDATE source_documents SET published_at=date('now','-3 months') WHERE id=3;
                     """)
 
             async def all(self, query: str, parameters: tuple[object, ...]):
-                return [
-                    dict(row)
-                    for row in self.connection.execute(query, parameters).fetchall()
-                ]
+                rows = [dict(row) for row in self.connection.execute(query, parameters).fetchall()]
+                self.selected = [row["id"] for row in rows]
+                return rows
 
             async def run(self, query: str, parameters: tuple[object, ...]):
                 return SimpleNamespace(meta=SimpleNamespace(changes=0))
 
+        repository = Repository()
         result = await process_pending_translations(
-            Repository(), SimpleNamespace(), FakeWorkersAI({"response": "ubrukt"})
+            repository, SimpleNamespace(), FakeWorkersAI({"response": "ubrukt"})
         )
 
-        self.assertEqual(result, {"selected": 2, "completed": 0, "failed": 0})
+        self.assertEqual(result, {"selected": 3, "completed": 0, "failed": 0})
+        self.assertEqual(repository.selected, [3, 1, 7])
+        await process_pending_translations(repository, SimpleNamespace(),
+                                           FakeWorkersAI({"response": "ubrukt"}), limit=1)
+        self.assertEqual(repository.selected, [3])
 
     async def test_rate_limit_keeps_document_pending_for_next_run(self) -> None:
         class Repository:

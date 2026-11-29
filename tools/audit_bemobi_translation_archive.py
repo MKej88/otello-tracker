@@ -27,6 +27,10 @@ WITH inventory AS (
                     CASE json_extract(sd.metadata_json,'$.is_latest_version')
                         WHEN 1 THEN 'LATEST' WHEN 0 THEN 'SUPERSEDED' ELSE 'UNKNOWN' END
                 ELSE 'UNKNOWN' END AS version,
+           CASE WHEN s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
+                     AND date(sd.published_at) BETWEEN date('now','-24 months') AND date('now')
+                     AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.is_latest_version')=1 ELSE 0 END
+                THEN 1 ELSE 0 END AS rolling_scope,
            CASE WHEN sd.translation_attempts>=3 THEN 1 ELSE 0 END AS exhausted,
            CASE WHEN sd.translated_pdf_key IS NOT NULL AND trim(sd.translated_pdf_key)<>'' THEN 1 ELSE 0 END AS has_pdf,
            CASE WHEN sd.norwegian_summary IS NOT NULL AND trim(sd.norwegian_summary)<>'' THEN 1 ELSE 0 END AS has_summary
@@ -55,12 +59,19 @@ VERSIONS = BASE + """
 SELECT source,version,status,COUNT(*) AS total
 FROM inventory GROUP BY source,version,status ORDER BY source,version,status
 """
+ROLLING = BASE + """
+SELECT year,status,COUNT(*) AS total,
+       SUM(status='FAILED' AND exhausted=1) AS exhausted,
+       SUM(status='READY' AND has_pdf=0) AS ready_without_pdf,
+       SUM(status='READY' AND has_summary=0) AS ready_without_summary
+FROM inventory WHERE rolling_scope=1 GROUP BY year,status ORDER BY year,status
+"""
 # All values from these queries are fixed classifications, numeric years or counts.
 # No row-level titles, URLs or source content leave D1.
 
 def report(query):
     for name, sql in (("ARKIV_PER_ÅR", COUNTS), ("UAVKLARTE_PER_TYPE", DETAIL),
-                      ("VERSJONER_OG_STATUS", VERSIONS)):
+                      ("VERSJONER_OG_STATUS", VERSIONS), ("RULLERENDE_24_MÅNEDER", ROLLING)):
         rows = query(sql, ())["results"]
         print(name + ": " + json.dumps(rows, ensure_ascii=False, sort_keys=True))
     print("Skrivebeskyttet kartlegging fullført; ingen dokumenter endret.")
