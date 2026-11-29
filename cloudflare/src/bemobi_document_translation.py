@@ -303,6 +303,12 @@ async def _translate_protected_values(provider, chunk: str) -> str | None:
         "Behold tabellrader, ikke flytt verdier mellom rader. Ikke legg til tall. "
         "Oversett teksten omkring markørene.", masked,
     )
+    # Require the same value-marker groups on each numeric row. Reflow of
+    # purely textual lines is fine, but moving values across rows is not.
+    row_markers = lambda text: [markers for line in text.splitlines()
+                                if (markers := re.findall(r"ZXQVALUE[A-Z]{4}QXZ", line))]
+    if row_markers(masked) != row_markers(translated):
+        return None
     restored = _restore_protected_values(translated, values)
     if restored is None or validate_preserved_values(chunk, restored):
         return None
@@ -354,6 +360,7 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
             "percent": sum(v.endswith("%") for v in missing),
             "date": sum(bool(re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", v)) for v in missing),
         }
+        trace["value_missing_kinds"]["other"] = len(missing) - sum(trace["value_missing_kinds"].values())
         raise ValuePreservationError(len(missing))
     return translated
 

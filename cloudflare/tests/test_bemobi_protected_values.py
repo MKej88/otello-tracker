@@ -29,3 +29,11 @@ def test_protected_retry_recovers_values_without_model_recreating_them():
     assert validate_preserved_values(original, translated) == []
     assert translated == "Inntekt R$ 18,50\nMargin 12,4 %\nDato 09/09/2026"
     assert trace["protected_value_recovered"] == 1
+
+
+def test_protected_retry_rejects_moved_table_values():
+    from bemobi_document_translation import _translate_protected_values
+    class Provider:
+        async def complete(self, instruction, text):
+            return text.replace("\n", " ")
+    assert asyncio.run(_translate_protected_values(Provider(), "Receita R$ 18,50\nMargem 12,4 %")) is None
