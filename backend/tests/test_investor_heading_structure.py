@@ -60,8 +60,8 @@ def test_section_labels_are_followed_by_semantic_headings() -> None:
         ),
         "DataQualityPage.tsx": (
             '<span className="label">TEKNISK DIAGNOSTIKK</span>',
-            '<h2>Oppdateringsjobber, cache og preflight</h2>',
-            '<h3>Preflight</h3>',
+            '<h2>Oppdateringsjobber, mellomlagring og forhåndskontroll</h2>',
+            '<h3>Forhåndskontroll</h3>',
         ),
     }
 

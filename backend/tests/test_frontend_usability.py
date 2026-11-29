@@ -76,11 +76,11 @@ def test_data_quality_prioritizes_trust_and_active_deviations() -> None:
     for label in (
         "DATAKVALITET NÅ",
         "AKTIVE AVVIK",
-        "KRITISKE NAV-INPUTS",
+        "KRITISKE GRUNNLAGSDATA FOR NAV",
         "Dataene som faktisk driver verdsettelsen",
         "Kompakt kildeoversikt",
         "TEKNISK DIAGNOSTIKK",
-        "Vis rapportpipeline",
+        "Vis trinn i rapportinnlesingen",
     ):
         assert label in quality
 
