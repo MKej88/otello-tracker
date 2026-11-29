@@ -711,7 +711,9 @@ async def process_pending_translations(
                   sd.translation_attempts, s.code AS source_code
            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
            WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}
-           ORDER BY sd.published_at DESC, sd.id DESC LIMIT ?""",
+           ORDER BY CASE WHEN sd.translation_status IN ('FAILED','PROCESSING')
+                             OR COALESCE(sd.translation_attempts,0)>0 THEN 0 ELSE 1 END,
+                    sd.published_at DESC, sd.id DESC LIMIT ?""",
         (max(1, min(limit, 20)),),
     )
     completed = failed = deferred = 0

@@ -4,7 +4,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/"tools"))
-from backfill_bemobi_translation_history import COUNTS, BUFFER, SELECT, UPDATE, DEFER
+from backfill_bemobi_translation_history import COUNTS, BUFFER, SELECT, UPDATE, DEFER, BATCH, BUFFER_TARGET, refill_capacity
+
+
+def test_refill_is_bounded_and_covers_schedule_gaps():
+    from mirror_bemobi_translation_queue import MAX_DOCUMENTS
+    assert BATCH <= MAX_DOCUMENTS
+    assert BUFFER_TARGET == 24
+    assert refill_capacity(0) == BATCH
+    assert refill_capacity(12) == 12
+    assert refill_capacity(19) == 5
+    assert refill_capacity(24) == 0
+    assert refill_capacity(30) == 0
 
 
 def test_rolling_scope_and_compare_and_set():

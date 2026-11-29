@@ -13,7 +13,8 @@ from mirror_bemobi_translation_queue import (NoRedirect, build_document, publish
 from bemobi_cvm_rad import filing_identity
 from bemobi_cvm_mirror import MAX_INDEX
 
-BATCH = 6
+BATCH = 12  # Hard limit shared with the verified R2 mirror publisher.
+BUFFER_TARGET = 24  # Up to 12 hours of nominal half-hour worker capacity.
 # Unknown versions, replaced filings, IR metadata and completed documents are not candidates.
 # Use SQLite's rolling calendar boundary; retain the leap-day convention of date().
 SCOPE = """
@@ -29,7 +30,7 @@ COUNTS = f"""
 SELECT substr(published_at,1,4) AS year, count(*) AS candidates
 FROM source_documents WHERE {SCOPE} GROUP BY 1 ORDER BY 1
 """
-# Keep a small ready-to-process buffer, independent of the normal incoming queue.
+# Keep a bounded buffer robust to delayed GitHub schedules, independent of new arrivals.
 BUFFER = """
 SELECT count(*) AS staged FROM source_documents
 WHERE source_id IN (SELECT id FROM sources WHERE code='CVM')
@@ -75,18 +76,22 @@ WHERE id=? AND url=? AND substr(published_at,1,10)=? AND {SCOPE}
 """
 
 
+def refill_capacity(staged):
+    return min(BATCH, max(0, BUFFER_TARGET - int(staged)))
+
+
 def collect(folder):
     query = d1_client("CLOUDFLARE_READ_TOKEN")
     counts = query(COUNTS, ())["results"]
     staged = query(BUFFER, ())["results"][0]["staged"]
-    capacity = max(0, BATCH - int(staged))
+    capacity = refill_capacity(staged)
     rows = query(SELECT, (capacity,))["results"]
     if len(rows) > capacity:
         raise ValueError("Historisk kø overskrider kapasiteten")
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "queue.json").write_text(json.dumps(rows), encoding="utf-8")
     print("Historiske kandidater per år: " + json.dumps(counts))
-    print(f"Historisk buffer: {staged}; valgt for verifisering: {len(rows)}")
+    print(f"Historisk buffer: {staged}/{BUFFER_TARGET}; kapasitet i denne kjøringen: {capacity}; valgt for verifisering: {len(rows)}")
 
 
 def load_rows(folder):
