@@ -51,3 +51,14 @@ def test_production_jobs_are_separate_and_read_only():
     assert "permissions:\n  contents: read" in workflow
     assert "secrets.CLOUDFLARE_API_TOKEN" not in workflow
     assert "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}" in workflow
+
+
+def test_value_replay_preserves_read_only_boundary():
+    workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
+    replay = workflow.split("name: Avgrenset AI-reproduksjon", 1)[1].split("\n  validate-archive:", 1)[0]
+    assert "secrets.CLOUDFLARE_READ_TOKEN" in replay
+    assert "secrets.CLOUDFLARE_API_TOKEN" not in replay
+    assert "github.event_name == 'push'" in replay
+    assert "Reproduser tre terminale verdifeil" in replay
+    script = (ROOT / "tools/diagnose_bemobi_five_documents.py").read_text()
+    assert 'ReplayBinding(account, os.environ["CLOUDFLARE_READ_TOKEN"])' in script
