@@ -1122,12 +1122,22 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     diagnostics: list[dict[str, Any]] = []
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     queue = await translation_queue_health(repository)
+    native_replay = None
+    # Prioritize ordinary translation work; never claim extra diagnostic work
+    # after a failed AI probe or a failed regular document in this invocation.
+    if isinstance(provider, WorkersAIProvider) and probe and probe["status"] == "ok" and not result["failed"]:
+        try:
+            from bemobi_native_value_replay import run_native_value_replay
+            native_replay = await run_native_value_replay(repository, bucket, provider)
+        except Exception:
+            native_replay = {"replay": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,
         "model": provider.model,
         "ai_probe": probe or {"status": "not_run"},
         "diagnostics": diagnostics,
+        **({"native_value_replay": native_replay} if native_replay is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "

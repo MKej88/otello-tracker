@@ -268,7 +268,7 @@ def test_marker_diagnostic_distinguishes_order_rows_and_unmasked_values():
 
 
 def test_replay_leaf_follows_exact_split_path(monkeypatch):
-    import diagnose_bemobi_five_documents as diag
+    import bemobi_native_value_replay as diag
     original = "Receita R$ 123,45 e 12,5 %. " * 120
     chunks = diag.stable_chunks(original)
     first = diag._split_for_value_recovery(chunks[0][1])[0]
@@ -291,3 +291,20 @@ def test_replay_one_uses_single_model_call_and_redacts_response():
     result = asyncio.run(replay_one(provider, "Receita R$ 123,45"))
     assert provider.calls == 1 and result["accepted"]
     assert "123,45" not in str(result)
+
+
+def test_native_replay_results_are_read_only_and_redacted(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_native_replay
+    from bemobi_native_value_replay import PREFIX
+    calls = []
+    def query(sql, params):
+        assert sql == "SELECT value FROM runtime_state WHERE key=?"
+        calls.append(params[0])
+        return {"results": [{"value": json.dumps({"replay": "model_response", "accepted": False,
+                "markers_missing": 2, "raw_response": "private secret", "http": "secret"})}]}
+    collect_native_replay(query)
+    assert calls == [PREFIX + str(i) for i in (292, 287, 7536)]
+    output = capsys.readouterr().out
+    assert "private" not in output and "secret" not in output
+    assert output.count('"markers_missing": 2') == 3

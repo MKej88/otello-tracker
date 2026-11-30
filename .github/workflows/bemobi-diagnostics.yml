@@ -120,12 +120,6 @@ jobs:
         run: python3 tools/diagnose_bemobi_five_documents.py read-r2 "$RUNNER_TEMP/bemobi-five"
       - name: Analyser originaltekst og numerisk deling uten credentials
         run: python3 tools/diagnose_bemobi_five_documents.py diagnose "$RUNNER_TEMP/bemobi-five"
-      - name: Avgrenset AI-reproduksjon (maks tre kall, ingen publisering)
-        if: github.event_name == 'workflow_dispatch' && inputs.kontroll == 'verdi-reproduksjon'
-        env:
-          CLOUDFLARE_AI_DIAGNOSTIC_TOKEN: ${{ secrets.CLOUDFLARE_AI_DIAGNOSTIC_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 tools/diagnose_bemobi_five_documents.py replay "$RUNNER_TEMP/bemobi-five"
 
   validate-archive:
     needs: select
