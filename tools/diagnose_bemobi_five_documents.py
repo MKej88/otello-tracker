@@ -21,6 +21,9 @@ from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
 from pypdf import PdfReader
 from bemobi_financial_rows import financial_row_signature, plan_financial_rows
+from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
+from bemobi_ir_news import STATE_KEY
+from bemobi_web_refresh import _official_mziq_document_fallbacks
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
@@ -41,7 +44,7 @@ AI_CATEGORIES = frozenset({
 SQL = """
 SELECT sd.id AS document_id, s.code AS source, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
-       sd.translation_error AS error,
+       sd.translation_error AS error, sd.external_id, sd.document_type,
        CASE WHEN sd.translation_status IN ('FAILED','PENDING') AND sd.translation_attempts BETWEEN 1 AND 2
             THEN CASE WHEN sd.translation_processed_at IS NULL OR sd.translation_processed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')
                       THEN 'eligible' ELSE 'cooldown' END
@@ -51,6 +54,58 @@ SELECT sd.id AS document_id, s.code AS source, sd.url, substr(sd.published_at,1,
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
 WHERE s.code=? AND sd.id=?
 """
+
+
+IR_SNAPSHOT_SQL = """
+SELECT json_extract(j.value,'$.id') AS id,
+       json_extract(j.value,'$.date') AS date,
+       json_extract(j.value,'$.url') AS url
+FROM runtime_state rs, json_each(rs.value,'$.rows') j
+WHERE rs.key=? AND json_extract(j.value,'$.date')=?
+  AND json_extract(j.value,'$.url')=?
+LIMIT 2
+"""
+
+
+def ir_record(row, query):
+    if row.get("document_type") != DOCUMENT_TYPE or not isinstance(row.get("url"), str):
+        return None
+    matches = query(IR_SNAPSHOT_SQL, (STATE_KEY, row["delivery"], row["url"]))["results"]
+    if len(matches) != 1:
+        return None
+    record = matches[0]
+    identity = official_identity(record)
+    if (not identity or identity != row.get("external_id")
+            or record.get("date") != row["delivery"] or record.get("url") != row["url"]):
+        return None
+    return {"document_id": row["document_id"], "record": record, "external_id": identity}
+
+
+def diagnose_ir(item, opener):
+    record = item["record"]
+    if (item["document_id"] not in IR_IDS or not official_identity(record)
+            or official_identity(record) != item["external_id"]):
+        raise ValueError("Ubekreftet IR-identitet")
+    url = record["url"]
+    candidates = [url, *_official_mziq_document_fallbacks(url)]
+    for candidate in candidates:
+        try:
+            req = urllib.request.Request(candidate, headers={"Accept": "application/pdf"})
+            with opener.open(req, timeout=40) as response:
+                if response.status != 200 or response.geturl() != candidate:
+                    raise ValueError("Uventet IR-respons")
+                raw = bounded_read(response, MAX_PDF)
+            if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-2048:]:
+                raise ValueError("Ugyldig PDF")
+            reader = PdfReader(io.BytesIO(raw), strict=True)
+            if reader.is_encrypted or not reader.pages:
+                raise ValueError("PDF kan ikke leses")
+            metrics = source_metrics(extract_pdf_text(raw))
+            return {"original": "verified_ir_snapshot_pdf", "route": "original" if candidate == url else "official_alternative",
+                    "pdf_sha256": hashlib.sha256(raw).hexdigest(), "pages": len(reader.pages), **metrics}
+        except Exception:
+            continue
+    return {"original": "ir_pdf_not_verified"}
 
 
 def classify_error(error):
@@ -107,6 +162,7 @@ def collect(folder):
     query = d1_client("CLOUDFLARE_READ_TOKEN")
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
+    ir_rows = []
     for document_id in IDS:
         source = expected_source(document_id)
         result = query(SQL, (source, document_id))["results"]
@@ -135,10 +191,17 @@ def collect(folder):
         if source == "CVM":
             rows.append({"document_id": document_id, "delivery": delivery, "url": row["url"]})
         else:
-            # The existing original verifier only validates official CVM filing identities.
-            # IR metadata is useful, but must not enter that verifier or persist its URL.
-            print(json.dumps({"document_id": document_id, "original": "ir_metadata_only"}, sort_keys=True))
+            # Only the exact validated official feed identity may enter IR download.
+            # Keep URLs in a separate ephemeral file, never the CVM verifier or logs.
+            try:
+                item = ir_record({**row, "delivery": delivery}, query)
+            except Exception:
+                item = None
+            if item is not None:
+                ir_rows.append(item)
+            print(json.dumps({"document_id": document_id, "original": "ir_snapshot_identity_verified" if item else "ir_metadata_only"}, sort_keys=True))
     (folder / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
+    (folder / "ir-rows.json").write_text(json.dumps(ir_rows), encoding="utf-8")
 
 
 def read_r2(folder):
@@ -434,6 +497,19 @@ def diagnose(folder):
                                  sort_keys=True))
             except Exception:
                 print(json.dumps({"document_id": document_id, "source_comparison": "unavailable"}))
+    ir_path = folder / "ir-rows.json"
+    if ir_path.is_file():
+        ir_rows = json.loads(ir_path.read_text(encoding="utf-8"))
+        if (not isinstance(ir_rows, list) or len(ir_rows) > len(IR_IDS)
+                or any(item.get("document_id") not in IR_IDS for item in ir_rows)
+                or len({item["document_id"] for item in ir_rows}) != len(ir_rows)):
+            raise ValueError("Uventede IR-dokumenter")
+        for item in ir_rows:
+            try:
+                metrics = diagnose_ir(item, opener)
+            except Exception:
+                metrics = {"original": "ir_pdf_not_verified"}
+            print(json.dumps({"document_id": item["document_id"], **metrics}, sort_keys=True))
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 
