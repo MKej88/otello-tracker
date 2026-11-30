@@ -250,3 +250,44 @@ def test_value_history_rejects_arbitrary_chunk_and_counts():
     assert result == {"document_id": 292, "history": "failed_attempt", "run_id": 10,
                       "value_missing_kinds": {}}
     assert safe_failure_trace(row, 287) is None
+
+
+def test_marker_diagnostic_distinguishes_order_rows_and_unmasked_values():
+    from diagnose_bemobi_five_documents import marker_diagnostic
+    from bemobi_document_translation import _protected_value_input
+    original = "Receita R$ 123,45 e 12,5 %\nCustos 99"
+    masked, _ = _protected_value_input(original)
+    good = marker_diagnostic(original, masked)
+    assert good["marker_rows_equal"] and good["restored_values_equal"]
+    assert good["markers_expected"] == 3 and good["markers_missing"] == 0
+    collapsed = marker_diagnostic(original, masked.replace("\n", " "))
+    assert collapsed["marker_order_equal"] and not collapsed["marker_rows_equal"]
+    missing = marker_diagnostic(original, masked.replace("ZXQVALUEAAAAQXZ", "999"))
+    assert missing["markers_missing"] == 1 and missing["unmasked_values"] == 1
+    assert not missing["restoration_possible"]
+
+
+def test_replay_leaf_follows_exact_split_path(monkeypatch):
+    import diagnose_bemobi_five_documents as diag
+    original = "Receita R$ 123,45 e 12,5 %. " * 120
+    chunks = diag.stable_chunks(original)
+    first = diag._split_for_value_recovery(chunks[0][1])[0]
+    second = diag._split_for_value_recovery(first)[0]
+    monkeypatch.setattr(diag, "REPLAY_PARTS", {292: ("chunk-0001-1-1", len(original), len(chunks))})
+    assert diag.replay_leaf(292, original) == second
+    assert diag.replay_leaf(292, original + "x") is None
+
+
+def test_replay_one_uses_single_model_call_and_redacts_response():
+    import asyncio
+    from diagnose_bemobi_five_documents import replay_one
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, text):
+            self.calls += 1
+            assert "123,45" not in text
+            return text.replace("Receita", "Inntekt")
+    provider = Provider()
+    result = asyncio.run(replay_one(provider, "Receita R$ 123,45"))
+    assert provider.calls == 1 and result["accepted"]
+    assert "123,45" not in str(result)
