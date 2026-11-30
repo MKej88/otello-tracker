@@ -13,6 +13,7 @@ from select_bemobi_diagnostics import changed_paths, select
     ("choice", "expected"),
     [
         ("fem-dokumenter", (True, False, False)),
+        ("verdi-reproduksjon", (True, False, False)),
         ("oversettelsesarkiv", (False, True, False)),
         ("cvm-kilder", (False, False, True)),
         ("alle", (True, True, True)),
@@ -56,9 +57,10 @@ def test_production_jobs_are_separate_and_read_only():
 def test_value_replay_preserves_read_only_boundary():
     workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
     replay = workflow.split("name: Avgrenset AI-reproduksjon", 1)[1].split("\n  validate-archive:", 1)[0]
-    assert "secrets.CLOUDFLARE_READ_TOKEN" in replay
+    assert "secrets.CLOUDFLARE_AI_DIAGNOSTIC_TOKEN" in replay
     assert "secrets.CLOUDFLARE_API_TOKEN" not in replay
-    assert "github.event_name == 'push'" in replay
-    assert "Reproduser tre terminale verdifeil" in replay
+    assert "secrets.CLOUDFLARE_READ_TOKEN" not in replay
+    assert "github.event_name == 'workflow_dispatch'" in replay
+    assert "inputs.kontroll == 'verdi-reproduksjon'" in replay
     script = (ROOT / "tools/diagnose_bemobi_five_documents.py").read_text()
-    assert 'ReplayBinding(account, os.environ["CLOUDFLARE_READ_TOKEN"])' in script
+    assert 'os.environ.get("CLOUDFLARE_AI_DIAGNOSTIC_TOKEN")' in script
