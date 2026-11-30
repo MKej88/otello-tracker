@@ -13,6 +13,13 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # Exact offline-only files; unknown paths always require a deployment.
 OFFLINE = frozenset({
     "README.md", "ROADMAP.md", "AGENTS.md",
+    # These exact files execute in GitHub Actions or offline tests, never in the Worker.
+    "tools/production_deploy_scope.py",
+    "backend/tests/test_production_deploy_gate.py",
+    "tools/diagnose_bemobi_five_documents.py",
+    "backend/tests/test_bemobi_five_document_diagnostic.py",
+    "cloudflare/tests/test_production_incident_notification.py",
+    "cloudflare/tests/test_full_refresh_diagnostic.py",
     "tools/nightly_diagnostic_fallback.py",
     "tools/tests/test_nightly_diagnostic_fallback.py",
     ".github/workflows/cloudflare-workflow-diagnostics.yml",
