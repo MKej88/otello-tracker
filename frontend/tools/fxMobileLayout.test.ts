@@ -38,3 +38,14 @@ test("tablet FX layout confines the wide sensitivity table to its scroll contain
   assert.match(css, /@media \(max-width: 900px\)\s*\{\s*\.fxTwoColumn,\s*\.fxContextGrid\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(css, /\.fxTable\s*\{[^}]*min-width: 720px;/s);
 });
+
+
+test("operational FX uses documented Q3 organic growth and preserves Q2 comparison", () => {
+  assert.match(page, /<h2>3Q26: 15 % → 17 %<\/h2>/);
+  assert.match(page, /Organisk omsetningsvekst \(ekskl\. Paytime\)/);
+  assert.match(page, /2 prosentpoeng, ned fra 5 prosentpoeng i 2Q26/);
+  assert.match(page, /Bemobis resultatrapport 3Q26, 12\.11\.2026, side 1/);
+  assert.match(page, /d6585680-2620-41e0-af83-4d8f5c093765/);
+  assert.match(page, /separat fra NOK-omregningen av Otellos Bemobi-post/);
+  assert.doesNotMatch(page, /<h2>2Q26: 15 % → 20 %<\/h2>/);
+});
