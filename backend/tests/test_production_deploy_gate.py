@@ -140,6 +140,33 @@ def test_scope_checks_live_ancestor_not_only_last_commit(tmp_path, monkeypatch) 
     assert module.deploy_required(later_docs, unknown)
     assert module.deploy_required(unknown, unknown) is False
 
+    # The changes in PRs #1078 and #1079 are diagnosis/test-only.
+    for path in (
+        "tools/production_deploy_scope.py",
+        "backend/tests/test_production_deploy_gate.py",
+        "tools/diagnose_bemobi_five_documents.py",
+        "backend/tests/test_bemobi_five_document_diagnostic.py",
+        "cloudflare/tests/test_production_incident_notification.py",
+        "cloudflare/tests/test_full_refresh_diagnostic.py",
+    ):
+        assert module.offline_only([path])
+    assert module.offline_only([
+        "tools/diagnose_bemobi_five_documents.py",
+        "backend/tests/test_bemobi_five_document_diagnostic.py",
+    ])
+    assert module.offline_only([
+        ".github/workflows/cloudflare-workflow-diagnostics.yml",
+        "cloudflare/tests/test_production_incident_notification.py",
+        "cloudflare/tests/test_full_refresh_diagnostic.py",
+    ])
+    assert not module.offline_only([
+        "tools/diagnose_bemobi_five_documents.py",
+        "cloudflare/src/bemobi_document_translation.py",
+    ])
+    # Do not classify arbitrary test or tooling paths as offline.
+    assert not module.offline_only(["tools/unknown_tool.py"])
+    assert not module.offline_only(["cloudflare/tests/unknown_test.py"])
+
     for path in ("cloudflare/migrations/1000.sql", "cloudflare/wrangler.jsonc",
                  "frontend/src/App.tsx", "frontend/tools/check-inline-csp.mjs",
                  ".github/workflows/deploy-cloudflare.yml", "docs/input.json"):
