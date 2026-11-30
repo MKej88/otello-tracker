@@ -1,4 +1,4 @@
-"""One additional verified translation attempt for CVM document 292."""
+"""One additional verified attempt for three exact CVM value failures."""
 from __future__ import annotations
 
 import argparse
@@ -16,9 +16,15 @@ from bemobi_cvm_rad import filing_identity
 from reactivate_bemobi_translation_documents import d1_client
 from bemobi_document_translation import extract_pdf_text
 
-# Exact read-only diagnostic 46270647874, before the new translator ran.
-CUTOFF = "2026-11-29T14:03:07.000Z"
-EXPECTED = {292: ("2026-08-12", 3, {"reason": "missing_values", "missing_count": 2})}
+# Read-only diagnostic 46382186433 collected at 08:30:16 UTC, before
+# the HTTP-verified deployment of #1081 at 08:32:40 UTC.
+CUTOFF = "2026-11-30T08:30:16.000Z"
+EXPECTED = {
+    292: ("2026-08-12", 3, {"reason": "missing_values", "missing_count": 2}),
+    287: ("2026-08-12", 3, {"reason": "missing_values", "missing_count": 7}),
+    7536: ("2026-11-12", 3, {"reason": "missing_values", "missing_count": 8}),
+}
+EXPECTED_LANGUAGE = {292: "pt", 287: "en", 7536: "en"}
 SELECT_SQL = """
 SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
@@ -88,7 +94,7 @@ def verify(folder):
             if manifest["schema"] != 1:
                 raise ValueError("Uventet normalisert dokument")
             metrics = source_metrics(extract_pdf_text(raw))
-            if (metrics["language"] != "pt" or not metrics["characters"]
+            if (metrics["language"] != EXPECTED_LANGUAGE[document_id] or not metrics["characters"]
                     or metrics["exceeds_limit"] or metrics["values_lost_by_chunking"]):
                 raise ValueError("Originalen oppfyller ikke behandlingskrav")
             out = folder / str(document_id)
@@ -127,21 +133,29 @@ def recover(folder):
     if not items:
         print("Ingen kvalifisert rad; ingen endring")
         return
-    if {p.name for p in folder.iterdir() if p.is_dir() and p.name.isdigit()} != {"292"}:
+    verified = {item["document_id"]: item["fingerprint"] for item in items}
+    if not set(verified) <= set(EXPECTED):
+        raise ValueError("Uventet dokument-ID")
+    if {p.name for p in folder.iterdir() if p.is_dir() and p.name.isdigit()} != {str(i) for i in verified}:
         raise ValueError("Uventet dokumentmappe")
     rows = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
-    if len(rows) != 1 or rows[0]["document_id"] != 292 or rows[0]["delivery"] != EXPECTED[292][0]:
+    if (len(rows) != len(verified)
+            or {row["document_id"] for row in rows} != set(verified)
+            or any(row["delivery"] != EXPECTED[row["document_id"]][0]
+                   or row["fingerprint"] != verified[row["document_id"]]
+                   or not filing_identity(row["url"]) for row in rows)):
         raise ValueError("Uventet dokumentidentitet")
     publish_mirror(folder)
-    verify_readback(rows[0], folder)
-    print("Dokument 292: PDF og manifest verifisert i R2")
+    for row in rows:
+        verify_readback(row, folder)
+        print(f"Dokument {row['document_id']}: PDF og manifest verifisert i R2")
     query = d1_client("CLOUDFLARE_API_TOKEN")
     count = 0
     for item in items:
         changed = reactivate_one(item, query)
         count += changed
         print(f"Dokument {item['document_id']}: " + ("reaktivert" if changed else "uendret"))
-    print(f"Reaktivert: {count}; maksimalt ett; ett nytt forsøk per dokument. Ingen oversettelser publisert.")
+    print(f"Reaktivert: {count}; maksimalt tre; ett nytt forsøk per dokument. Ingen oversettelser publisert.")
 
 
 if __name__ == "__main__":

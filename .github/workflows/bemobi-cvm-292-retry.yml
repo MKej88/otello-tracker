@@ -1,4 +1,4 @@
-name: "27 – Bemobi – ett nytt forsøk for CVM-dokument 292"
+name: "27 – Bemobi – avgrenset nytt forsøk for tre CVM-dokumenter"
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
   recover:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-      - name: Les kun den avgrensede feilraden
+      - name: Les kun de tre avgrensede feilradene
         env:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
