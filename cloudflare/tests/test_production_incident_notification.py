@@ -42,7 +42,8 @@ class NotificationTests(unittest.TestCase):
     def test_inline_notifier_python_is_valid(self):
         ast.parse(incident_script())
 
-    def exercise(self, result, found=None):
+    def exercise(self, result, found=None, *, schedule="30 4 * * *",
+                 fallback=False, fast_result="skipped", deferred=False):
         calls = []
 
         def urlopen(req, timeout):
@@ -56,8 +57,11 @@ class NotificationTests(unittest.TestCase):
             return FakeHTTP({"state": payload.get("state") if payload else None})
 
         env = {
-            "INCIDENT_KIND": "nightly",
-            "INCIDENT_RESULT": result,
+            "SCHEDULE": schedule,
+            "FALLBACK_NEEDED": "true" if fallback else "false",
+            "DIAGNOSE_RESULT": "success" if result == "deferred" else result,
+            "INCIDENT_DEFERRED": "true" if deferred or result == "deferred" else "false",
+            "FAST_RESULT": fast_result,
             "GITHUB_REPOSITORY": "MKej88/otello-tracker",
             "RUN_URL": "https://github.com/MKej88/otello-tracker/actions/runs/123",
             "GITHUB_TOKEN": "test-value-only",
@@ -110,6 +114,47 @@ class NotificationTests(unittest.TestCase):
         # 'deferred' is emitted only for a non-failing scheduled diagnostic
         # while a strictly validated manual full refresh is still RUNNING.
         self.assertEqual(self.exercise("deferred", found=existing), [])
+
+    def test_fallback_closes_nightly_incident_and_checks_fast_independently(self):
+        existing = {
+            "number": 869, "state": "open",
+            "body": "<!-- otello-production-incident:nightly -->",
+        }
+        calls = self.exercise("success", found=existing, schedule="17 */2 * * *",
+                              fallback=True, fast_result="failure")
+        self.assertEqual([c[0] for c in calls], ["GET", "PATCH", "GET", "POST"])
+        self.assertTrue(calls[1][1].endswith("/issues/869"))
+        self.assertEqual(calls[1][2]["state"], "closed")
+        self.assertIn("otello-production-incident:fast", calls[3][2]["body"])
+
+    def test_watchdog_without_fallback_does_not_close_nightly_incident(self):
+        existing = {
+            "number": 869, "state": "open",
+            "body": "<!-- otello-production-incident:nightly -->",
+        }
+        calls = self.exercise("skipped", found=existing, schedule="17 */2 * * *",
+                              fast_result="success")
+        self.assertEqual([c[0] for c in calls], ["GET"])
+
+    def test_deferred_fallback_does_not_close_nightly_incident(self):
+        existing = {
+            "number": 869, "state": "open",
+            "body": "<!-- otello-production-incident:nightly -->",
+        }
+        calls = self.exercise("success", found=existing, schedule="17 */2 * * *",
+                              fallback=True, fast_result="success", deferred=True)
+        self.assertEqual([c[0] for c in calls], ["GET"])
+
+    def test_failed_fallback_opens_nightly_incident_despite_green_fast(self):
+        calls = self.exercise("failure", schedule="17 */2 * * *",
+                              fallback=True, fast_result="success")
+        self.assertEqual([c[0] for c in calls], ["GET", "POST", "GET"])
+        self.assertIn("otello-production-incident:nightly", calls[1][2]["body"])
+
+    def test_cancelled_fallback_does_not_close_nightly_incident(self):
+        calls = self.exercise("cancelled", schedule="17 */2 * * *",
+                              fallback=True, fast_result="skipped")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
