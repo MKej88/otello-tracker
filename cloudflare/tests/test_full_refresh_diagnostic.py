@@ -183,7 +183,13 @@ class WorkflowWiringTests(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("WHERE job_name = 'cloudflare_full_refresh'\n                      ORDER BY id DESC\n                      LIMIT 2", text)
         self.assertIn('cron: "45 6 * * *"', text)
-        self.assertGreaterEqual(text.count("github.event.schedule == '45 6 * * *'"), 4)
+        diagnose = text.split("\n  diagnose:", 1)[1].split("\n  fast-freshness:", 1)[0]
+        self.assertIn("github.event.schedule == '45 6 * * *'", diagnose)
+        notifier = text.split("\n  incident-notify:", 1)[1].split("\n  publish-status:", 1)[0]
+        self.assertIn("github.event.schedule == '45 6 * * *'", notifier)
+        self.assertIn("SCHEDULE: ${{ github.event.schedule }}", notifier)
+        self.assertIn('schedule in {"30 4 * * *", "45 6 * * *"}', notifier)
+        self.assertIn("FALLBACK_NEEDED: ${{ needs.nightly-fallback.outputs.needed }}", notifier)
         self.assertIn("publish-status:", text)
         publisher = text.split("\n  publish-status:", 1)[1]
         self.assertIn("needs: [diagnose, nightly-fallback]", publisher)
@@ -197,8 +203,11 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("manual_refresh_grace(", text)
         self.assertIn('manual_full_refresh_pending=manual_window["under_grace"]', text)
         self.assertIn("incident_deferred:", text)
-        self.assertIn("needs.diagnose.result == 'success'", text)
-        self.assertIn("needs.diagnose.outputs.incident_deferred == 'true'", text)
+        notifier = text.split("\n  incident-notify:", 1)[1].split("\n  publish-status:", 1)[0]
+        self.assertIn("DIAGNOSE_RESULT: ${{ needs.diagnose.result }}", notifier)
+        self.assertIn("INCIDENT_DEFERRED: ${{ needs.diagnose.outputs.incident_deferred }}", notifier)
+        self.assertIn('if result == "success" and os.environ["INCIDENT_DEFERRED"] == "true":', notifier)
+        self.assertIn('result = "deferred"', notifier)
         self.assertIn("d1_deferred=", text)
 
 
