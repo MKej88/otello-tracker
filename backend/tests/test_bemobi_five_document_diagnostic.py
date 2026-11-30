@@ -159,3 +159,61 @@ def test_collect_includes_exhausted_ir_metadata_without_persisting_ir_url(tmp_pa
     output = capsys.readouterr().out
     assert "ir_metadata_only" in output and "missing_count" in output
     assert "private-source-url" not in output and "secret" not in output
+
+
+def test_ir_record_requires_exact_validated_feed_identity():
+    from diagnose_bemobi_five_documents import ir_record, IR_SNAPSHOT_SQL
+    from bemobi_ir_translation_intake import official_identity, DOCUMENT_TYPE
+    from bemobi_ir_news import COMPANY_ID, STATE_KEY
+    record = {"id": "test-official-id", "date": "2026-11-12",
+              "url": f"https://filemanager-cdn.mziq.com/published/{COMPANY_ID}/07bc1843-1482-4adb-835a-8e435eb25c44"}
+    row = {"document_id": 8702, "delivery": record["date"], "url": record["url"],
+           "external_id": official_identity(record), "document_type": DOCUMENT_TYPE}
+    def query(sql, params):
+        assert sql == IR_SNAPSHOT_SQL
+        assert params == (STATE_KEY, record["date"], record["url"])
+        return {"results": [record]}
+    item = ir_record(row, query)
+    assert item == {"document_id": 8702, "record": record, "external_id": official_identity(record)}
+    assert ir_record({**row, "external_id": "wrong"}, query) is None
+    assert ir_record({**row, "document_type": "CVM_IPE_METADATA"}, query) is None
+    assert ir_record(row, lambda *_: {"results": [record, record]}) is None
+    assert ir_record(row, lambda *_: {"results": []}) is None
+    foreign = {**record, "url": "https://example.com/a.pdf"}
+    assert ir_record({**row, "url": foreign["url"]}, lambda *_: {"results": [foreign]}) is None
+
+
+def test_ir_pdf_download_is_bounded_and_identity_checked():
+    import io
+    import pytest
+    from diagnose_bemobi_five_documents import diagnose_ir
+    from bemobi_document_translation import render_norwegian_pdf
+    from bemobi_ir_translation_intake import official_identity
+    from bemobi_ir_news import COMPANY_ID
+    record = {"id": "test-official-id", "date": "2026-11-12",
+              "url": f"https://filemanager-cdn.mziq.com/published/{COMPANY_ID}/07bc1843-1482-4adb-835a-8e435eb25c44"}
+    item = {"document_id": 8702, "record": record, "external_id": official_identity(record)}
+    raw = render_norwegian_pdf("Test", "2026-11-12", "A companhia tem 123 ações.")
+    class Response(io.BytesIO):
+        status = 200
+        def __init__(self, content, url):
+            super().__init__(content)
+            self.url = url
+        def geturl(self):
+            return self.url
+    class Opener:
+        def __init__(self, redirected=False):
+            self.calls = []
+            self.redirected = redirected
+        def open(self, req, timeout):
+            self.calls.append(req.full_url)
+            return Response(raw, "https://example.com/a.pdf" if self.redirected else req.full_url)
+    opener = Opener()
+    result = diagnose_ir(item, opener)
+    assert result["original"] == "verified_ir_snapshot_pdf"
+    assert result["pages"] >= 1
+    assert result["values_lost_by_chunking"] == 0
+    assert opener.calls == [record["url"]]
+    assert diagnose_ir(item, Opener(redirected=True)) == {"original": "ir_pdf_not_verified"}
+    with pytest.raises(ValueError, match="Ubekreftet IR-identitet"):
+        diagnose_ir({**item, "external_id": "wrong"}, opener)
