@@ -379,6 +379,18 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
                 for index, part in enumerate(parts, 1)
             ])
             missing = validate_preserved_values(chunk, translated)
+    # The full-chunk marker attempt can fail simply because of the number
+    # of markers. Previously every split child lost access to that recovery.
+    # Allow one protected attempt on a terminal child, never on all nodes.
+    # With depth 2 this adds at most four calls per affected original chunk.
+    if depth > 0 and missing and (
+        depth >= MAX_VALUE_SPLIT_DEPTH or _split_for_value_recovery(chunk) is None
+    ):
+        trace["protected_value_leaf_attempts"] = trace.get("protected_value_leaf_attempts", 0) + 1
+        protected = await _translate_protected_values(provider, chunk)
+        if protected is not None and table_ok(protected):
+            trace["protected_value_leaf_recovered"] = trace.get("protected_value_leaf_recovered", 0) + 1
+            return protected
     if missing:
         trace["value_missing_count"] = len(missing)
         trace["value_failed_chunk"] = chunk_id

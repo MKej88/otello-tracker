@@ -691,6 +691,41 @@ class BoundedDocumentProgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(validate_preserved_values(original, translated), [])
         self.assertGreater(trace["value_chunk_splits"], 0)
 
+    async def test_terminal_split_parts_can_recover_with_protected_values(self):
+        from bemobi_document_translation import translate_verified_chunk
+        original = ("A companhia informa R$ 123,45 e 12,4 % em 09/09/2026. " * 30).strip()
+
+        class Provider:
+            async def complete(self, instruction, text):
+                markers = text.count("ZXQVALUE")
+                if 0 < markers <= 30:
+                    return text.replace("A companhia informa", "Selskapet opplyser")
+                return "Selskapet har ingen verdier."
+
+        trace = {}
+        result = await translate_verified_chunk(Provider(), "chunk-0001", original, trace)
+        self.assertEqual(validate_preserved_values(original, result), [])
+        self.assertIn("Selskapet opplyser", result)
+        self.assertGreater(trace["protected_value_leaf_recovered"], 0)
+        self.assertLessEqual(trace["protected_value_leaf_attempts"], 4)
+
+    async def test_terminal_protected_recovery_rejects_invented_numbers(self):
+        from bemobi_document_translation import translate_verified_chunk, ValuePreservationError
+        original = ("A companhia informa R$ 123,45 e 12,4 % em 09/09/2026. " * 30).strip()
+
+        class Provider:
+            async def complete(self, instruction, text):
+                markers = text.count("ZXQVALUE")
+                if 0 < markers <= 30:
+                    return text.replace("A companhia informa", "Selskapet opplyser") + " 999"
+                return "Selskapet har ingen verdier."
+
+        trace = {}
+        with self.assertRaises(ValuePreservationError):
+            await translate_verified_chunk(Provider(), "chunk-0001", original, trace)
+        self.assertGreater(trace["protected_value_leaf_attempts"], 0)
+        self.assertNotIn("protected_value_leaf_recovered", trace)
+
     async def test_progress_releases_claim_without_consuming_failed_attempt(self):
         class Repository:
             def __init__(self):

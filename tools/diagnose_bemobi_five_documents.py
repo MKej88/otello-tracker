@@ -61,6 +61,8 @@ def classify_error(error):
     match = re.search(r"verdikontroll feilet \((\d{1,6}) mangler\)", error)
     if match:
         return {"reason": "missing_values", "missing_count": int(match.group(1))}
+    if "Finansielle tabellrader kunne ikke verifiseres" in error:
+        return {"reason": "financial_rows_unverified"}
     if "verdikontroll feilet" in error or error.startswith("value_validation:"):
         return {"reason": "value_validation_unknown"}
     if "WorkersAIError" in error:
