@@ -11,10 +11,10 @@ from retry_bemobi_cvm_292 import (
 
 
 def row():
-    return dict(document_id=292, url="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?Tela=ext&descTipo=IPE&CodigoInstituicao=1&numProtocolo=123456&numSequencia=123456&numVersao=1",
-                delivery="2026-08-12", status="FAILED", attempts=3,
+    return dict(document_id=298, url="https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?Tela=ext&descTipo=IPE&CodigoInstituicao=1&numProtocolo=123456&numSequencia=123456&numVersao=1",
+                delivery="2026-08-11", status="FAILED", attempts=3,
                 processed_at="2026-11-29T12:32:57.712Z",
-                error="value_validation:ValuePreservationError: verdikontroll feilet (2 mangler)")
+                error="value_validation:ValueError: Finansielle tabellrader kunne ikke verifiseres")
 
 
 @pytest.mark.parametrize("change", [
@@ -26,7 +26,7 @@ def row():
 def test_eligibility(change):
     assert eligible(row())
     assert not eligible({**row(), **change})
-    assert set(EXPECTED) == {292, 287, 7536}
+    assert set(EXPECTED) == {298}
 
 
 def test_compare_and_set():
@@ -51,11 +51,11 @@ def test_compare_and_set():
         assert sql == UPDATE_SQL
         return {"meta": {"changes": cur.rowcount}}
 
-    item = {"document_id": 292, "fingerprint": fingerprint(original)}
+    item = {"document_id": 298, "fingerprint": fingerprint(original)}
     assert reactivate_one({**item, "fingerprint": "wrong"}, query) == 0
     assert reactivate_one(item, query) == 1
     assert reactivate_one(item, query) == 0
-    actual = query(SELECT_SQL, (292,))["results"][0]
+    actual = query(SELECT_SQL, (298,))["results"][0]
     assert actual["status"] == "PENDING"
     assert actual["attempts"] == 2
     assert actual["error"] is None
@@ -74,32 +74,27 @@ def test_concurrent_error_change_prevents_reset():
             return {"results": [{**original, "error": original["error"] + " changed"}]}
         raise AssertionError("Ingen skriving ved endret rad")
 
-    assert reactivate_one({"document_id": 292, "fingerprint": fingerprint(original)}, query) == 0
+    assert reactivate_one({"document_id": 298, "fingerprint": fingerprint(original)}, query) == 0
     assert calls == [SELECT_SQL]
 
 
 
 
-@pytest.mark.parametrize("document_id,delivery,missing,language", [
-    (292, "2026-08-12", 2, "pt"),
-    (287, "2026-08-12", 7, "en"),
-    (7536, "2026-11-12", 8, "en"),
-])
-def test_exact_document_scope(document_id, delivery, missing, language):
-    candidate = {**row(), "document_id": document_id, "delivery": delivery,
-                 "error": f"value_validation:ValuePreservationError: verdikontroll feilet ({missing} mangler)"}
+def test_exact_document_scope():
+    candidate = row()
     assert eligible(candidate)
-    assert EXPECTED_LANGUAGE[document_id] == language
-    assert not eligible({**candidate, "error": "value_validation:ValueError: Finansielle tabellrader kunne ikke verifiseres"})
-    assert not eligible({**candidate, "processed_at": "2026-11-30T08:32:40.000Z"})
-    assert not eligible({**candidate, "document_id": 8702})
+    assert EXPECTED_LANGUAGE[298] == "pt"
+    assert not eligible({**candidate, "error": "value_validation:ValuePreservationError: verdikontroll feilet (2 mangler)"})
+    assert not eligible({**candidate, "processed_at": "2026-11-30T09:06:37.000Z"})
+    for document_id in (292, 287, 7536, 8702, 8703, 311):
+        assert not eligible({**candidate, "document_id": document_id})
 
 
 def test_recover_refuses_unverified_extra_directory(tmp_path):
     import json
     from retry_bemobi_cvm_292 import recover
-    (tmp_path / "verified.json").write_text(json.dumps([{"document_id": 292, "fingerprint": "x"}]))
-    (tmp_path / "292").mkdir()
+    (tmp_path / "verified.json").write_text(json.dumps([{"document_id": 298, "fingerprint": "x"}]))
     (tmp_path / "298").mkdir()
+    (tmp_path / "292").mkdir()
     with pytest.raises(ValueError, match="Uventet dokumentmappe"):
         recover(tmp_path)

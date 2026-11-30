@@ -1,4 +1,4 @@
-name: "27 – Bemobi – avgrenset nytt forsøk for tre CVM-dokumenter"
+name: "27 – Bemobi – kontrollert nytt forsøk for CVM-dokument 298"
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-      - name: Les kun de tre avgrensede feilradene
+      - name: Les kun den avgrensede feilraden
         env:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

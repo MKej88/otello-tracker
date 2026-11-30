@@ -1,4 +1,4 @@
-"""One additional verified attempt for three exact CVM value failures."""
+"""One additional verified attempt for CVM document 298 (table row failure)."""
 from __future__ import annotations
 
 import argparse
@@ -17,14 +17,11 @@ from reactivate_bemobi_translation_documents import d1_client
 from bemobi_document_translation import extract_pdf_text
 
 # Read-only diagnostic 46382186433 collected at 08:30:16 UTC, before
-# the HTTP-verified deployment of #1081 at 08:32:40 UTC.
+# the HTTP-verified deployment of #1083 at 09:06:37 UTC.
+# Previous retry IDs are deliberately removed, not granted another attempt.
 CUTOFF = "2026-11-30T08:30:16.000Z"
-EXPECTED = {
-    292: ("2026-08-12", 3, {"reason": "missing_values", "missing_count": 2}),
-    287: ("2026-08-12", 3, {"reason": "missing_values", "missing_count": 7}),
-    7536: ("2026-11-12", 3, {"reason": "missing_values", "missing_count": 8}),
-}
-EXPECTED_LANGUAGE = {292: "pt", 287: "en", 7536: "en"}
+EXPECTED = {298: ("2026-08-11", 3, {"reason": "financial_rows_unverified"})}
+EXPECTED_LANGUAGE = {298: "pt"}
 SELECT_SQL = """
 SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
@@ -95,7 +92,8 @@ def verify(folder):
                 raise ValueError("Uventet normalisert dokument")
             metrics = source_metrics(extract_pdf_text(raw))
             if (metrics["language"] != EXPECTED_LANGUAGE[document_id] or not metrics["characters"]
-                    or metrics["exceeds_limit"] or metrics["values_lost_by_chunking"]):
+                    or metrics["exceeds_limit"] or metrics["values_lost_by_chunking"]
+                    or metrics["financial_table_parts"] < 1):
                 raise ValueError("Originalen oppfyller ikke behandlingskrav")
             out = folder / str(document_id)
             out.mkdir(exist_ok=False)
@@ -155,7 +153,7 @@ def recover(folder):
         changed = reactivate_one(item, query)
         count += changed
         print(f"Dokument {item['document_id']}: " + ("reaktivert" if changed else "uendret"))
-    print(f"Reaktivert: {count}; maksimalt tre; ett nytt forsøk per dokument. Ingen oversettelser publisert.")
+    print(f"Reaktivert: {count}; maksimalt ett; ett nytt forsøk per dokument. Ingen oversettelser publisert.")
 
 
 if __name__ == "__main__":
