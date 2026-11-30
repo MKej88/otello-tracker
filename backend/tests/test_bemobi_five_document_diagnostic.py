@@ -16,6 +16,7 @@ def test_fixed_scope_and_redaction():
     assert classify_error("translation:WorkersAIError: ai_code=3036; secret") == {"reason": "ai_error", "ai_code": 3036}
     assert classify_error("translation:WorkersAIError: ai_code=9999; secret") == {"reason": "ai_error", "ai_code": None}
     assert classify_error("secret URL") == {"reason": "unknown"}
+    assert classify_error("value_validation:ValueError: Finansielle tabellrader kunne ikke verifiseres") == {"reason": "financial_rows_unverified"}
 
 
 def test_metrics_detect_document_limit_and_preexisting_chunk_split():
