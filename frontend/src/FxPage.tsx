@@ -524,9 +524,9 @@ export default function FxPage() {
         </article>
         <article className="card fxContextCard">
           <span className="label">BEMOBI · OPERASJONELL FX</span>
-          <h2>2Q26: 15 % → 20 %</h2>
-          <p>Organisk omsetningsvekst var 15 % rapportert og 20 % på valutajustert basis. Valuta var dermed en motvind på om lag 5 prosentpoeng i kvartalet.</p>
-          <small>Senest dokumentert i Bemobi 2Q26 / Otello 1H26. Denne effekten er separat fra NOK-omregningen av Otellos Bemobi-post.</small>
+          <h2>3Q26: 15 % → 17 %</h2>
+          <p>Organisk omsetningsvekst (ekskl. Paytime) var 15 % rapportert og 17 % på valutajustert basis, sammenlignet med samme kvartal året før. Valutamotvinden var om lag 2 prosentpoeng, ned fra 5 prosentpoeng i 2Q26 (15 % → 20 %).</p>
+          <small>Kilde: <a href="https://filemanager-cdn.mziq.com/published/deed72f2-beae-4c6f-b423-db57178bae31/d6585680-2620-41e0-af83-4d8f5c093765" target="_blank" rel="noreferrer">Bemobis resultatrapport 3Q26, 12.11.2026, side 1</a>. Denne effekten er separat fra NOK-omregningen av Otellos Bemobi-post.</small>
         </article>
       </section>
 
