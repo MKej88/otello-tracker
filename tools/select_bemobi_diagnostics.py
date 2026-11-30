@@ -16,10 +16,10 @@ RAD = {"tools/probe_bemobi_cvm_rad.py"}
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "oversettelsesarkiv", "cvm-kilder", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
-            "five": choice in {"fem-dokumenter", "alle"},
+            "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
             "archive": choice in {"oversettelsesarkiv", "alle"},
             "rad": choice in {"cvm-kilder", "alle"},
         }

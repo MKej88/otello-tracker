@@ -280,8 +280,13 @@ def replay(folder):
     account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
     if not re.fullmatch(r"[a-fA-F0-9]{32}", account):
         raise ValueError("Ugyldig konto")
-    provider = WorkersAIProvider(ReplayBinding(account, os.environ["CLOUDFLARE_READ_TOKEN"]),
-                                 DEFAULT_WORKERS_AI_MODEL)
+    token = os.environ.get("CLOUDFLARE_AI_DIAGNOSTIC_TOKEN")
+    if not token:
+        for document_id in REPLAY_PARTS:
+            (folder / f"value-replay-{document_id}.json").unlink(missing_ok=True)
+        print(json.dumps({"replay": "missing_ai_diagnostic_token"}))
+        return
+    provider = WorkersAIProvider(ReplayBinding(account, token), DEFAULT_WORKERS_AI_MODEL)
     for document_id in REPLAY_PARTS:
         path = folder / f"value-replay-{document_id}.json"
         if not path.is_file():
