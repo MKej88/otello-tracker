@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from retry_bemobi_cvm_292 import (
-    CUTOFF, EXPECTED, SELECT_SQL, UPDATE_SQL, eligible, fingerprint, reactivate_one,
+    CUTOFF, EXPECTED, EXPECTED_LANGUAGE, SELECT_SQL, UPDATE_SQL, eligible, fingerprint, reactivate_one,
 )
 
 
@@ -20,13 +20,13 @@ def row():
 @pytest.mark.parametrize("change", [
     {"document_id": 7540}, {"status": "READY"}, {"status": "PROCESSING"},
     {"status": "PENDING"}, {"attempts": 2}, {"delivery": "2026-11-13"},
-    {"processed_at": "2026-11-29T14:04:00.000Z"}, {"processed_at": None},
+    {"processed_at": "2026-11-30T08:30:17.000Z"}, {"processed_at": None},
     {"error": "download: HTTP 526"},
 ])
 def test_eligibility(change):
     assert eligible(row())
     assert not eligible({**row(), **change})
-    assert len(EXPECTED) == 1
+    assert set(EXPECTED) == {292, 287, 7536}
 
 
 def test_compare_and_set():
@@ -60,7 +60,7 @@ def test_compare_and_set():
     assert actual["attempts"] == 2
     assert actual["error"] is None
     assert actual["processed_at"] is None
-    db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,translation_processed_at='2026-11-29T15:00:00.000Z',translation_error=?", (original["error"],))
+    db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,translation_processed_at='2026-11-30T09:00:00.000Z',translation_error=?", (original["error"],))
     assert reactivate_one(item, query) == 0
 
 
@@ -78,3 +78,28 @@ def test_concurrent_error_change_prevents_reset():
     assert calls == [SELECT_SQL]
 
 
+
+
+@pytest.mark.parametrize("document_id,delivery,missing,language", [
+    (292, "2026-08-12", 2, "pt"),
+    (287, "2026-08-12", 7, "en"),
+    (7536, "2026-11-12", 8, "en"),
+])
+def test_exact_document_scope(document_id, delivery, missing, language):
+    candidate = {**row(), "document_id": document_id, "delivery": delivery,
+                 "error": f"value_validation:ValuePreservationError: verdikontroll feilet ({missing} mangler)"}
+    assert eligible(candidate)
+    assert EXPECTED_LANGUAGE[document_id] == language
+    assert not eligible({**candidate, "error": "value_validation:ValueError: Finansielle tabellrader kunne ikke verifiseres"})
+    assert not eligible({**candidate, "processed_at": "2026-11-30T08:32:40.000Z"})
+    assert not eligible({**candidate, "document_id": 8702})
+
+
+def test_recover_refuses_unverified_extra_directory(tmp_path):
+    import json
+    from retry_bemobi_cvm_292 import recover
+    (tmp_path / "verified.json").write_text(json.dumps([{"document_id": 292, "fingerprint": "x"}]))
+    (tmp_path / "292").mkdir()
+    (tmp_path / "298").mkdir()
+    with pytest.raises(ValueError, match="Uventet dokumentmappe"):
+        recover(tmp_path)
