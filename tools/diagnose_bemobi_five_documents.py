@@ -108,6 +108,77 @@ def diagnose_ir(item, opener):
     return {"original": "ir_pdf_not_verified"}
 
 
+VALUE_FAILURE_IDS = (292, 287, 7536)
+# Bound the indexed job-run history first; extract only the selected document
+# traces, never entire job metadata or raw provider responses.
+VALUE_HISTORY_SQL = """
+WITH recent AS (
+  SELECT id, started_at, metadata_json FROM job_runs
+  WHERE job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+    AND started_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')
+  ORDER BY id DESC LIMIT 400
+)
+SELECT recent.id AS run_id, recent.started_at,
+       json_extract(d.value,'$.document_id') AS document_id,
+       d.value AS trace
+FROM recent, json_each(
+  CASE WHEN json_valid(recent.metadata_json) THEN recent.metadata_json ELSE '{}' END,
+  '$.steps.bemobi_translation.diagnostics') d
+WHERE json_extract(d.value,'$.document_id')=?
+  AND json_extract(d.value,'$.outcome')='error'
+ORDER BY recent.id DESC LIMIT 4
+"""
+TRACE_COUNTERS = (
+    "source_chunks", "source_characters", "value_missing_count", "value_chunk_retries",
+    "value_chunk_splits", "protected_value_attempts", "protected_value_recovered",
+    "protected_value_leaf_attempts", "protected_value_leaf_recovered",
+    "table_attempts", "table_fallbacks", "table_rows_unverified",
+    "table_batch_attempts", "table_batch_recovered", "ai_provider_calls",
+    "ai_binding_calls", "ai_responses", "parts_saved", "parts_reused",
+)
+
+
+def safe_failure_trace(row, document_id):
+    trace = json.loads(row["trace"]) if isinstance(row.get("trace"), str) else row.get("trace")
+    if (not isinstance(trace, dict) or trace.get("document_id") != document_id
+            or trace.get("outcome") != "error"):
+        return None
+    result = {"document_id": document_id, "history": "failed_attempt"}
+    if type(row.get("run_id")) is int and row["run_id"] > 0:
+        result["run_id"] = row["run_id"]
+    started = row.get("started_at")
+    if isinstance(started, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", started):
+        result["started_at"] = started
+    for key in TRACE_COUNTERS:
+        count = trace.get(key)
+        if type(count) is int and 0 <= count <= 1_000_000:
+            result[key] = count
+    chunk = trace.get("value_failed_chunk")
+    if isinstance(chunk, str) and re.fullmatch(r"chunk-\d{4}(?:-[12]){0,2}", chunk):
+        result["value_failed_chunk"] = chunk
+    kinds = trace.get("value_missing_kinds")
+    if isinstance(kinds, dict):
+        result["value_missing_kinds"] = {
+            key: kinds[key] for key in ("currency", "percent", "date", "other")
+            if type(kinds.get(key)) is int and 0 <= kinds[key] <= 1_000_000
+        }
+    return result
+
+
+def collect_value_history(query):
+    for document_id in VALUE_FAILURE_IDS:
+        try:
+            rows = query(VALUE_HISTORY_SQL, (document_id,))["results"]
+            safe = [safe_failure_trace(row, document_id) for row in rows[:4]]
+            safe = [item for item in safe if item is not None]
+            if not safe:
+                print(json.dumps({"document_id": document_id, "history": "not_found"}))
+            for item in safe:
+                print(json.dumps(item, sort_keys=True))
+        except Exception:
+            print(json.dumps({"document_id": document_id, "history": "unavailable"}))
+
+
 def classify_error(error):
     # Only fixed labels and bounded numeric fields may leave this function.
     error = error if isinstance(error, str) else ""
@@ -202,6 +273,7 @@ def collect(folder):
             print(json.dumps({"document_id": document_id, "original": "ir_snapshot_identity_verified" if item else "ir_metadata_only"}, sort_keys=True))
     (folder / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
     (folder / "ir-rows.json").write_text(json.dumps(ir_rows), encoding="utf-8")
+    collect_value_history(query)
 
 
 def read_r2(folder):
