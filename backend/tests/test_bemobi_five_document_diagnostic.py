@@ -217,3 +217,36 @@ def test_ir_pdf_download_is_bounded_and_identity_checked():
     assert diagnose_ir(item, Opener(redirected=True)) == {"original": "ir_pdf_not_verified"}
     with pytest.raises(ValueError, match="Ubekreftet IR-identitet"):
         diagnose_ir({**item, "external_id": "wrong"}, opener)
+
+
+def test_value_history_is_bounded_and_redacted(capsys):
+    import json
+    from diagnose_bemobi_five_documents import VALUE_FAILURE_IDS, VALUE_HISTORY_SQL, collect_value_history
+    calls = []
+    def query(sql, params):
+        calls.append(params)
+        assert sql == VALUE_HISTORY_SQL
+        document_id = params[0]
+        return {"results": [{"run_id": 123, "started_at": "2026-11-30T08:30:00Z",
+                            "trace": json.dumps({"document_id": document_id, "outcome": "error",
+                                "value_failed_chunk": "chunk-0002-1-2", "value_missing_count": 2,
+                                "value_missing_kinds": {"currency": 1, "other": 1, "secret": "private"},
+                                "protected_value_leaf_attempts": 1, "raw_response": "private",
+                                "ai_error": "private"})}]}
+    collect_value_history(query)
+    assert calls == [(i,) for i in VALUE_FAILURE_IDS]
+    output = capsys.readouterr().out
+    assert "private" not in output
+    assert "chunk-0002-1-2" in output and "protected_value_leaf_attempts" in output
+    assert len(output.splitlines()) == 3
+
+
+def test_value_history_rejects_arbitrary_chunk_and_counts():
+    from diagnose_bemobi_five_documents import safe_failure_trace
+    row = {"run_id": 10, "trace": {"document_id": 292, "outcome": "error",
+                                  "value_failed_chunk": "secret URL", "value_missing_count": -1,
+                                  "ai_provider_calls": True, "value_missing_kinds": {"date": "private"}}}
+    result = safe_failure_trace(row, 292)
+    assert result == {"document_id": 292, "history": "failed_attempt", "run_id": 10,
+                      "value_missing_kinds": {}}
+    assert safe_failure_trace(row, 287) is None
