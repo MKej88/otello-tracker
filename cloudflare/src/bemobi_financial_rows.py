@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 
 MAX_SEGMENTS = 64
+MAX_RECOVERY_BATCHES = 4
 MAX_INPUT_CHARACTERS = 12_000
 # Keep signs, parentheses, decimal/thousands punctuation, currency and percent.
 _NUMBER = r"[+\-\u2212]?(?:(?:R\$|BRL|USD|US\$|EUR|NOK)[ \t]*)?[+\-\u2212]?\d+(?:[.,]\d+)*(?:[ \t]*%)?"
@@ -91,7 +92,7 @@ def _unique_pairs(pairs):
     return result
 
 
-async def translate_financial_rows(provider, segments: list[Segment], *, validate, values) -> str | None:
+async def _translate_batch(provider, segments: list[Segment], *, validate, values) -> str | None:
     # IDs are only JSON keys, never copied into the output. The model translates
     # text fields; the immutable cell suffixes remain in program memory.
     inputs = {f"segment_{index}": segment.source for index, segment in enumerate(segments)
@@ -133,3 +134,42 @@ async def translate_financial_rows(provider, segments: list[Segment], *, validat
                 return None
         result.append(translated + segment.suffix)
     return "\n".join(result)
+
+
+async def translate_financial_rows(provider, segments: list[Segment], *, validate, values,
+                                   trace: dict | None = None) -> str | None:
+    """Retry invalid structured output in bounded groups of intact segments."""
+    result = await _translate_batch(provider, segments, validate=validate, values=values)
+    if result is not None:
+        return result
+
+    count = sum(bool(segment.source.strip()) for segment in segments)
+    if not 2 <= count <= MAX_SEGMENTS:
+        return None
+    # At most four smaller JSON requests; never split a numeric row or a
+    # prose segment. Blank/numeric-only rows are copied in their original order.
+    size = (count + MAX_RECOVERY_BATCHES - 1) // MAX_RECOVERY_BATCHES
+    batches: list[list[Segment]] = []
+    batch: list[Segment] = []
+    fields = 0
+    for segment in segments:
+        if segment.source.strip() and fields == size:
+            batches.append(batch)
+            batch, fields = [], 0
+        batch.append(segment)
+        fields += bool(segment.source.strip())
+    if batch:
+        batches.append(batch)
+    if not 2 <= len(batches) <= MAX_RECOVERY_BATCHES:
+        return None
+    rendered = []
+    for batch in batches:
+        if trace is not None:
+            trace["table_batch_attempts"] = trace.get("table_batch_attempts", 0) + 1
+        part = await _translate_batch(provider, batch, validate=validate, values=values)
+        if part is None:
+            return None
+        rendered.append(part)
+    if trace is not None:
+        trace["table_batch_recovered"] = trace.get("table_batch_recovered", 0) + 1
+    return "\n".join(rendered)

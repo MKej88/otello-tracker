@@ -70,3 +70,51 @@ def test_labels_may_not_invent_numbers():
     result = asyncio.run(translate_financial_rows(Provider(), plan, validate=validate_preserved_values,
                                                   values=lambda value: re.findall(r"\d+", value)))
     assert result is None
+
+
+def test_large_invalid_json_recovers_in_bounded_intact_batches():
+    original = ("Resultados\n" + "\n".join(
+        "Receita líquida  -123,45  (R$ 98,70)  12,5 %" for _ in range(22)
+    ) + "\n  123,45  123,45\n\nCustos  -456,78  456,78")
+    class Provider:
+        calls = []
+        async def complete(self, instruction, text):
+            data = json.loads(text)
+            self.calls.append(len(data))
+            assert all("123,45" not in item and "98,70" not in item and
+                       "456,78" not in item for item in data.values())
+            if len(data) > 6:
+                return "{}"
+            return json.dumps({key: value.replace("Receita líquida", "Nettoinntekt")
+                               .replace("Resultados", "Resultater").replace("Custos", "Kostnader")
+                               for key, value in data.items()})
+    provider = Provider()
+    trace = {}
+    result = asyncio.run(translate_verified_chunk(provider, "chunk-0001", original, trace))
+    assert result == original.replace("Receita líquida", "Nettoinntekt").replace("Resultados", "Resultater").replace("Custos", "Kostnader")
+    assert financial_row_signature(result) == financial_row_signature(original)
+    assert provider.calls == [24, 6, 6, 6, 6]
+    assert trace["table_batch_attempts"] == 4
+    assert trace["table_batch_recovered"] == 1
+    assert "table_fallbacks" not in trace
+
+
+def test_recovery_never_returns_partial_table_or_invented_cells():
+    from bemobi_financial_rows import translate_financial_rows
+    import re
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, text):
+            self.calls += 1
+            data = json.loads(text)
+            if self.calls == 1:
+                return "{}"
+            if self.calls == 3:
+                return json.dumps({key: value + " 999" for key, value in data.items()})
+            return json.dumps(data)
+    trace = {}
+    result = asyncio.run(translate_financial_rows(Provider(), plan_financial_rows(ORIGINAL),
+        validate=validate_preserved_values, values=lambda value: re.findall(r"\d+", value), trace=trace))
+    assert result is None
+    assert trace["table_batch_attempts"] == 2
+    assert "table_batch_recovered" not in trace
