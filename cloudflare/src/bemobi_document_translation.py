@@ -342,7 +342,7 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
     if table_plan is not None:
         trace["table_attempts"] = trace.get("table_attempts", 0) + 1
         rendered = await translate_financial_rows(
-            provider, table_plan, validate=validate_preserved_values, values=ordered_values,
+            provider, table_plan, validate=validate_preserved_values, values=ordered_values, trace=trace,
         )
         if rendered is not None and table_ok(rendered) and not validate_preserved_values(chunk, rendered):
             trace["table_rows_preserved"] = trace.get("table_rows_preserved", 0) + len(table_signature)
