@@ -3,11 +3,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from diagnose_bemobi_five_documents import IDS, PDF_PROBE_IDS, SQL, classify_error, source_metrics, pdf_shape, compare_pdf_sources
+from diagnose_bemobi_five_documents import IDS, IR_IDS, PDF_PROBE_IDS, SQL, classify_error, source_metrics, pdf_shape, compare_pdf_sources
 
 
 def test_fixed_scope_and_redaction():
-    assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301)
+    assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
+    assert IR_IDS == {8702, 8703}
     assert PDF_PROBE_IDS == {306, 8624}
     assert SQL.lstrip().startswith("SELECT")
     assert classify_error("translation:ValueError: Dokumentet overskrider sikker behandlingsgrense") == {"reason": "max_document_chunks"}
@@ -133,3 +134,27 @@ def test_metrics_report_recognized_financial_rows_without_content():
     assert metrics["financial_table_parts"] == 1
     assert metrics["financial_table_rows"] == 2
     assert metrics["values_lost_by_chunking"] == 0
+
+
+def test_collect_includes_exhausted_ir_metadata_without_persisting_ir_url(tmp_path, monkeypatch, capsys):
+    import json
+    import diagnose_bemobi_five_documents as diag
+
+    calls = []
+    def query(sql, params):
+        calls.append(params)
+        source, document_id = params
+        return {"results": [{"document_id": document_id, "source": source,
+                             "delivery": "2026-11-20", "status": "FAILED", "attempts": 3,
+                             "url": "private-source-url",
+                             "error": "value_validation:ValuePreservationError: verdikontroll feilet (2 mangler) secret"}]}
+
+    monkeypatch.setattr(diag, "d1_client", lambda _: query)
+    diag.collect(tmp_path)
+    assert ("BEMOBI_IR", 8702) in calls and ("BEMOBI_IR", 8703) in calls
+    assert ("CVM", 298) in calls and ("CVM", 7536) in calls
+    rows = json.loads((tmp_path / "rows.json").read_text())
+    assert {row["document_id"] for row in rows} == set(IDS) - IR_IDS
+    output = capsys.readouterr().out
+    assert "ir_metadata_only" in output and "missing_count" in output
+    assert "private-source-url" not in output and "secret" not in output

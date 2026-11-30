@@ -26,7 +26,12 @@ from bemobi_document_translation import (
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
 )
 
-IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301)
+IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
+IR_IDS = frozenset({8702, 8703})
+
+
+def expected_source(document_id):
+    return 'BEMOBI_IR' if document_id in IR_IDS else 'CVM'
 PDF_PROBE_IDS = frozenset({306, 8624})
 AI_CATEGORIES = frozenset({
     'timeout', 'quota', 'capacity', 'account_access', 'model_unavailable',
@@ -34,7 +39,7 @@ AI_CATEGORIES = frozenset({
     'invalid_response', 'truncated', 'empty_response', 'probe_validation',
 })
 SQL = """
-SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
+SELECT sd.id AS document_id, s.code AS source, sd.url, substr(sd.published_at,1,10) AS delivery,
        sd.translation_status AS status, sd.translation_attempts AS attempts,
        sd.translation_error AS error,
        CASE WHEN sd.translation_status IN ('FAILED','PENDING') AND sd.translation_attempts BETWEEN 1 AND 2
@@ -44,7 +49,7 @@ SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
        CASE WHEN sd.translation_status IN ('FAILED','PENDING') AND sd.translation_attempts BETWEEN 1 AND 2
             THEN strftime('%Y-%m-%dT%H:%M:%SZ',sd.translation_processed_at,'+6 hours') ELSE NULL END AS retry_after
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-WHERE s.code='CVM' AND sd.id=?
+WHERE s.code=? AND sd.id=?
 """
 
 
@@ -101,8 +106,10 @@ def collect(folder):
     folder.mkdir(parents=True, exist_ok=True)
     rows = []
     for document_id in IDS:
-        result = query(SQL, (document_id,))["results"]
-        if len(result) != 1 or result[0]["document_id"] != document_id:
+        source = expected_source(document_id)
+        result = query(SQL, (source, document_id))["results"]
+        if (len(result) != 1 or result[0]["document_id"] != document_id
+                or result[0].get("source") != source):
             print(f"Dokument {document_id}: identitet ikke bekreftet")
             continue
         row = result[0]
@@ -114,7 +121,7 @@ def collect(folder):
         status = row.get("status")
         attempts = row.get("attempts")
         info = {
-            "document_id": document_id, "delivery": delivery,
+            "document_id": document_id, "source": source, "delivery": delivery,
             "status": status if status in {"FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED"} else "UNQUEUED" if not status else "unknown",
             "attempts": attempts if type(attempts) is int and 0 <= attempts <= 100 else None,
             "retry_state": row.get("retry_state") if row.get("retry_state") in {"eligible","cooldown","not_applicable"} else None,
@@ -123,7 +130,12 @@ def collect(folder):
         }
         print(json.dumps(info, sort_keys=True))
         # Do not persist raw exceptions. URL remains local for identity validation.
-        rows.append({"document_id": document_id, "delivery": delivery, "url": row["url"]})
+        if source == "CVM":
+            rows.append({"document_id": document_id, "delivery": delivery, "url": row["url"]})
+        else:
+            # The existing original verifier only validates official CVM filing identities.
+            # IR metadata is useful, but must not enter that verifier or persist its URL.
+            print(json.dumps({"document_id": document_id, "original": "ir_metadata_only"}, sort_keys=True))
     (folder / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
 
 
@@ -152,7 +164,7 @@ def read_r2(folder):
 def load_rows(folder):
     rows = json.loads((folder / "rows.json").read_text(encoding="utf-8"))
     if (not isinstance(rows, list) or len(rows) > len(IDS)
-            or any(row.get("document_id") not in IDS for row in rows)
+            or any(row.get("document_id") not in IDS or row.get("document_id") in IR_IDS for row in rows)
             or len({row["document_id"] for row in rows}) != len(rows)):
         raise ValueError("Uventede dokumenter")
     return rows
