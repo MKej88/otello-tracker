@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import http.cookiejar
 import hashlib
 import io
@@ -28,8 +27,7 @@ from bemobi_web_refresh import _official_mziq_document_fallbacks
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
-    _VALUE_RE, _protected_value_input, _restore_protected_values, _split_for_value_recovery,
-    _translate_protected_values, WorkersAIProvider, WorkersAIError, DEFAULT_WORKERS_AI_MODEL,
+    _protected_value_input, _restore_protected_values,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
@@ -182,52 +180,10 @@ def collect_value_history(query):
             print(json.dumps({"document_id": document_id, "history": "unavailable"}))
 
 
-# Exact observed terminal failures from 46417961329. No other parts are replayed.
-REPLAY_PARTS = {292: ("chunk-0007-1-1", 28064, 8),
-                287: ("chunk-0001-1-1", 5875, 2),
-                7536: ("chunk-0001-1-1", 6003, 2)}
-MARKER_RE = re.compile(r"ZXQVALUE[A-Z]{4}QXZ")
-
-
-def replay_leaf(document_id, source):
-    target, characters, count = REPLAY_PARTS[document_id]
-    chunks = dict(stable_chunks(source))
-    if len(source) != characters or len(chunks) != count:
-        return None
-    leaf = chunks.get(target[:10])
-    for side in target[11:].split("-"):
-        if leaf is None or side not in {"1", "2"}:
-            return None
-        parts = _split_for_value_recovery(leaf)
-        if parts is None:
-            return None
-        leaf = parts[int(side)-1]
-    return leaf
-
-
-def marker_diagnostic(original, response):
-    masked, values = _protected_value_input(original)
-    expected, observed = MARKER_RE.findall(masked), MARKER_RE.findall(response)
-    from collections import Counter
-    missing = sum((Counter(expected) - Counter(observed)).values())
-    extra = sum((Counter(observed) - Counter(expected)).values())
-    def groups(value):
-        return [m for line in value.splitlines() if (m := MARKER_RE.findall(line))]
-    remainder = MARKER_RE.sub("", response)
-    restored = _restore_protected_values(response, values)
-    def ordered(value):
-        return [re.sub(r"\s+", "", v).casefold() for v in _VALUE_RE.findall(value)]
-    return {
-        "markers_expected": len(expected), "markers_observed": len(observed),
-        "markers_missing": missing, "markers_extra": extra,
-        "marker_order_equal": expected == observed,
-        "marker_rows_equal": groups(masked) == groups(response),
-        "unmasked_values": len(_VALUE_RE.findall(remainder)),
-        "corrupted_marker_fragment": "ZXQVALUE" in remainder.upper() or "QXZ" in remainder.upper(),
-        "restoration_possible": restored is not None,
-        "restored_values_equal": restored is not None and ordered(restored) == ordered(original),
-        "restored_missing_values": len(validate_preserved_values(original, restored)) if restored is not None else None,
-    }
+from bemobi_native_value_replay import (
+    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, replay_leaf, marker_diagnostic,
+    replay_one, safe_replay_result,
+)
 
 
 def prepare_replay(folder, document_id, source):
@@ -240,70 +196,16 @@ def prepare_replay(folder, document_id, source):
                       "chunk": REPLAY_PARTS[document_id][0], "characters": len(leaf),
                       "unique_values": len(validate_preserved_values(leaf, "")),
                       "markers": len(values), "identity_roundtrip": _restore_protected_values(masked, values) == leaf}))
-    # Ephemeral only, not an artifact. The next step sends only masked text to Workers AI.
-    (folder / f"value-replay-{document_id}.json").write_text(json.dumps({"leaf": leaf}), encoding="utf-8")
 
 
-class ReplayBinding:
-    def __init__(self, account, token):
-        self.account, self.token = account, token
-        self.opener = urllib.request.build_opener(NoRedirect())
-
-    def run(self, model, payload):
-        if model != DEFAULT_WORKERS_AI_MODEL:
-            raise ValueError("Uventet modell")
-        url = f"https://api.cloudflare.com/client/v4/accounts/{self.account}/ai/run/{model}"
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
-        with self.opener.open(req, timeout=90) as response:
-            body = json.loads(bounded_read(response, 1024 * 1024))
-        if body.get("success") is not True:
-            raise WorkersAIError("provider_error")
-        return body["result"]
-
-
-async def replay_one(provider, leaf):
-    class Observed:
-        response = None
-        async def complete(self, instruction, text):
-            self.response = await provider.complete(instruction, text)
-            return self.response
-    observed = Observed()
-    translated = await _translate_protected_values(observed, leaf)
-    if observed.response is None:
-        return {"replay": "no_response"}
-    return {"replay": "model_response", "accepted": translated is not None,
-            **marker_diagnostic(leaf, observed.response)}
-
-
-def replay(folder):
-    account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    if not re.fullmatch(r"[a-fA-F0-9]{32}", account):
-        raise ValueError("Ugyldig konto")
-    token = os.environ.get("CLOUDFLARE_AI_DIAGNOSTIC_TOKEN")
-    if not token:
-        for document_id in REPLAY_PARTS:
-            (folder / f"value-replay-{document_id}.json").unlink(missing_ok=True)
-        print(json.dumps({"replay": "missing_ai_diagnostic_token"}))
-        return
-    provider = WorkersAIProvider(ReplayBinding(account, token), DEFAULT_WORKERS_AI_MODEL)
+def collect_native_replay(query):
     for document_id in REPLAY_PARTS:
-        path = folder / f"value-replay-{document_id}.json"
-        if not path.is_file():
-            continue
         try:
-            leaf = json.loads(path.read_text(encoding="utf-8"))["leaf"]
-            if not isinstance(leaf, str) or not 0 < len(leaf) <= MAX_CHUNK_CHARACTERS:
-                raise ValueError("Ugyldig del")
-            result = asyncio.run(replay_one(provider, leaf))
-        except WorkersAIError as exc:
-            result = {"replay": "ai_unavailable", "category": exc.category if exc.category in AI_CATEGORIES else "unknown",
-                      "http": exc.http if type(exc.http) is int and 400 <= exc.http <= 599 else None}
+            rows = query("SELECT value FROM runtime_state WHERE key=?", (NATIVE_REPLAY_PREFIX + str(document_id),))["results"]
+            result = safe_replay_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"replay": "not_run"}
         except Exception:
             result = {"replay": "unavailable"}
-        finally:
-            path.unlink(missing_ok=True)
-        print(json.dumps({"document_id": document_id, **result}, sort_keys=True))
+        print(json.dumps({"document_id": document_id, "native_replay": result}, sort_keys=True))
 
 
 def classify_error(error):
@@ -401,6 +303,7 @@ def collect(folder):
     (folder / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
     (folder / "ir-rows.json").write_text(json.dumps(ir_rows), encoding="utf-8")
     collect_value_history(query)
+    collect_native_replay(query)
 
 
 def read_r2(folder):
@@ -717,7 +620,7 @@ def diagnose(folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("collect", "read-r2", "diagnose", "replay"))
+    parser.add_argument("mode", choices=("collect", "read-r2", "diagnose"))
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()
-    {"collect": collect, "read-r2": read_r2, "diagnose": diagnose, "replay": replay}[args.mode](args.folder)
+    {"collect": collect, "read-r2": read_r2, "diagnose": diagnose}[args.mode](args.folder)
