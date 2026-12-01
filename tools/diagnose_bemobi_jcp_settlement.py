@@ -1,0 +1,165 @@
+"""Issue #928: bounded read-only Q3 2026 JCP settlement audit, not bank confirmation."""
+from __future__ import annotations
+
+import json
+from decimal import Decimal, InvalidOperation
+
+EX = "2026-11-18"
+PAID = "2026-11-30"
+PRE = "2026-11-27"
+CENT = Decimal("0.01")
+GROSS = Decimal("0.19178292")
+NET = Decimal("0.15822091")
+
+
+def num(value):
+    result = Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError("Nonfinite amount")
+    return result
+
+
+def near(a, b):
+    return abs(num(a) - num(b)) <= CENT
+
+
+def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
+    """All conditions must be supported by observed rows; no inferred payment."""
+    checks = {}
+    try:
+        checks["source_terms"] = (
+            action["id"] == 20 and action["source_document_id"] is not None
+            and action["ex_date"] == EX and action["payment_date"] == PAID
+            and action["record_date"] == "2026-11-17"
+            and num(action["gross_per_share"]) == GROSS
+            and num(action["net_amount_per_share"]) == NET
+            and num(action["withholding_rate"]) == Decimal("0.175")
+            and action["tax_treatment"] == "PUBLISHED_NET"
+        )
+        shares = num(holding["shares"])
+        rate = num(fx["rate"])
+        checks["holding_fx"] = shares > 0 and shares == shares.to_integral_value() and rate > 0
+        gross = GROSS * shares
+        tax = -(GROSS - NET) * shares
+        receipt = [m for m in movements if m["corporate_action_id"] == action["id"]]
+        withholding = [m for m in movements if m["external_movement_id"] == "bemobi-withholding:" + action["external_action_id"]]
+        checks["exactly_two_cash_rows"] = len(movements) == 2 and len(receipt) == len(withholding) == 1
+        if checks["exactly_two_cash_rows"]:
+            for name, row, amount, kind in (
+                ("gross_receipt", receipt[0], gross, "BEMOBI_JCP"),
+                ("withholding", withholding[0], tax, "TAX"),
+            ):
+                checks[name] = (
+                    row["movement_date"] == PAID and row["movement_type"] == kind
+                    and row["currency"] == "BRL"
+                    and row["source_document_id"] == action["source_document_id"]
+                    and row["confidence"] == "ESTIMATED"
+                    and num(row["amount_original"]) == amount
+                    and num(row["fx_rate_to_nok"]) == rate
+                    and near(row["amount_nok"], amount * rate)
+                )
+        else:
+            checks["gross_receipt"] = checks["withholding"] = False
+        checks["prior_receivable"] = (
+            PRE in ona and sum(c.get("corporate_action_id") == action["id"]
+            for c in json.loads(ona[PRE]["receivable_components_json"] or "[]")) == 1
+            and num(ona[PRE]["associated_receivable_nok"]) > 0
+        )
+        checks["receivable_removed"] = (
+            PAID in ona and not any(c.get("corporate_action_id") == action["id"]
+            for c in json.loads(ona[PAID]["receivable_components_json"] or "[]"))
+            and num(ona[PAID]["associated_receivable_nok"]) == 0
+            and ona[PAID]["receivable_quality"] == "NONE"
+        )
+        before, after = cash[PRE], cash[PAID]
+        checks["cash_rollforward"] = (
+            before["period_start_date"] == after["period_start_date"]
+            and before["period_start_date"] is not None
+            and before["quality"] == after["quality"] == "FORECAST_PARTIAL"
+            and near(num(after["cash_nok"]) - num(before["cash_nok"]), interval)
+            and near(num(after["cumulative_known_movements_nok"])
+                     - num(before["cumulative_known_movements_nok"]), interval)
+        )
+        checks["full_nav_reconciled"] = (
+            nav["nav_scope"] == "FULL" and nav["status"] in {"ESTIMATED", "BACKFILLED"}
+            and near(nav["cash_estimate_nok"], after["cash_nok"])
+            and near(nav["other_net_assets_nok"], ona[PAID]["amount_nok"])
+            and near(nav["nav_total_nok"], num(nav["bemobi_value_nok"])
+                     + num(nav["cash_estimate_nok"]) + num(nav["other_net_assets_nok"]))
+        )
+        checks["full_refresh_target"] = full["target_date"] >= PAID and full["status"] == "SUCCESS"
+        amounts = {
+            "holding_shares": str(shares), "payment_fx": str(rate), "payment_fx_date": fx.get("rate_date"),
+            "gross_brl": str(gross), "withholding_brl": str(tax), "net_brl": str(gross + tax),
+            "gross_nok": str(gross * rate), "withholding_nok": str(tax * rate),
+            "net_nok": str((gross + tax) * rate),
+            "prior_receivable_nok": str(ona[PRE]["associated_receivable_nok"]),
+            "payment_receivable_nok": str(ona[PAID]["associated_receivable_nok"]),
+            "cash_before_nok": str(before["cash_nok"]), "cash_after_nok": str(after["cash_nok"]),
+            "all_interval_cash_movements_nok": str(interval),
+            "full_job_id": full["id"],
+        }
+    except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
+        return {"verified": False, "checks": checks, "reason": "missing_or_invalid_evidence"}
+    return {"verified": all(checks.values()), "checks": checks, "amounts": amounts}
+
+
+def report(query):
+    def rows(sql, params=()):
+        if not sql.lstrip().upper().startswith("SELECT "):
+            raise ValueError("Only SELECT is allowed")
+        return query(sql, params)["results"]
+
+    def one(sql, params=()):
+        data = rows(sql, params)
+        if len(data) != 1:
+            raise ValueError("Expected one row")
+        return data[0]
+
+    action = one("""SELECT ca.id, ca.external_action_id, ca.source_document_id, ca.record_date,
+        ca.ex_date, ca.payment_date, COALESCE(ca.gross_amount_per_share,ca.amount_per_share) AS gross_per_share,
+        ca.net_amount_per_share, ca.withholding_rate, ca.tax_treatment
+        FROM corporate_actions ca JOIN instruments i ON i.id=ca.issuer_instrument_id
+        WHERE i.symbol='BMOB3' AND ca.action_type='JCP' AND ca.ex_date=? AND ca.payment_date=?
+        LIMIT 2""", (EX, PAID))
+    holding = one("""SELECT shares FROM bemobi_holdings
+        WHERE effective_from<=? AND (effective_to IS NULL OR effective_to>=?)
+        ORDER BY effective_from DESC,id DESC LIMIT 1""", (EX, EX))
+    fx = one("""SELECT fr.rate, substr(fr.observed_at,1,10) AS rate_date
+        FROM fx_rates fr JOIN sources s ON s.id=fr.source_id
+        WHERE fr.base_currency='BRL' AND fr.quote_currency='NOK'
+        AND substr(fr.observed_at,1,10) BETWEEN date(?,'-7 days') AND ?
+        ORDER BY substr(fr.observed_at,1,10) DESC,
+        CASE s.code WHEN 'NORGES_BANK' THEN 0 WHEN 'ECB' THEN 1 ELSE 5 END,
+        fr.observed_at DESC,fr.id DESC LIMIT 1""", (PAID, PAID))
+    movements = rows("""SELECT id,movement_date,movement_type,amount_nok,amount_original,
+        currency,fx_rate_to_nok,source_document_id,confidence,corporate_action_id,external_movement_id
+        FROM cash_movements WHERE corporate_action_id=? OR external_movement_id=?
+        OR (source_document_id=? AND movement_type IN ('BEMOBI_JCP','TAX'))
+        ORDER BY id LIMIT 20""", (action["id"], "bemobi-withholding:" + action["external_action_id"], action["source_document_id"]))
+    cash = {r["estimate_date"]: r for r in rows("""SELECT estimate_date,cash_nok,quality,period_start_date,
+        cumulative_known_movements_nok FROM cash_daily_estimates WHERE estimate_date IN (?,?)""", (PRE, PAID))}
+    ona = {r["estimate_date"]: r for r in rows("""SELECT estimate_date,amount_nok,associated_receivable_nok,
+        receivable_quality,receivable_components_json FROM other_net_assets_daily_estimates
+        WHERE estimate_date IN (?,?)""", (PRE, PAID))}
+    nav = one("""SELECT nav_scope,status,cash_estimate_nok,other_net_assets_nok,bemobi_value_nok,nav_total_nok
+        FROM nav_snapshots WHERE nav_scope='FULL' AND calculation_version='full-market-nav-daily-v2'
+        AND substr(as_of_at,1,10)=? ORDER BY as_of_at DESC,id DESC LIMIT 1""", (PAID,))
+    interval = one("""SELECT COALESCE(SUM(CAST(amount_nok AS REAL)),0) AS total
+        FROM cash_movements WHERE movement_date>? AND movement_date<=?""", (PRE, PAID))["total"]
+    full = one("""SELECT id,status,json_extract(metadata_json,'$.target_date') AS target_date
+        FROM job_runs WHERE job_name='cloudflare_full_refresh' AND json_valid(metadata_json)
+        AND json_extract(metadata_json,'$.target_date')>=? ORDER BY id DESC LIMIT 1""", (PAID,))
+    return evaluate(action, holding, fx, movements, cash, ona, nav, interval, full)
+
+
+if __name__ == "__main__":
+    from reactivate_bemobi_translation_documents import d1_client
+    try:
+        result = report(d1_client("CLOUDFLARE_READ_TOKEN"))
+    except Exception:
+        raise SystemExit("Oppgjørsgrunnlag ikke tilgjengelig eller entydig; ikke verifisert.") from None
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    print("Modellert oppgjør; faktisk bankbetaling og Otello-spesifikk skatt er ikke bekreftet.")
+    if not result["verified"]:
+        raise SystemExit("Oppgjørsavstemming ikke bestått; behold #928 åpen.")
