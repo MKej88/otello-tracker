@@ -20,7 +20,7 @@ class SettlementTest(unittest.TestCase):
                 PAID: dict(cash_nok="131.644182",quality="FORECAST_PARTIAL",period_start_date="2026-09-30",cumulative_known_movements_nok="31.644182")}
         ona = {PRE:dict(receivable_components_json='[{"corporate_action_id":20}]',associated_receivable_nok="31.644182"),
                PAID:dict(receivable_components_json="[]",associated_receivable_nok="0",receivable_quality="NONE",amount_nok="20")}
-        nav = dict(nav_scope="FULL",status="OK",cash_estimate_nok="131.644182",other_net_assets_nok="20",
+        nav = dict(nav_scope="FULL",status="ESTIMATED",cash_estimate_nok="131.644182",other_net_assets_nok="20",
                    bemobi_value_nok="500",nav_total_nok="651.644182")
         return [action,dict(shares=100),dict(rate="2"),[receipt,tax],cash,ona,nav,"31.644182",
                 dict(target_date=PAID,status="SUCCESS",id=1)]

@@ -81,7 +81,7 @@ def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
                      - num(before["cumulative_known_movements_nok"]), interval)
         )
         checks["full_nav_reconciled"] = (
-            nav["nav_scope"] == "FULL" and nav["status"] == "OK"
+            nav["nav_scope"] == "FULL" and nav["status"] in {"ESTIMATED", "BACKFILLED"}
             and near(nav["cash_estimate_nok"], after["cash_nok"])
             and near(nav["other_net_assets_nok"], ona[PAID]["amount_nok"])
             and near(nav["nav_total_nok"], num(nav["bemobi_value_nok"])
@@ -89,7 +89,7 @@ def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
         )
         checks["full_refresh_target"] = full["target_date"] >= PAID and full["status"] == "SUCCESS"
         amounts = {
-            "holding_shares": str(shares), "payment_fx": str(rate),
+            "holding_shares": str(shares), "payment_fx": str(rate), "payment_fx_date": fx.get("rate_date"),
             "gross_brl": str(gross), "withholding_brl": str(tax), "net_brl": str(gross + tax),
             "gross_nok": str(gross * rate), "withholding_nok": str(tax * rate),
             "net_nok": str((gross + tax) * rate),
