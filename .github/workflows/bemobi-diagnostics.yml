@@ -13,6 +13,7 @@ on:
           - verdi-reproduksjon
           - oversettelsesarkiv
           - cvm-kilder
+          - oppgjor-jcp
           - alle
   push:
     branches: [main]
@@ -21,6 +22,7 @@ on:
       - tools/select_bemobi_diagnostics.py
       - tools/diagnose_bemobi_five_documents.py
       - tools/audit_bemobi_translation_archive.py
+      - tools/diagnose_bemobi_jcp_settlement.py
   pull_request:
     paths:
       - .github/workflows/bemobi-diagnostics.yml
@@ -28,9 +30,11 @@ on:
       - tools/probe_bemobi_cvm_rad.py
       - tools/diagnose_bemobi_five_documents.py
       - tools/audit_bemobi_translation_archive.py
+      - tools/diagnose_bemobi_jcp_settlement.py
       - backend/tests/test_bemobi_five_document_diagnostic.py
       - backend/tests/test_bemobi_translation_archive_audit.py
       - backend/tests/test_select_bemobi_diagnostics.py
+      - backend/tests/test_bemobi_jcp_settlement.py
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ jobs:
       five: ${{ steps.route.outputs.five }}
       archive: ${{ steps.route.outputs.archive }}
       rad: ${{ steps.route.outputs.rad }}
+      jcp: ${{ steps.route.outputs.jcp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -155,3 +160,33 @@ jobs:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 tools/audit_bemobi_translation_archive.py
+
+  validate-jcp:
+    needs: select
+    if: needs.select.outputs.jcp == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s backend/tests -p 'test_bemobi_jcp_settlement.py'
+
+  diagnose-jcp:
+    needs: select
+    if: needs.select.outputs.jcp == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read-only Q3 2026 settlement reconciliation
+        env:
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 tools/diagnose_bemobi_jcp_settlement.py

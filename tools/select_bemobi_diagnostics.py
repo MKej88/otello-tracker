@@ -12,26 +12,29 @@ COMMON = {
 FIVE = {"tools/diagnose_bemobi_five_documents.py"}
 ARCHIVE = {"tools/audit_bemobi_translation_archive.py"}
 RAD = {"tools/probe_bemobi_cvm_rad.py"}
+JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
 
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
             "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
             "archive": choice in {"oversettelsesarkiv", "alle"},
             "rad": choice in {"cvm-kilder", "alle"},
+            "jcp": choice in {"oppgjor-jcp", "alle"},
         }
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
     if changed is None or changed & COMMON:
-        return {"five": True, "archive": True, "rad": pr}
+        return {"five": True, "archive": True, "rad": pr, "jcp": bool(changed and changed & JCP) or pr}
     return {
         "five": bool(changed & (FIVE | ({"backend/tests/test_bemobi_five_document_diagnostic.py"} if pr else set()))),
         "archive": bool(changed & (ARCHIVE | ({"backend/tests/test_bemobi_translation_archive_audit.py"} if pr else set()))),
         "rad": pr and bool(changed & RAD),
+        "jcp": bool(changed & (JCP | ({"backend/tests/test_bemobi_jcp_settlement.py"} if pr else set()))),
     }
 
 
