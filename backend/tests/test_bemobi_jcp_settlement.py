@@ -43,3 +43,19 @@ class SettlementTest(unittest.TestCase):
                 else:
                     a[8]["target_date"] = "2026-11-29"
                 self.assertFalse(evaluate(*a)["verified"])
+
+
+    def test_degraded_forecast_quality_does_not_invalidate_reconciled_amounts(self):
+        a = self.fixture()
+        a[6]["status"] = "DEGRADED"
+        self.assertTrue(evaluate(*a)["verified"])
+        self.assertEqual(evaluate(*a)["amounts"]["full_nav_status"], "DEGRADED")
+        for field in ("cash_estimate_nok", "other_net_assets_nok", "nav_total_nok"):
+            with self.subTest(field=field):
+                a = self.fixture()
+                a[6]["status"] = "DEGRADED"
+                a[6][field] = "0"
+                self.assertFalse(evaluate(*a)["verified"])
+        a = self.fixture()
+        a[6]["status"] = "UNKNOWN"
+        self.assertFalse(evaluate(*a)["verified"])

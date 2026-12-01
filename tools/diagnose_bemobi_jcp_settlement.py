@@ -80,8 +80,12 @@ def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
             and near(num(after["cumulative_known_movements_nok"])
                      - num(before["cumulative_known_movements_nok"]), interval)
         )
+        # FULL can legitimately be DEGRADED when base ONA is carried forward
+        # after the last report. Quality is not an arithmetic reconciliation.
+        # Preserve the status and check all three amounts independently.
         checks["full_nav_reconciled"] = (
-            nav["nav_scope"] == "FULL" and nav["status"] in {"ESTIMATED", "BACKFILLED"}
+            nav["nav_scope"] == "FULL"
+            and nav["status"] in {"DEGRADED", "ESTIMATED", "BACKFILLED"}
             and near(nav["cash_estimate_nok"], after["cash_nok"])
             and near(nav["other_net_assets_nok"], ona[PAID]["amount_nok"])
             and near(nav["nav_total_nok"], num(nav["bemobi_value_nok"])
@@ -98,6 +102,13 @@ def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
             "cash_before_nok": str(before["cash_nok"]), "cash_after_nok": str(after["cash_nok"]),
             "all_interval_cash_movements_nok": str(interval),
             "full_job_id": full["id"],
+            "full_nav_status": nav["status"] if nav["status"] in {"DEGRADED", "ESTIMATED", "BACKFILLED"} else "UNKNOWN",
+            "full_nav_cash_nok": str(num(nav["cash_estimate_nok"])),
+            "full_nav_ona_nok": str(num(nav["other_net_assets_nok"])),
+            "ona_daily_nok": str(num(ona[PAID]["amount_nok"])),
+            "full_nav_total_nok": str(num(nav["nav_total_nok"])),
+            "full_nav_expected_nok": str(num(nav["bemobi_value_nok"])
+                     + num(nav["cash_estimate_nok"]) + num(nav["other_net_assets_nok"])),
         }
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
         return {"verified": False, "checks": checks, "reason": "missing_or_invalid_evidence"}
