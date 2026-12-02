@@ -63,19 +63,22 @@ async def collect():
 
 
 def needed(query, now):
-    rows = query("""SELECT value FROM runtime_state
-                    WHERE key='brazil_sgs_http_diagnostics_v1'""", ())["results"]
-    if len(rows) != 1:
-        return False
-    try:
-        data = json.loads(rows[0]["value"])
-        stamp = mirror.timestamp(data["generated_at"])
-        if not timedelta(0) <= now-stamp <= timedelta(hours=6):
-            return False
-        return any(s.get("http_status") == 403 and not s.get("live_ready")
-                   for s in data["sources"].values())
-    except (KeyError, ValueError, TypeError, AttributeError):
-        return False
+    rows = query("""SELECT key,value FROM runtime_state
+                    WHERE key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')""", ())["results"]
+    for row in rows:
+        try:
+            data = json.loads(row["value"])
+            stamp = mirror.timestamp(data["generated_at"])
+            if not timedelta(0) <= now-stamp <= timedelta(hours=6):
+                continue
+            sources = data["sources"] if row["key"] == "brazil_sgs_http_diagnostics_v1" else {
+                "focus": data.get("source_status", {}).get("focus", {})}
+            if any(s.get("http_status") == 403 and not s.get("live_ready")
+                   for s in sources.values()):
+                return True
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return False
 
 
 def publish(query, payload, now):
