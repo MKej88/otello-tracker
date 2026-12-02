@@ -17,6 +17,14 @@ def fallback_needed(now, body):
     date = re.search(r"(?m)^- Datadato: `(\d{4}-\d{2}-\d{2})`$", body)
     if not date or date.group(1) != target:
         return True
+    published = re.search(r"(?m)^- Publisert: `([^\n`]+)`$", body)
+    try:
+        stamp = datetime.fromisoformat(published.group(1).replace("Z", "+00:00")) if published else None
+        deadline = current.replace(hour=4, minute=30, second=0, microsecond=0)
+        if stamp is None or stamp.tzinfo is None or not deadline <= stamp <= current + timedelta(minutes=5):
+            return True
+    except ValueError:
+        return True
     # A previously failed or incomplete diagnosis is worth checking again.
     overall = re.search(r"(?m)^- Samlet status: \*\*(OK|ADVARSEL)\*\*$", body)
     d1 = re.search(r"(?m)^\| D1-produksjonsdiagnose \| (OK|ADVARSEL) \|$", body)
@@ -27,10 +35,23 @@ def fallback_needed(now, body):
             or "**AVVIK**" in body)
 
 
+def scheduled_needed(now, schedule, body=""):
+    """Check actual UTC time, never rely on the nominal cron time."""
+    if schedule not in {"30 4 * * *", "45 6 * * *", "17 */2 * * *"}:
+        raise ValueError("Ukjent diagnoseplan")
+    if now.astimezone(UTC).time() < time(4, 30):
+        return False
+    # Retain both ordinary full diagnoses, including their ability to
+    # discover a new deviation. Only the fast watchdog deduplicates.
+    return schedule != "17 */2 * * *" or fallback_needed(now, body)
+
+
 def main():
-    now=datetime.now(UTC)
-    needed=False
-    if now.time() >= time(4,30):
+    now = datetime.now(UTC)
+    schedule = os.environ["DIAGNOSTIC_SCHEDULE"]
+    needed = scheduled_needed(now, schedule)
+    print(f"Planlagt trigger: {schedule}; faktisk kontrolltid (UTC): {now.isoformat(timespec='seconds')}")
+    if needed and schedule == "17 */2 * * *":
         repo=os.environ["GITHUB_REPOSITORY"]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo):
             raise ValueError("Ugyldig repository")
@@ -43,7 +64,7 @@ def main():
                 if len(raw)>1024*1024:
                     raise ValueError("Statusrapport for stor")
                 issue=json.loads(raw)
-            needed=fallback_needed(now,str(issue.get("body") or ""))
+            needed=scheduled_needed(now, schedule, str(issue.get("body") or ""))
         except Exception:
             # Fail safe to a read-only full diagnosis, not an assumed healthy result.
             needed=True
