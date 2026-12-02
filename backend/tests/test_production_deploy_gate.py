@@ -17,21 +17,39 @@ def test_auto_deploy_is_called_only_after_complete_main_ci_and_uses_tested_sha()
     assert "workflow_call:" in deploy
     assert "tested_sha:" in deploy
     assert "required: true" in deploy
-    assert "github.event_name == 'push'" in deploy
-    assert "inputs.tested_sha != ''" in deploy
-    assert "inputs.tested_sha == github.sha" in deploy
+    gate = deploy.split("  gate:\n", 1)[1].split("    runs-on:", 1)[0]
+    assert gate == (
+        "    if: >-\n"
+        "      github.ref == 'refs/heads/main' &&\n"
+        "      ((github.event_name == 'workflow_dispatch' && !inputs.tested_sha) ||\n"
+        "       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&\n"
+        "        inputs.tested_sha && inputs.tested_sha == github.sha))\n"
+    )
     assert deploy.count("ref: ${{ github.sha }}") == 2
     assert deploy.count("EXPECTED_SHA: ${{ github.sha }}") == 2
     assert "OTELLO_DEPLOYMENT_REVISION: ${{ github.sha }}" in deploy
-    assert "${{ inputs.tested_sha" not in deploy
-    assert deploy.count("inputs.tested_sha") == 2
+    # The caller-supplied SHA can only be used for authorization, never checkout.
+    assert [line.strip() for line in deploy.splitlines() if "${{ inputs.tested_sha" in line] == [
+        "TESTED_SHA: ${{ inputs.tested_sha }}",
+    ]
     assert "variables['DEPLOYMENT_REVISION'] == os.environ['OTELLO_DEPLOYMENT_REVISION']" in deploy
     assert "git rev-parse HEAD" in deploy
 
     assert "  deploy-production:" in ci
-    deploy_job = ci.split("  deploy-production:\n", 1)[1]
+    triggers = ci.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "  workflow_dispatch:\n" in triggers
+    assert '  push:\n    branches: ["main"]' in triggers
+    assert "  pull_request:" in triggers
+    deploy_job = ci.split("  deploy-production:\n", 1)[1].split("\n  recover-cvm-7540:", 1)[0]
     assert "needs: [backend, frontend, d1-parity, worker, docker-reference]" in deploy_job
-    assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in deploy_job
+    assert (
+        "if: github.ref == 'refs/heads/main' && "
+        "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+    ) in deploy_job
+    assert "always()" not in deploy_job
+    assert "continue-on-error" not in deploy_job
+    recovery = ci.split("\n  recover-cvm-7540:", 1)[1]
+    assert "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.deploy-production.result == 'success'" in recovery
     assert "uses: ./.github/workflows/deploy-cloudflare.yml" in deploy_job
     assert "tested_sha: ${{ github.sha }}" in deploy_job
     assert "secrets: inherit" not in deploy_job
@@ -184,9 +202,47 @@ def test_scope_is_only_used_after_main_ci_and_manual_deploy_remains_available() 
     source = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
     assert "fetch-depth: 0" in source
     assert "run: python3 tools/production_deploy_scope.py" in source
-    assert 'if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then' in source
+    assert source.count("if: inputs.tested_sha && env.AUTO_DEPLOY_ENABLED == 'true'") == 2
+    assert 'if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$TESTED_SHA" ]; then' in source
     assert 'if [ "$DEPLOY_REQUIRED" = "false" ]; then' in source
     assert "if: needs.gate.outputs.deploy == 'true'" in source
+
+
+def test_manual_ci_obeys_automatic_deploy_gate(tmp_path) -> None:
+    import textwrap
+
+    source = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    resolve = source.split("      - name: Resolve production deploy gate\n", 1)[1]
+    script = textwrap.dedent(resolve.split("        run: |\n", 1)[1].split("\n  deploy:", 1)[0])
+    output = tmp_path / "github-output"
+    tested_sha = "a" * 40
+
+    # Exercise the actual workflow shell script; no credentials or remote calls.
+    for event, sha, enabled, required, expected in (
+        ("workflow_dispatch", "", "false", "false", "true"),
+        ("workflow_dispatch", tested_sha, "false", "true", "false"),
+        ("workflow_dispatch", tested_sha, "true", "false", "false"),
+        ("workflow_dispatch", tested_sha, "true", "true", "true"),
+        ("workflow_dispatch", tested_sha, "true", "", "true"),
+        ("push", tested_sha, "false", "true", "false"),
+        ("push", tested_sha, "true", "false", "false"),
+        ("push", tested_sha, "true", "true", "true"),
+    ):
+        output.write_text("", encoding="utf-8")
+        subprocess.run(
+            ["bash", "-eu", "-c", script],
+            env={
+                "GITHUB_EVENT_NAME": event,
+                "TESTED_SHA": sha,
+                "AUTO_DEPLOY_ENABLED": enabled,
+                "DEPLOY_REQUIRED": required,
+                "GITHUB_OUTPUT": str(output),
+            },
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert output.read_text(encoding="utf-8") == f"deploy={expected}\n", (event, sha, enabled, required)
 
 
 def test_worker_timezone_guard_reuses_exact_scheduled_config_build():
