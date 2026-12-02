@@ -15,7 +15,7 @@ SGS = "https://api.bcb.gov.br/dados/serie/bcdata.sgs."
 FOCUS = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais"
 MAX_BYTES = 2 * 1024 * 1024
 SQL = """
-SELECT key, updated_at, j.key AS source,
+SELECT rs.key, rs.updated_at, j.key AS source,
        json_extract(j.value,'$.ready') AS ready,
        json_extract(j.value,'$.live_ready') AS live_ready,
        json_extract(j.value,'$.fallback') AS fallback,
@@ -26,9 +26,9 @@ SELECT key, updated_at, j.key AS source,
        json_extract(j.value,'$.date') AS observation_date,
        json_extract(j.value,'$.survey_date') AS survey_date,
        json_extract(j.value,'$.last_success_at') AS last_success_at
-FROM runtime_state, json_each(CASE WHEN json_valid(value) THEN value ELSE '{}' END,
-    CASE WHEN key='brazil_sgs_http_diagnostics_v1' THEN '$.sources' ELSE '$.source_status' END) j
-WHERE key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')
+FROM runtime_state rs, json_each(CASE WHEN json_valid(rs.value) THEN rs.value ELSE '{}' END,
+    CASE WHEN rs.key='brazil_sgs_http_diagnostics_v1' THEN '$.sources' ELSE '$.source_status' END) j
+WHERE rs.key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')
   AND j.key IN ('selic','ipca_12m','ibc_br','ibc_services','focus','focus_trend')
 LIMIT 10
 """
