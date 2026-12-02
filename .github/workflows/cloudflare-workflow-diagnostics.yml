@@ -502,6 +502,17 @@ jobs:
           batch.append({"sql": TRANSLATION_ERROR_GROUPS_SQL})
           batch.append({"sql": TRANSLATION_DOCUMENTS_SQL})
           batch.append(cost_anchor_query())
+          # Only the existing fallback evidence, not the private state payload.
+          batch.append({"sql": """
+              SELECT substr(key, length('nightly_diagnostic_watchdog_v1:') + 1) AS target_date,
+                     CASE WHEN json_valid(value) THEN json_extract(value, '$.status') END AS state,
+                     CASE WHEN json_valid(value) THEN json_extract(value, '$.evidence.full_status') END AS full_status,
+                     CASE WHEN json_valid(value) THEN json_extract(value, '$.notification.status') END AS notification
+              FROM runtime_state
+              WHERE key >= 'nightly_diagnostic_watchdog_v1:' || date('now', '-7 days')
+                AND key <= 'nightly_diagnostic_watchdog_v1:' || date('now', '-1 day')
+              ORDER BY key DESC LIMIT 7
+          """})
           with open("d1-query-request.json", "w", encoding="utf-8") as handle:
               json.dump({"batch": batch}, handle)
           PY
@@ -519,7 +530,7 @@ jobs:
           try:
               result = query_diagnostics(batch, lambda chunk: post_d1(
                   os.environ["D1_QUERY_URL"], os.environ["CLOUDFLARE_API_TOKEN"], chunk),
-                  optional_indices=(15, 16),
+                  optional_indices=(15, 16, 18),
                   optional_fallbacks={16: {"sql": TRANSLATION_DOCUMENTS_FALLBACK_SQL}})
           except RuntimeError as exc:
               raise SystemExit(str(exc)) from None
@@ -624,9 +635,9 @@ jobs:
               raise SystemExit("Cloudflare D1 query request failed")
 
           result = payload.get("result") or []
-          if len(result) != 18 or any(
+          if len(result) != 19 or any(
               item.get("success") is not True
-              and not (index in (15, 16) and item.get("diagnostic_unavailable") is True)
+              and not (index in (15, 16, 18) and item.get("diagnostic_unavailable") is True)
               for index, item in enumerate(result)
           ):
               raise SystemExit("One or more mandatory read-only D1 diagnostic queries failed")
@@ -877,6 +888,27 @@ jobs:
                   f"| {cell(pair, 20)} | {cell(row.get('observed_date'), 20)} | "
                   f"{cell(row.get('rate'), 40)} | {cell(row.get('fetched_at'), 60)} |"
               )
+
+          lines.extend(["", "## Uavhengig Cloudflare-fristkontroll", ""])
+          if result[18].get("success") is not True:
+              lines.append("- IKKE BEKREFTET: lesing av fristkontrollens lagrede utfall feilet.")
+          else:
+              rows = result[18].get("results") or []
+              lines.extend(["| Datadato | Kontroll | Fulljobb | E-postbinding |",
+                            "|---|---|---|---|"])
+              for row in rows:
+                  day = row.get("target_date")
+                  if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                      continue
+                  state = row.get("state")
+                  full_state = row.get("full_status")
+                  notification = row.get("notification")
+                  lines.append(
+                      f"| {day} | {state if state in ('claimed', 'fallback_checked') else 'UKJENT'} | "
+                      f"{full_state if full_state in ('SUCCESS', 'PARTIAL', 'FAILED', 'RUNNING', 'MANGLER', 'UKJENT') else 'UKJENT'} | "
+                      f"{notification if notification in ('sent', 'not_configured', 'error_or_unknown') else 'UKJENT'} |"
+                  )
+              lines.append("- Ingen rad for en dato beviser ikke vellykket kontroll; dagens kode lagrer bare avvik/varsler. 'sent' bekrefter at e-postbindingen returnerte, ikke mottak.")
 
           report = "\n".join(lines) + "\n" + render_monitoring(monitoring) + render_audit(nav_audit) + render_followup(followup)
           print(report)
