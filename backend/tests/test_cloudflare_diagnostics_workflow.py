@@ -84,7 +84,7 @@ def test_monitoring_runs_after_changes_and_feeds_existing_deviation_alert():
     workflow = _workflow_text()
     assert 'cloudflare/src/production_monitor.py' in workflow
     assert 'batch.extend(monitoring_queries(' in workflow
-    assert 'len(result) != 18' in workflow
+    assert 'len(result) != 19' in workflow
     assert 'batch.append({"sql": TRANSLATION_DOCUMENTS_SQL})' in workflow
     assert 'batch.append({"sql": TRANSLATION_ERROR_GROUPS_SQL})' in workflow
     assert 'monitoring = assess_production(' in workflow
@@ -198,7 +198,7 @@ def test_diagnostic_uses_bounded_d1_batches_and_source_anchor_query():
     assert "batch.append(cost_anchor_query())" in workflow
     assert "result[17].get" in workflow
     assert "query_diagnostics(batch, lambda chunk: post_d1(" in workflow
-    assert "optional_indices=(15, 16)" in workflow
+    assert "optional_indices=(15, 16, 18)" in workflow
 
 
 def test_diagnostics_labels_ecb_as_historical_without_changing_health_policy():
@@ -225,3 +225,29 @@ def test_manual_exr_control_is_isolated_from_scheduled_alerts():
     assert "issues: write" not in exr
     assert "CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}" in exr
     assert "verify-exr" not in workflow.split("\n  incident-notify:", 1)[1]
+
+
+
+def test_independent_watchdog_diagnostics_read_only_and_redacted():
+    import json
+    import sqlite3
+
+    workflow = _workflow_text()
+    sql = workflow.split("# Only the existing fallback evidence, not the private state payload.", 1)[1]
+    sql = sql.split('batch.append({"sql": """', 1)[1].split('"""})', 1)[0]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE runtime_state(key TEXT PRIMARY KEY, value TEXT)")
+    day = db.execute("SELECT date('now', '-1 day')").fetchone()[0]
+    prefix = "nightly_diagnostic_watchdog_v1:"
+    payload = {"status": "fallback_checked", "token": "private-token",
+               "evidence": {"full_status": "SUCCESS", "full_job": {"secret": "private"}},
+               "notification": {"status": "sent", "recipient": "private@example.com"}}
+    db.execute("INSERT INTO runtime_state VALUES (?, ?)", (prefix + day, json.dumps(payload)))
+    db.execute("INSERT INTO runtime_state VALUES (?, ?)", (prefix + "2000-01-01", json.dumps(payload)))
+    db.execute("INSERT INTO runtime_state VALUES (?, ?)", ("unrelated:" + day, json.dumps(payload)))
+    assert db.execute(sql).fetchall() == [(day, "fallback_checked", "SUCCESS", "sent")]
+    db.execute("UPDATE runtime_state SET value='invalid-json' WHERE key=?", (prefix + day,))
+    assert db.execute(sql).fetchall() == [(day, None, None, None)]
+    assert 'result[18].get("success") is not True' in workflow
+    assert "Ingen rad for en dato beviser ikke vellykket kontroll" in workflow
+    assert "ikke mottak." in workflow
