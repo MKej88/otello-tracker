@@ -43,8 +43,10 @@ class NotificationTests(unittest.TestCase):
         ast.parse(incident_script())
 
     def exercise(self, result, found=None, *, schedule="30 4 * * *",
-                 fallback=False, fast_result="skipped", deferred=False):
+                 fallback=None, fast_result="skipped", deferred=False):
         calls = []
+        if fallback is None:
+            fallback = schedule != "17 */2 * * *"
 
         def urlopen(req, timeout):
             method, url = req.get_method(), req.full_url
@@ -150,6 +152,11 @@ class NotificationTests(unittest.TestCase):
                               fallback=True, fast_result="success")
         self.assertEqual([c[0] for c in calls], ["GET", "POST", "GET"])
         self.assertIn("otello-production-incident:nightly", calls[1][2]["body"])
+
+    def test_early_primary_or_reserve_cannot_transition_nightly_incident(self):
+        for schedule in ("30 4 * * *", "45 6 * * *"):
+            self.assertEqual(self.exercise("success", schedule=schedule, fallback=False), [])
+            self.assertEqual(self.exercise("failure", schedule=schedule, fallback=False), [])
 
     def test_cancelled_fallback_does_not_close_nightly_incident(self):
         calls = self.exercise("cancelled", schedule="17 */2 * * *",

@@ -95,7 +95,7 @@ def test_monitoring_runs_after_changes_and_feeds_existing_deviation_alert():
     assert 'd1_unhealthy = d1_status == "AVVIK"' in workflow
     assert 'render_monitoring(monitoring)' in workflow
     assert "github.event_name == 'schedule' &&" in workflow
-    assert "github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && (github.event.schedule == '30 4 * * *' || github.event.schedule == '45 6 * * *'))" in workflow
+    assert "(github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')" in workflow
 
 
 def test_nav_cache_audit_reads_public_bootstrap_and_database_without_extra_secrets():
@@ -113,7 +113,7 @@ def test_merge_runs_only_offline_tests_not_live_production_probe() -> None:
     """A push can precede deployment, so historical PARTIAL must not fail CI."""
     workflow = _workflow_text()
     assert "if: github.event_name == 'pull_request' || github.event_name == 'push'" in workflow
-    assert "github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && (github.event.schedule == '30 4 * * *' || github.event.schedule == '45 6 * * *'))" in workflow
+    assert "(github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')" in workflow
     assert "if: github.event_name != 'pull_request'" not in workflow
     assert "github.event_name == 'schedule' &&" in workflow
     assert "github.event_name == 'schedule' || github.event_name == 'push'" not in workflow
@@ -251,3 +251,16 @@ def test_independent_watchdog_diagnostics_read_only_and_redacted():
     assert 'result[18].get("success") is not True' in workflow
     assert "Ingen rad for en dato beviser ikke vellykket kontroll" in workflow
     assert "ikke mottak." in workflow
+
+
+def test_all_scheduled_nightly_diagnostics_use_actual_time_gate():
+    workflow = _workflow_text()
+    gate = workflow.split("  nightly-fallback:", 1)[1].split("  diagnose:", 1)[0]
+    assert "if: github.event_name == 'schedule'" in gate
+    assert "DIAGNOSTIC_SCHEDULE: ${{ github.event.schedule }}" in gate
+    publish = workflow.split("  publish-status:", 1)[1]
+    assert "needs.nightly-fallback.outputs.needed == 'true'" in publish
+    assert "target != expected" in publish
+    assert "now.replace(hour=4, minute=30" in publish
+    assert "cloudflare-diagnostics-offline-{0}" in workflow
+    assert "|| 'cloudflare-readonly-diagnostics'" in workflow

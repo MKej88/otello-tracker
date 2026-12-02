@@ -184,16 +184,15 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("WHERE job_name = 'cloudflare_full_refresh'\n                      ORDER BY id DESC\n                      LIMIT 2", text)
         self.assertIn('cron: "45 6 * * *"', text)
         diagnose = text.split("\n  diagnose:", 1)[1].split("\n  fast-freshness:", 1)[0]
-        self.assertIn("github.event.schedule == '45 6 * * *'", diagnose)
+        self.assertIn("needs.nightly-fallback.outputs.needed == 'true'", diagnose)
         notifier = text.split("\n  incident-notify:", 1)[1].split("\n  publish-status:", 1)[0]
         self.assertIn("github.event.schedule == '45 6 * * *'", notifier)
         self.assertIn("SCHEDULE: ${{ github.event.schedule }}", notifier)
-        self.assertIn('schedule in {"30 4 * * *", "45 6 * * *"}', notifier)
+        self.assertIn('nightly = os.environ["FALLBACK_NEEDED"] == "true"', notifier)
         self.assertIn("FALLBACK_NEEDED: ${{ needs.nightly-fallback.outputs.needed }}", notifier)
         self.assertIn("publish-status:", text)
         publisher = text.split("\n  publish-status:", 1)[1]
         self.assertIn("needs: [diagnose, nightly-fallback]", publisher)
-        self.assertIn("github.event.schedule == '45 6 * * *'", publisher)
         self.assertIn("needs.nightly-fallback.outputs.needed == 'true'", publisher)
         self.assertIn("D1_STATUS: ${{ needs.diagnose.outputs.d1_status }}", publisher)
 
