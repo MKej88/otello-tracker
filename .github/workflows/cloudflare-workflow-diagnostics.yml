@@ -81,7 +81,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloudflare-readonly-diagnostics
+  # Offline code checks must not displace a pending scheduled production run.
+  group: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && format('cloudflare-diagnostics-offline-{0}', github.run_id) || 'cloudflare-readonly-diagnostics' }}
   cancel-in-progress: false
 
 jobs:
@@ -112,7 +113,7 @@ jobs:
 
   nightly-fallback:
     name: Check whether today's nightly diagnosis is missing
-    if: github.event_name == 'schedule' && github.event.schedule == '17 */2 * * *'
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -127,6 +128,7 @@ jobs:
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          DIAGNOSTIC_SCHEDULE: ${{ github.event.schedule }}
         run: PYTHONPATH=tools python3 tools/nightly_diagnostic_fallback.py
 
   diagnose:
@@ -135,9 +137,8 @@ jobs:
     # In particular, never compare a fresh main commit with a pre-deploy night.
     if: >-
       always() && !cancelled() &&
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && (github.event.schedule == '30 4 * * *' || github.event.schedule == '45 6 * * *')) ||
-       (github.event_name == 'schedule' && github.event.schedule == '17 */2 * * *' &&
-        needs.nightly-fallback.outputs.needed == 'true')) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')) &&
       (github.event_name != 'workflow_dispatch' || inputs.kontroll != 'brl-nok')
     name: Read Cloudflare Workflow and D1 status
     runs-on: ubuntu-latest
@@ -1182,9 +1183,7 @@ jobs:
 
           def selected_incidents():
               schedule = os.environ["SCHEDULE"]
-              nightly = (schedule in {"30 4 * * *", "45 6 * * *"}
-                         or (schedule == "17 */2 * * *"
-                             and os.environ["FALLBACK_NEEDED"] == "true"))
+              nightly = os.environ["FALLBACK_NEEDED"] == "true"
               if nightly:
                   result = os.environ["DIAGNOSE_RESULT"]
                   if result == "success" and os.environ["INCIDENT_DEFERRED"] == "true":
@@ -1269,9 +1268,8 @@ jobs:
     name: Publish nightly status to issue 164
     needs: [diagnose, nightly-fallback]
     if: >-
-      always() && github.event_name == 'schedule' &&
-      (github.event.schedule == '30 4 * * *' || github.event.schedule == '45 6 * * *' ||
-       (github.event.schedule == '17 */2 * * *' && needs.nightly-fallback.outputs.needed == 'true'))
+      always() && !cancelled() && github.event_name == 'schedule' &&
+      needs.nightly-fallback.outputs.needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -1303,7 +1301,7 @@ jobs:
           import json
           import os
           import re
-          from datetime import UTC, datetime
+          from datetime import UTC, datetime, timedelta
           from urllib.request import Request, urlopen
 
           def choice(name, allowed):
@@ -1326,7 +1324,12 @@ jobs:
                      or os.environ.get("INCIDENT_DEFERRED") == "true"
                      else "OK" if d1 == "OK" and workflow == "complete"
                      else "IKKE BEKREFTET")
-          stamp = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+          now = datetime.now(UTC)
+          expected = (now.date() - timedelta(days=1)).isoformat()
+          if now < now.replace(hour=4, minute=30, second=0, microsecond=0) or (target != '-' and target != expected):
+              print('Diagnose gjelder ikke dagens kontrollvindu; statusrapport beholdes uendret.')
+              raise SystemExit(0)
+          stamp = now.isoformat(timespec="seconds").replace("+00:00", "Z")
           body = "\n".join([
               "# Siste automatiske Cloudflare-produksjonsdiagnose", "",
               f"- Publisert: `{stamp}`",
