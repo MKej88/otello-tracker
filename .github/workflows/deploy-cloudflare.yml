@@ -26,11 +26,10 @@ concurrency:
 jobs:
   gate:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' &&
-       inputs.tested_sha != '' &&
-       github.ref == 'refs/heads/main' &&
-       inputs.tested_sha == github.sha)
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.tested_sha) ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        inputs.tested_sha && inputs.tested_sha == github.sha))
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -39,7 +38,7 @@ jobs:
       deploy: ${{ steps.resolve.outputs.deploy }}
     steps:
       - name: Check out tested main history for deploy scope
-        if: github.event_name != 'workflow_dispatch' && env.AUTO_DEPLOY_ENABLED == 'true'
+        if: inputs.tested_sha && env.AUTO_DEPLOY_ENABLED == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The CI input is only an equality gate, never a checkout source.
@@ -48,7 +47,7 @@ jobs:
           persist-credentials: false
       - name: Compare live revision with tested main
         id: scope
-        if: github.event_name != 'workflow_dispatch' && env.AUTO_DEPLOY_ENABLED == 'true'
+        if: inputs.tested_sha && env.AUTO_DEPLOY_ENABLED == 'true'
         env:
           CLOUDFLARE_PUBLIC_URL: ${{ vars.CLOUDFLARE_PUBLIC_URL }}
           CLOUDFLARE_CUSTOM_DOMAIN: ${{ vars.CLOUDFLARE_CUSTOM_DOMAIN }}
@@ -58,8 +57,10 @@ jobs:
         shell: bash
         env:
           DEPLOY_REQUIRED: ${{ steps.scope.outputs.required }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          # A manual CI run is still a tested deployment, not a direct manual override.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$TESTED_SHA" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
             echo "Manual production deploy approved for main."
           elif [ "$AUTO_DEPLOY_ENABLED" = "true" ]; then
