@@ -68,6 +68,7 @@ async def build_focus_trend(
     current_focus: Any,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
     repository: Any = None,
+    mirror_history: dict | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compare current Focus medians with snapshots around 7 and 30 days earlier.
 
@@ -113,6 +114,7 @@ async def build_focus_trend(
             cache_errors.append(f"{type(exc).__name__}: {exc}")
     live_history: dict[str, Any] = {}
     cached_comparisons: list[str] = []
+    mirrored_comparisons: list[str] = []
 
     def historical_values(payload: Any, target_date: str) -> tuple[str, dict[str, Any]]:
         if not isinstance(payload, dict):
@@ -145,6 +147,12 @@ async def build_focus_trend(
             return label, ref_date, values, None
         except Exception as exc:  # noqa: BLE001 - comparisons are independent
             error = f"{type(exc).__name__}: {exc}"
+            try:
+                ref_date, values = historical_values((mirror_history or {}).get(target_date), target_date)
+                mirrored_comparisons.append(label)
+                return label, ref_date, values, error
+            except (TypeError, ValueError):
+                pass
             try:
                 ref_date, values = historical_values(
                     history.get(f"{current_year}:{label}:{target_date}"), target_date
@@ -203,7 +211,7 @@ async def build_focus_trend(
         }
         comparisons[label] = {
             "ready": True,
-            "fallback_cached": label in cached_comparisons,
+            "fallback_cached": label in cached_comparisons or label in mirrored_comparisons,
             "target_date": target_date,
             "ref_date": target_date,
             # Keep the legacy next-year shape for callers that have not migrated yet.
@@ -225,7 +233,8 @@ async def build_focus_trend(
             "ready": ready,
             "comparison_dates": comparison_dates,
             "errors": errors,
-            "fallback": bool(cached_comparisons),
+            "fallback": bool(cached_comparisons or mirrored_comparisons),
+            "fallback_source": "BCB_GITHUB_MIRROR" if mirrored_comparisons and not cached_comparisons and len(mirrored_comparisons) == len(errors) else None,
             "cached_comparisons": sorted(cached_comparisons),
             "cache_errors": cache_errors,
         },
