@@ -203,10 +203,14 @@ async def brazil_dashboard(
     as_of_date: str | None = None,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
 ) -> dict[str, Any]:
+    from brazil_official_mirror import load as load_mirror
+    official_mirror = (await load_mirror(repository, as_of_date=base._default_as_of_date().isoformat())
+                       if as_of_date is None and fetcher is None else None)
     result = await base.brazil_dashboard(
         repository,
         as_of_date=as_of_date,
         fetcher=fetcher,
+        official_mirror=official_mirror,
     )
     target_date = str(result.get("as_of_date") or as_of_date or "")
     if not target_date:
@@ -227,6 +231,9 @@ async def brazil_dashboard(
             as_of_date=target_date,
         )
         resilience_status["live_ready"] = bool(live_status.get("ready"))
+        if focus.get("data_source") == "BCB_GITHUB_MIRROR" and official_mirror:
+            resilience_status["fallback_source"] = "BCB_GITHUB_MIRROR"
+            resilience_status["last_success_at"] = official_mirror["fetched_at"]
         resilience_status["indicator_errors"] = live_status.get("indicator_errors", {})
         resilience_status["report_errors"] = supplemented.get("report_errors", [])
         if live_status.get("error"):
@@ -256,6 +263,7 @@ async def brazil_dashboard(
             current_focus=result.get("focus"),
             fetcher=fetcher,
             repository=repository if as_of_date is None else None,
+            mirror_history=official_mirror["history"] if official_mirror else None,
         )
         result["focus_trend"] = focus_trend
         result.setdefault("source_status", {})["focus_trend"] = focus_trend_status

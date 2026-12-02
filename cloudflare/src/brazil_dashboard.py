@@ -811,6 +811,7 @@ async def brazil_dashboard(
     *,
     as_of_date: str | None = None,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
+    official_mirror: dict | None = None,
 ) -> dict[str, Any]:
     target = date.fromisoformat(as_of_date) if as_of_date else _default_as_of_date()
     target_date = target.isoformat()
@@ -871,6 +872,12 @@ async def brazil_dashboard(
             "metrics": metrics, "source_status": source_status,
         }
         await resolve_macro_metrics(repository, resolved)
+        from brazil_official_mirror import apply_metrics, SOURCE
+        apply_metrics(metrics, source_status, official_mirror)
+        if official_mirror and not focus_result.get("ready"):
+            focus_result = {**official_mirror["focus"], "fallback": True, "data_source": SOURCE,
+                            "mirror_fetched_at": official_mirror["fetched_at"]}
+            focus = focus_result["values"]
 
     for key, metric in metrics.items():
         metric["signal"] = _metric_signal(key, metric, focus, target.year)
