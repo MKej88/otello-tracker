@@ -6,9 +6,7 @@ import os
 import re
 import subprocess
 import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
 
 SHA = re.compile(r"[0-9a-f]{40}")
 # Exact offline-only files; unknown paths always require a deployment.
@@ -71,23 +69,36 @@ def live_revision(public_url, domain):
             or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
         raise LiveRevisionError("invalid_configuration")
     url = public_url.rstrip("/") + "/api/health?deploy_scope=" + str(time.time_ns())
-    request = Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+    # Use the same ordinary curl client as the successful production acceptance
+    # step. No WAF bypass, credentials, custom identity or redirect following.
+    # -q disables local curl config; bound time and response size.
     try:
-        with urlopen(request, timeout=15) as response:
-            if response.geturl() != url:
-                raise LiveRevisionError("redirect")
-            if response.status != 200:
-                raise LiveRevisionError("http_status", response.status)
-            raw = response.read(65537)
-    except HTTPError as exc:
-        raise LiveRevisionError("http_status", exc.code) from None
-    except TimeoutError:
+        response = subprocess.run(
+            ["curl", "-q", "--silent", "--show-error", "--max-time", "15",
+             "--max-filesize", "65536", "--proto", "=https",
+             "--header", "Accept: application/json",
+             "--header", "Cache-Control: no-cache",
+             "--write-out", "\n%{http_code}", "--url", url],
+            capture_output=True, timeout=20, check=False,
+        )
+    except (TimeoutError, subprocess.TimeoutExpired):
         raise LiveRevisionError("timeout") from None
-    except URLError as exc:
-        category = "timeout" if isinstance(exc.reason, TimeoutError) else "transport"
-        raise LiveRevisionError(category) from None
     except OSError:
         raise LiveRevisionError("transport") from None
+    if response.returncode == 28:
+        raise LiveRevisionError("timeout")
+    if response.returncode == 63:
+        raise LiveRevisionError("response_too_large")
+    if response.returncode:
+        raise LiveRevisionError("transport")
+    raw, separator, code = response.stdout.rpartition(b"\n")
+    if not separator or not re.fullmatch(rb"[0-9]{3}", code):
+        raise LiveRevisionError("invalid_payload")
+    status = int(code)
+    if 300 <= status < 400:
+        raise LiveRevisionError("redirect", status)
+    if status != 200:
+        raise LiveRevisionError("http_status", status)
     if len(raw) > 65536:
         raise LiveRevisionError("response_too_large")
     try:
