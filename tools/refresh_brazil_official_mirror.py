@@ -63,18 +63,23 @@ async def collect():
 
 
 def needed(query, now):
-    rows = query("""SELECT key,value FROM runtime_state
-                    WHERE key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')""", ())["results"]
+    # Extract only bounded status fields; never download the large dashboard snapshot.
+    rows = query("""SELECT json_extract(rs.value,'$.generated_at') AS generated_at,
+                         json_extract(j.value,'$.http_status') AS http_status,
+                         json_extract(j.value,'$.live_ready') AS live_ready
+                    FROM runtime_state rs, json_each(
+                         CASE WHEN json_valid(rs.value) THEN rs.value ELSE '{}' END,
+                         CASE WHEN rs.key='brazil_sgs_http_diagnostics_v1'
+                              THEN '$.sources' ELSE '$.source_status' END) j
+                    WHERE rs.key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')
+                      AND ((rs.key='brazil_sgs_http_diagnostics_v1' AND j.key IN ('selic','ipca_12m','ibc_br','ibc_services'))
+                           OR (rs.key='brazil_dashboard_snapshot_v1' AND j.key='focus'))
+                    LIMIT 5""", ())["results"]
     for row in rows:
         try:
-            data = json.loads(row["value"])
-            stamp = mirror.timestamp(data["generated_at"])
-            if not timedelta(0) <= now-stamp <= timedelta(hours=6):
-                continue
-            sources = data["sources"] if row["key"] == "brazil_sgs_http_diagnostics_v1" else {
-                "focus": data.get("source_status", {}).get("focus", {})}
-            if any(s.get("http_status") == 403 and not s.get("live_ready")
-                   for s in sources.values()):
+            stamp = mirror.timestamp(row["generated_at"])
+            if (timedelta(0) <= now-stamp <= timedelta(hours=6)
+                    and row["http_status"] == 403 and not row["live_ready"]):
                 return True
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
