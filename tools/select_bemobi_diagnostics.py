@@ -13,28 +13,40 @@ FIVE = {"tools/diagnose_bemobi_five_documents.py"}
 ARCHIVE = {"tools/audit_bemobi_translation_archive.py"}
 RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
+BRAZIL = {"tools/diagnose_brazil_sources.py"}
+BRAZIL_TEST = {"backend/tests/test_brazil_source_diagnostic.py"}
 
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
             "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
             "archive": choice in {"oversettelsesarkiv", "alle"},
             "rad": choice in {"cvm-kilder", "alle"},
             "jcp": choice in {"oppgjor-jcp", "alle"},
+            "brazil": choice in {"brasil-kilder", "alle"},
         }
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    brazil = bool(changed and changed & (BRAZIL | (BRAZIL_TEST if pr else set())))
+    # A scoped Brazil change must not rerun unrelated live diagnostics solely
+    # because its route is introduced or updated in the shared workflow.
+    if brazil and changed and changed <= (BRAZIL | BRAZIL_TEST | COMMON | {
+        "backend/tests/test_select_bemobi_diagnostics.py",
+        "tools/production_deploy_scope.py", "backend/tests/test_production_deploy_gate.py",
+    }):
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": True}
     if changed is None or changed & COMMON:
-        return {"five": True, "archive": True, "rad": pr, "jcp": bool(changed and changed & JCP) or pr}
+        return {"five": True, "archive": True, "rad": pr, "jcp": bool(changed and changed & JCP) or pr, "brazil": changed is None or brazil}
     return {
         "five": bool(changed & (FIVE | ({"backend/tests/test_bemobi_five_document_diagnostic.py"} if pr else set()))),
         "archive": bool(changed & (ARCHIVE | ({"backend/tests/test_bemobi_translation_archive_audit.py"} if pr else set()))),
         "rad": pr and bool(changed & RAD),
         "jcp": bool(changed & (JCP | ({"backend/tests/test_bemobi_jcp_settlement.py"} if pr else set()))),
+        "brazil": brazil,
     }
 
 
