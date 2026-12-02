@@ -283,9 +283,7 @@ def test_bemobi_workflow_maintenance_does_not_trigger_production_writes():
 
 
 def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys):
-    import io
     import json
-    from urllib.error import HTTPError, URLError
 
     import pytest
 
@@ -298,37 +296,40 @@ def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys
     good = json.dumps({"status": "ok", "service": "otello-api", "environment": "cloudflare",
                        "revision": revision}).encode()
 
-    class Response(io.BytesIO):
-        def __init__(self, request, body, *, status=200, redirect=False):
-            super().__init__(body)
-            self.url = request.full_url if not redirect else "https://other.invalid"
-            self.status = status
-
-        def geturl(self):
-            return self.url
-
-    def response(body, **kwargs):
-        return lambda request, timeout: Response(request, body, **kwargs)
+    def response(body, *, status=200, returncode=0):
+        def run(args, **kwargs):
+            assert args[:2] == ["curl", "-q"]
+            assert args[-1].startswith(url + "/api/health?deploy_scope=")
+            assert "--location" not in args and "-L" not in args
+            assert "--proto" in args and "=https" in args
+            assert args[args.index("--max-filesize") + 1] == "65536"
+            assert args[args.index("--max-time") + 1] == "15"
+            assert kwargs == {"capture_output": True, "timeout": 20, "check": False}
+            return subprocess.CompletedProcess(args, returncode,
+                body + b"\n" + str(status).encode(), b"private-token")
+        return run
 
     def fail(exc):
-        def opener(request, timeout):
+        def run(args, **kwargs):
             raise exc
-        return opener
+        return run
 
-    monkeypatch.setattr(module, "urlopen", response(good))
+    monkeypatch.setattr(module.subprocess, "run", response(good))
     assert module.live_revision(url, "example.invalid") == revision
     with pytest.raises(module.LiveRevisionError, match="invalid_configuration"):
         module.live_revision(url, "other.invalid")
 
     cases = [
-        (fail(HTTPError(url, 403, "private-token", {}, None)), "http_status, HTTP 403"),
-        (fail(URLError("private-token")), "transport"),
-        (fail(TimeoutError("private-token")), "timeout"),
-        (fail(URLError(TimeoutError("private-token"))), "timeout"),
+        (response(b"private-token", status=403), "http_status, HTTP 403"),
+        (response(b"", returncode=6), "transport"),
+        (response(b"", returncode=28), "timeout"),
+        (fail(subprocess.TimeoutExpired("curl", 20)), "timeout"),
+        (fail(OSError("private-token")), "transport"),
         (response(good, status=503), "http_status, HTTP 503"),
-        (response(good, redirect=True), "redirect"),
+        (response(good, status=302), "redirect, HTTP 302"),
         (response(b"private-token"), "invalid_json"),
         (response(b" " * 65537), "response_too_large"),
+        (response(b"", returncode=63), "response_too_large"),
         (response(b"[]"), "invalid_payload"),
         (response(b'{"status":"private-token"}'), "health_mismatch"),
         (response(good.replace(revision.encode(), b"private-token")), "invalid_revision"),
@@ -339,8 +340,8 @@ def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys
     monkeypatch.setenv("GITHUB_SHA", revision)
     monkeypatch.setenv("CLOUDFLARE_PUBLIC_URL", url)
     monkeypatch.setenv("CLOUDFLARE_CUSTOM_DOMAIN", "example.invalid")
-    for opener, category in cases:
-        monkeypatch.setattr(module, "urlopen", opener)
+    for runner, category in cases:
+        monkeypatch.setattr(module.subprocess, "run", runner)
         out.write_text("")
         module.main()
         log = capsys.readouterr().out
@@ -348,3 +349,15 @@ def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys
         assert "private-token" not in log
         assert url not in log
         assert out.read_text() == "required=true\n"
+
+    # A successful public probe still requires the real Git ancestry/scope check.
+    monkeypatch.setattr(module.subprocess, "run", response(good))
+    calls = []
+    def required(live, target):
+        calls.append((live, target))
+        return False
+    monkeypatch.setattr(module, "deploy_required", required)
+    out.write_text("")
+    module.main()
+    assert calls == [(revision, revision)]
+    assert out.read_text() == "required=false\n"
