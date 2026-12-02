@@ -160,13 +160,15 @@ def test_workflow_query_pack_and_report_integration(tmp_path, monkeypatch):
     monkeypatch.setenv('GITHUB_OUTPUT', str(tmp_path / 'output'))
     exec(compile(pack_script, '<query-pack>', 'exec'), {})
     batch = json.loads((tmp_path / 'd1-query-request.json').read_text())['batch']
-    assert len(batch) == 18
+    assert len(batch) == 19
     from nav_followup_diagnostic import followup_queries, cost_anchor_query
     assert batch[12:15] == followup_queries()
     from fast_refresh_diagnostic import TRANSLATION_ERROR_GROUPS_SQL, TRANSLATION_DOCUMENTS_SQL
     assert batch[15] == {'sql': TRANSLATION_ERROR_GROUPS_SQL}
     assert batch[16] == {'sql': TRANSLATION_DOCUMENTS_SQL}
     assert batch[17] == cost_anchor_query()
+    assert "nightly_diagnostic_watchdog_v1:" in batch[18]['sql']
+    assert "json_extract(value, '$.notification.status')" in batch[18]['sql']
     assert all(q['sql'].strip().upper().startswith(('SELECT ', 'WITH ')) for q in batch)
     data = fixture()
     rows = [[data['jobs'][0]], [dict(status='SUCCESS', started_at='2026-10-17T04:00:00Z', finished_at='2026-10-17T04:01:00Z')],
@@ -187,6 +189,10 @@ def test_workflow_query_pack_and_report_integration(tmp_path, monkeypatch):
     rows.append([{'document_id': 19, 'source': 'CVM', 'status': 'FAILED', 'attempts': 3, 'stage': 'download', 'http': 526}])
     rows.append([{'document_id': 1, 'scenario': 'BASE', 'effective_from': '2023-06-30',
                   'amount_usd': '1673000', 'period_days': 181}])
+    rows.append([{'target_date': '2026-10-16', 'state': 'fallback_checked',
+                  'full_status': 'SUCCESS', 'notification': 'sent'},
+                 {'target_date': '2026-10-15', 'state': 'private-state',
+                  'full_status': 'private-full', 'notification': 'private-notification'}])
     (tmp_path / 'public-bootstrap.json').write_text(json.dumps(nav_data['public']))
     (tmp_path / 'd1-query.json').write_text(json.dumps(dict(success=True, result=[dict(success=True, results=r) for r in rows])))
     report_script = report_script.replace('now = datetime.now(UTC)', 'now = datetime(2026, 10, 17, 4, 30, tzinfo=UTC)')
@@ -197,6 +203,20 @@ def test_workflow_query_pack_and_report_integration(tmp_path, monkeypatch):
     assert 'Tidligste gyldige BASE-kostnadsanker i D1: 2023-06-30' in (tmp_path / 'summary').read_text()
     assert '| value_validation | 9 | 1 |' in (tmp_path / 'summary').read_text()
     assert '| 19 | CVM | FAILED | 3 | download | 526 |' in (tmp_path / 'summary').read_text()
+    summary = (tmp_path / 'summary').read_text()
+    assert '| 2026-10-16 | fallback_checked | SUCCESS | sent |' in summary
+    assert '| 2026-10-15 | UKJENT | UKJENT | UKJENT |' in summary
+    assert 'private-' not in summary
+
+    # The independent watchdog probe is optional and must not mask critical checks.
+    payload = [dict(success=True, results=r) for r in rows]
+    payload[18] = dict(success=False, diagnostic_unavailable=True, results=[])
+    (tmp_path / 'd1-query.json').write_text(json.dumps(dict(success=True, result=payload)))
+    (tmp_path / 'output').write_text('')
+    exec(compile(report_script, '<report>', 'exec'), {})
+    assert 'd1_unhealthy=false' in (tmp_path / 'output').read_text()
+    assert 'd1_warning=false' in (tmp_path / 'output').read_text()
+    assert 'IKKE BEKREFTET: lesing av fristkontrollens lagrede utfall feilet.' in (tmp_path / 'summary').read_text()
 
     # A failed secondary SQL probe is visible, but NAV and cost-anchor checks still run.
     payload = [dict(success=True, results=r) for r in rows]
