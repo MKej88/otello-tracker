@@ -116,7 +116,7 @@ type BrazilPayload = {
   ready: boolean;
   as_of_date: string;
   generated_at?: string;
-  source_status?: Record<string, { ready?: boolean; fallback?: boolean }>;
+  source_status?: Record<string, { ready?: boolean; fallback?: boolean; fallback_source?: string }>;
   snapshot_stale?: boolean;
   snapshot_unavailable?: boolean;
   metrics?: Record<string, Metric>;
@@ -187,13 +187,14 @@ const OPTIONAL_SOURCE_NAMES: Record<string, string> = {
 
 function fallbackSources(data: BrazilPayload) {
   const sourceStatus = data.source_status ?? {};
+  const mirrored = Object.entries(sourceStatus).filter(([, status]) => status.fallback_source === "BCB_GITHUB_MIRROR").map(([key]) => CORE_SOURCE_NAMES[key] ?? OPTIONAL_SOURCE_NAMES[key] ?? key);
   const core = Object.entries(CORE_SOURCE_NAMES)
-    .filter(([key]) => sourceStatus[key]?.fallback || (key === "focus" && data.focus?.fallback))
+    .filter(([key]) => sourceStatus[key]?.fallback_source !== "BCB_GITHUB_MIRROR" && (sourceStatus[key]?.fallback || (key === "focus" && data.focus?.fallback)))
     .map(([, label]) => label);
   const optional = Object.entries(sourceStatus)
-    .filter(([key, status]) => !(key in CORE_SOURCE_NAMES) && status.fallback)
+    .filter(([key, status]) => !(key in CORE_SOURCE_NAMES) && status.fallback && status.fallback_source !== "BCB_GITHUB_MIRROR")
     .map(([key]) => OPTIONAL_SOURCE_NAMES[key] ?? key.replaceAll("_", " "));
-  return { core, optional };
+  return { core, optional, mirrored };
 }
 
 function hasCachedBrazilData(data: BrazilPayload) {
@@ -517,6 +518,7 @@ export default function BrazilPage() {
           </div>
           <p>Tre kanaler betyr mest for Otello: rentebanen påvirker Bemobi-verdsettelsen, aktiviteten påvirker driften og BRL/NOK slår direkte inn i NAV.</p>
           {data.snapshot_stale ? <p className="sourceWarn" role="status"><small>Viser sist lagrede Brasil-data, beregnet {snapshotUpdated}. Planlagte oppdateringer forsøker å hente nye tall. Hver indikator beholder sin opprinnelige måledato.</small></p> : null}
+          {fallback.mirrored.length > 0 ? <p className="brazilSourceNote"><small>Offisielle BCB-data hentet via reservekanal: {fallback.mirrored.join(", ")}. Direkte innhenting fra Cloudflare er fortsatt utilgjengelig for disse kildene.</small></p> : null}
           {fallback.core.length > 0 ? <p className="sourceWarn" role="status"><small>Midlertidig kildeproblem for {fallback.core.join(", ")}. Siste vellykkede verdier brukes med opprinnelig måledato.</small></p> : null}
           {fallback.optional.length > 0 ? <p className="brazilSourceNote"><small>Supplerende kilder bruker sist lagrede data: {fallback.optional.join(", ")}. Dette påvirker ikke de øvrige makrotallene.</small></p> : null}
           {hasMissingBrazilData(data) ? <p className="sourceWarn" role="status"><small>Noen makrotall eller Focus-sammenligninger mangler fortsatt. Planlagte oppdateringer forsøker å hente disse.</small></p> : null}
