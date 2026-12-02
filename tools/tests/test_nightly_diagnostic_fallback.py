@@ -1,6 +1,6 @@
 import unittest
 from datetime import datetime, UTC
-from nightly_diagnostic_fallback import fallback_needed
+from nightly_diagnostic_fallback import fallback_needed, scheduled_needed
 
 
 class FallbackTest(unittest.TestCase):
@@ -14,7 +14,8 @@ class FallbackTest(unittest.TestCase):
 
     def test_current_success_and_incomplete(self):
         now=datetime(2026,11,28,6,17,tzinfo=UTC)
-        body="""- Datadato: `2026-11-27`
+        body="""- Publisert: `2026-11-28T04:50:00Z`
+- Datadato: `2026-11-27`
 - Samlet status: **ADVARSEL**
 | GitHub Actions – diagnose | success |
 | D1-produksjonsdiagnose | ADVARSEL |
@@ -28,7 +29,8 @@ class FallbackTest(unittest.TestCase):
 
     def test_unconfirmed_or_missing_d1_needs_fallback(self):
         now = datetime(2026, 11, 28, 6, 17, tzinfo=UTC)
-        body = """- Datadato: `2026-11-27`
+        body = """- Publisert: `2026-11-28T04:50:00Z`
+- Datadato: `2026-11-27`
 - Samlet status: **OK**
 | GitHub Actions – diagnose | success |
 | D1-produksjonsdiagnose | OK |
@@ -45,3 +47,30 @@ class FallbackTest(unittest.TestCase):
         ):
             with self.subTest(report=report):
                 self.assertTrue(fallback_needed(now, report))
+
+
+    def test_actual_deadline_for_all_scheduled_runs(self):
+        early = datetime(2026,11,28,3,34,tzinfo=UTC)
+        late = datetime(2026,11,28,4,30,tzinfo=UTC)
+        for schedule in ("30 4 * * *", "45 6 * * *", "17 */2 * * *"):
+            self.assertFalse(scheduled_needed(early, schedule))
+            self.assertTrue(scheduled_needed(late, schedule))
+        with self.assertRaises(ValueError):
+            scheduled_needed(late, "unknown")
+
+    def test_wrong_publication_time_does_not_suppress_fallback(self):
+        now = datetime(2026,11,28,6,17,tzinfo=UTC)
+        body = """- Publisert: `2026-11-28T04:50:00Z`
+- Datadato: `2026-11-27`
+- Samlet status: **OK**
+| GitHub Actions – diagnose | success |
+| D1-produksjonsdiagnose | OK |
+| Fulloppdatering (D1) | SUCCESS |
+| Workflow-instans | complete |
+"""
+        self.assertFalse(scheduled_needed(now, "17 */2 * * *", body))
+        self.assertTrue(scheduled_needed(now, "45 6 * * *", body))
+        for stamp in ("2026-11-28T03:34:00Z", "2026-11-28T09:00:00Z",
+                      "2026-11-28T04:50:00", "invalid"):
+            self.assertTrue(fallback_needed(now, body.replace("2026-11-28T04:50:00Z", stamp)))
+        self.assertTrue(fallback_needed(now, body.split("\n", 1)[1]))
