@@ -73,3 +73,33 @@ def test_expired_or_newer_failure_never_requeued(tmp_path, monkeypatch, setup):
         pytest.fail("no database calls after expiry")
     assert retry.collect(tmp_path, no_query, None, now=retry.EXPIRES) == 0
     assert retry.recover(tmp_path, no_query, now=retry.EXPIRES) == 0
+
+
+def test_failed_verification_logs_only_bounded_stage_and_preserves_state(tmp_path, monkeypatch, setup, capsys):
+    import subprocess
+
+    db, query = setup
+
+    def verify(row, folder, download):
+        doc = row["document_id"]
+        if doc == 292:
+            download("private-key", folder / "manifest.json")
+        elif doc == 287:
+            download("private-key", folder / "original.pdf")
+        else:
+            raise ValueError("Publiseringsdato avviker")
+
+    def download(key, path):
+        if path.name == "manifest.json":
+            raise subprocess.CalledProcessError(1, ["private-token", key], stderr="private-output")
+        raise subprocess.TimeoutExpired(["private-token", key], 45)
+
+    monkeypatch.setattr(retry, "verify_stored_document", verify)
+    assert retry.collect(tmp_path, query, download, now=NOW) == 0
+    assert retry.recover(tmp_path, query, now=NOW) == 0
+    log = capsys.readouterr().out
+    assert "manifest_download_failed" in log
+    assert "pdf_timeout" in log
+    assert "manifest_delivery_mismatch" in log
+    assert "private-" not in log
+    assert all(query(retry.SELECT, (doc,))["results"][0]["status"] == "FAILED" for doc in retry.IDS)

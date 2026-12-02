@@ -63,6 +63,29 @@ def eligible(row):
             {"missing_values", "financial_rows_unverified", "value_validation_unknown"})
 
 
+def verification_reason(exc, stage):
+    """Log only bounded categories; never print credentials, paths or raw CLI output."""
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"{stage}_timeout"
+    if isinstance(exc, subprocess.CalledProcessError):
+        return f"{stage}_download_failed"
+    if isinstance(exc, json.JSONDecodeError):
+        return "manifest_invalid_json"
+    if isinstance(exc, ValueError):
+        known = {
+            "Publiseringsdato avviker": "manifest_delivery_mismatch",
+            "CVM-reservens identitet stemmer ikke": "manifest_identity_mismatch",
+            "CVM-reservens manifest er ugyldig": "manifest_invalid",
+            "CVM-reserven avviker fra tidligere verifisert SHA-256": "manifest_sha_mismatch",
+            "CVM-reservens PDF består ikke integritetskontrollen": "pdf_integrity_failed",
+            "Ugyldig SHA-256": "manifest_invalid_sha",
+        }
+        return known.get(str(exc), f"{stage}_validation_failed")
+    if isinstance(exc, OSError):
+        return f"{stage}_io_failed"
+    return f"{stage}_unexpected"
+
+
 def collect(folder, query, download, *, now):
     folder.mkdir(parents=True, exist_ok=True)
     verified = []
@@ -73,10 +96,17 @@ def collect(folder, query, download, *, now):
                 print(f"Dokument {doc}: ikke kvalifisert")
                 continue
             row = rows[0]
+            stage = "manifest"
+
+            def tracked_download(key, path):
+                nonlocal stage
+                stage = "manifest" if path.name == "manifest.json" else "pdf"
+                download(key, path)
+
             try:
-                verify_stored_document(row, folder, download)
-            except Exception:
-                print(f"Dokument {doc}: R2-verifikasjon feilet; uendret")
+                verify_stored_document(row, folder, tracked_download)
+            except Exception as exc:
+                print(f"Dokument {doc}: R2-verifikasjon feilet ({verification_reason(exc, stage)}); uendret")
                 continue
             verified.append(row)
             print(f"Dokument {doc}: original og manifest verifisert")
