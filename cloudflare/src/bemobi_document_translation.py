@@ -326,6 +326,84 @@ async def _translate_protected_values(provider, chunk: str) -> str | None:
     return restored
 
 
+async def _translate_immutable_value_rows(provider, chunk: str) -> str | None:
+    """Last-resort translation: copy values, line breaks and adjacent punctuation.
+
+    The model receives only text fragments, never numerical cells or markers.
+    One bounded request; reconstruct in source order, irrespective of JSON order.
+    """
+    if ("ZXQVALUE" in chunk.upper() or len(chunk) > MAX_CHUNK_CHARACTERS
+            or sum(bool(_VALUE_RE.search(line)) for line in chunk.splitlines()) < 2):
+        return None
+    # Also protect digits outside the existing financial regex (e.g. 3T26).
+    # Every separator is immutable; the original line layout is reconstructed.
+    separators = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
+    pieces = re.split(r"(" + _VALUE_RE.pattern + r"|\d+|" + separators + r")",
+                      chunk, flags=re.IGNORECASE)
+    inputs = {}
+    edges = {}
+    for index in range(0, len(pieces), 2):
+        part = pieces[index]
+        letters = [i for i, char in enumerate(part) if char.isalpha()]
+        if not letters:
+            continue
+        start, end = letters[0], letters[-1] + 1
+        key = f"segment_{index}"
+        inputs[key] = part[start:end]
+        edges[key] = (index, part[:start], part[end:])
+    if not inputs or len(inputs) > 64:
+        return None
+    payload = json.dumps(inputs, ensure_ascii=False)
+    if len(payload) > 12_000:
+        return None
+
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplikat i radoversettelse")
+            result[key] = value
+        return result
+
+    raw = await provider.complete(
+        "Oversett tekstfragmentene i JSON-objektet til norsk bokmål. "
+        "Fragmentene følger originalens rekkefølge; tall og skilletegn mellom "
+        "fragmentene settes tilbake automatisk. Behold nøyaktig de samme nøklene. "
+        "Oversett hvert fragment uten å legge til tall, linjeskift, markører "
+        "eller nye opplysninger. Returner bare ett JSON-objekt.",
+        payload,
+    )
+    if not isinstance(raw, str) or len(raw) > 16_000:
+        return None
+    try:
+        output = json.loads(raw, object_pairs_hook=unique_pairs)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(output, dict) or set(output) != set(inputs):
+        return None
+    for key, (index, prefix, suffix) in edges.items():
+        value = output[key]
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if (not value or not value[0].isalpha() or not value[-1].isalpha()
+                or any(char.isdigit() for char in value)
+                or re.search(separators, value)
+                or "ZXQVALUE" in value.upper() or "QXZ" in value.upper()):
+            return None
+        pieces[index] = prefix + value + suffix
+    restored = "".join(pieces)
+    # Exact ordered matches per line and globally, not merely a set of values.
+    def row_values(text):
+        return [_VALUE_RE.findall(line) for line in text.splitlines()]
+    if (row_values(chunk) != row_values(restored)
+            or _VALUE_RE.findall(chunk) != _VALUE_RE.findall(restored)
+            or financial_row_signature(chunk) != financial_row_signature(restored)
+            or validate_preserved_values(chunk, restored)):
+        return None
+    return restored
+
+
 async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
                                    *, depth: int = 0) -> str:
     # A confidently identified table is handled before ordinary AI translation:
@@ -391,6 +469,14 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         if protected is not None and table_ok(protected):
             trace["protected_value_leaf_recovered"] = trace.get("protected_value_leaf_recovered", 0) + 1
             return protected
+        # Preserve original rows and values without asking AI to reproduce markers.
+        # Only terminal multiline failures qualify; at most four extra calls per chunk.
+        if sum(bool(_VALUE_RE.search(line)) for line in chunk.splitlines()) >= 2:
+            trace["immutable_row_attempts"] = trace.get("immutable_row_attempts", 0) + 1
+            immutable = await _translate_immutable_value_rows(provider, chunk)
+            if immutable is not None and table_ok(immutable):
+                trace["immutable_row_recovered"] = trace.get("immutable_row_recovered", 0) + 1
+                return immutable
     if missing:
         trace["value_missing_count"] = len(missing)
         trace["value_failed_chunk"] = chunk_id

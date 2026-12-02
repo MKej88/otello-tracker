@@ -118,3 +118,100 @@ def test_recovery_never_returns_partial_table_or_invented_cells():
     assert result is None
     assert trace["table_batch_attempts"] == 2
     assert "table_batch_recovered" not in trace
+
+
+IMMUTABLE_ORIGINAL = (
+    "Receita líquida  R$ 1.234,50   (R$ 98,70)\n"
+    "Custos  -123,45  123,45\n"
+    "Margem  12,5 %"
+)
+IMMUTABLE_LABELS = {"Receita líquida": "Nettoinntekt", "Custos": "Kostnader", "Margem": "Margin"}
+IMMUTABLE_EXPECTED = (
+    "Nettoinntekt  R$ 1.234,50   (R$ 98,70)\n"
+    "Kostnader  -123,45  123,45\n"
+    "Margin  12,5 %"
+)
+
+
+def test_terminal_recovery_copies_numeric_rows_without_model_markers():
+    class Provider:
+        def __init__(self):
+            self.calls = []
+
+        async def complete(self, instruction, text):
+            self.calls.append(text)
+            if text.startswith("{"):
+                data = json.loads(text)
+                assert set(data.values()) == set(IMMUTABLE_LABELS)
+                assert all(not any(c.isdigit() for c in v) for v in data.values())
+                return json.dumps({k: IMMUTABLE_LABELS[v] for k, v in reversed(list(data.items()))})
+            if "ZXQVALUE" in text:
+                # Observed production failure: correct markers, wrong row grouping.
+                return text.replace("\n", " ")
+            return "Selskapet har ingen verdier."
+
+    provider, trace = Provider(), {}
+    result = asyncio.run(translate_verified_chunk(
+        provider, "chunk-0001-1-1", IMMUTABLE_ORIGINAL, trace, depth=2))
+    assert result == IMMUTABLE_EXPECTED
+    assert financial_row_signature(result) == financial_row_signature(IMMUTABLE_ORIGINAL)
+    assert not validate_preserved_values(IMMUTABLE_ORIGINAL, result)
+    assert len(provider.calls) == 4
+    assert trace["immutable_row_attempts"] == 1
+    assert trace["immutable_row_recovered"] == 1
+    assert "protected_value_leaf_recovered" not in trace
+
+
+@pytest.mark.parametrize("mutation", ["digit", "newline", "duplicate", "missing", "extra", "marker", "sign"])
+def test_immutable_recovery_rejects_invalid_model_output(mutation):
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            data = json.loads(text)
+            out = {k: IMMUTABLE_LABELS[v] for k, v in data.items()}
+            first = next(iter(out))
+            if mutation == "digit":
+                out[first] += " 999"
+            elif mutation == "newline":
+                out[first] += "\nEkstra"
+            elif mutation == "duplicate":
+                return json.dumps(out)[:-1] + ", " + json.dumps(first) + ': "Duplikat"}'
+            elif mutation == "missing":
+                del out[first]
+            elif mutation == "extra":
+                out["unexpected"] = "Uventet"
+            elif mutation == "marker":
+                out[first] += " ZXQVALUEAAAAQXZ"
+            elif mutation == "sign":
+                out[first] += "-"
+            return json.dumps(out)
+
+    assert asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL)) is None
+
+
+def test_immutable_recovery_keeps_numeric_only_lines_and_exact_separators():
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    original = "Receita 123,45\r\n\r\n  -456,78   (123,45)\r\nMargem 12,5 %"
+
+    class Provider:
+        async def complete(self, instruction, text):
+            data = json.loads(text)
+            return json.dumps({k: v.replace("Receita", "Inntekt").replace("Margem", "Margin")
+                               for k, v in data.items()})
+
+    result = asyncio.run(_translate_immutable_value_rows(Provider(), original))
+    assert result == original.replace("Receita", "Inntekt").replace("Margem", "Margin")
+
+
+def test_immutable_recovery_does_not_call_ai_for_single_line_or_excess_segments():
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            raise AssertionError("Unexpected AI call")
+
+    assert asyncio.run(_translate_immutable_value_rows(Provider(), "Receita 123,45")) is None
+    assert asyncio.run(_translate_immutable_value_rows(
+        Provider(), "\n".join("Receita 123,45" for _ in range(65)))) is None
