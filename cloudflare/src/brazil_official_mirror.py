@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import math
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 
 STATE_KEY = "brazil_official_bcb_mirror_v1"
 SOURCE = "BCB_GITHUB_MIRROR"
