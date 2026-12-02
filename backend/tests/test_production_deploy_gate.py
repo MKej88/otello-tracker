@@ -144,6 +144,8 @@ def test_scope_checks_live_ancestor_not_only_last_commit(tmp_path, monkeypatch) 
     for path in (
         "tools/production_deploy_scope.py",
         "backend/tests/test_production_deploy_gate.py",
+        "backend/tests/test_cloudflare_diagnostics_workflow.py",
+        "backend/tests/test_production_monitor.py",
         "tools/diagnose_bemobi_five_documents.py",
         "backend/tests/test_bemobi_five_document_diagnostic.py",
         "cloudflare/tests/test_production_incident_notification.py",
@@ -277,3 +279,72 @@ def test_bemobi_workflow_maintenance_does_not_trigger_production_writes():
     assert "tools/recover_bemobi_cvm_7540.py" in scope
     assert "cloudflare/src/bemobi_7540_normalization.py" in scope
     assert "workflow_dispatch" in scope
+
+
+
+def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys):
+    import io
+    import json
+    from urllib.error import HTTPError, URLError
+
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("production_deploy_scope", ROOT / "tools/production_deploy_scope.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    revision = "a" * 40
+    url = "https://example.invalid"
+    good = json.dumps({"status": "ok", "service": "otello-api", "environment": "cloudflare",
+                       "revision": revision}).encode()
+
+    class Response(io.BytesIO):
+        def __init__(self, request, body, *, status=200, redirect=False):
+            super().__init__(body)
+            self.url = request.full_url if not redirect else "https://other.invalid"
+            self.status = status
+
+        def geturl(self):
+            return self.url
+
+    def response(body, **kwargs):
+        return lambda request, timeout: Response(request, body, **kwargs)
+
+    def fail(exc):
+        def opener(request, timeout):
+            raise exc
+        return opener
+
+    monkeypatch.setattr(module, "urlopen", response(good))
+    assert module.live_revision(url, "example.invalid") == revision
+    with pytest.raises(module.LiveRevisionError, match="invalid_configuration"):
+        module.live_revision(url, "other.invalid")
+
+    cases = [
+        (fail(HTTPError(url, 403, "private-token", {}, None)), "http_status, HTTP 403"),
+        (fail(URLError("private-token")), "transport"),
+        (fail(TimeoutError("private-token")), "timeout"),
+        (fail(URLError(TimeoutError("private-token"))), "timeout"),
+        (response(good, status=503), "http_status, HTTP 503"),
+        (response(good, redirect=True), "redirect"),
+        (response(b"private-token"), "invalid_json"),
+        (response(b" " * 65537), "response_too_large"),
+        (response(b"[]"), "invalid_payload"),
+        (response(b'{"status":"private-token"}'), "health_mismatch"),
+        (response(good.replace(revision.encode(), b"private-token")), "invalid_revision"),
+        (fail(RuntimeError("private-token")), "unexpected"),
+    ]
+    out = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_SHA", revision)
+    monkeypatch.setenv("CLOUDFLARE_PUBLIC_URL", url)
+    monkeypatch.setenv("CLOUDFLARE_CUSTOM_DOMAIN", "example.invalid")
+    for opener, category in cases:
+        monkeypatch.setattr(module, "urlopen", opener)
+        out.write_text("")
+        module.main()
+        log = capsys.readouterr().out
+        assert f"({category})" in log
+        assert "private-token" not in log
+        assert url not in log
+        assert out.read_text() == "required=true\n"
