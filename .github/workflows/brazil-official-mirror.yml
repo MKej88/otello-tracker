@@ -4,6 +4,9 @@ on:
   schedule:
     # After Brazilian morning releases; only collect when recent Worker evidence shows 403.
     - cron: "23 12 * * *"
+    # A missed GitHub cron must not leave the 36-hour reserve expired overnight.
+    # The gate skips all collection when a valid reserve for today already exists.
+    - cron: "23 18 * * *"
   push:
     branches: [main]
     paths:

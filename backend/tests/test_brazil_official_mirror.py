@@ -85,3 +85,43 @@ def test_conditional_gate_and_single_state_write():
     collector.publish(query,payload(),NOW)
     rows = db.execute("SELECT key FROM runtime_state ORDER BY key").fetchall()
     assert [row["key"] for row in rows] == [mirror.STATE_KEY,"brazil_sgs_http_diagnostics_v1"]
+
+
+def test_reserve_gate_skips_valid_same_day_and_renews_on_next_day():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE runtime_state(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT)")
+
+    def query(sql, params):
+        cur = db.execute(sql, params)
+        if sql.strip().startswith("SELECT"):
+            return {"results": [dict(row) for row in cur.fetchall()]}
+        return {"meta": {"changes": cur.rowcount}}
+
+    def denial(now):
+        db.execute("INSERT OR REPLACE INTO runtime_state VALUES(?,?,?)", (
+            "brazil_sgs_http_diagnostics_v1",
+            json.dumps({"generated_at": now.isoformat(),
+                        "sources": {"selic": {"http_status": 403, "live_ready": False}}}),
+            now.isoformat()))
+
+    denial(NOW)
+    assert collector.needed(query, NOW)
+    collector.publish(query, payload(), NOW)
+    assert collector.reserve_current_today(query, NOW)
+    assert not collector.needed(query, NOW + timedelta(hours=3))
+    tomorrow = NOW + timedelta(days=1)
+    denial(tomorrow)
+    assert not collector.reserve_current_today(query, tomorrow)
+    assert collector.needed(query, tomorrow)
+    # Same-day reserve must be complete, not merely present.
+    malformed = payload()
+    malformed["metrics"].pop("selic")
+    db.execute("UPDATE runtime_state SET value=? WHERE key=?",
+               (json.dumps(malformed), mirror.STATE_KEY))
+    denial(NOW)
+    assert collector.needed(query, NOW)
+    db.execute("UPDATE runtime_state SET value='invalid' WHERE key=?", (mirror.STATE_KEY,))
+    assert collector.needed(query, NOW)
+    db.execute("DELETE FROM runtime_state WHERE key='brazil_sgs_http_diagnostics_v1'")
+    assert not collector.needed(query, NOW)
