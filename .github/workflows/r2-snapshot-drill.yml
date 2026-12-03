@@ -33,6 +33,8 @@ jobs:
       CLOUDFLARE_CUSTOM_DOMAIN: ${{ vars.CLOUDFLARE_CUSTOM_DOMAIN }}
       CLOUDFLARE_STATUS_EMAIL_TO: ${{ vars.CLOUDFLARE_STATUS_EMAIL_TO }}
       CLOUDFLARE_STATUS_EMAIL_FROM: ${{ vars.CLOUDFLARE_STATUS_EMAIL_FROM }}
+      # Only renders local CLI configuration; never deploys this revision.
+      OTELLO_DEPLOYMENT_REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -56,6 +58,9 @@ jobs:
           test -n "$CLOUDFLARE_D1_DATABASE_NAME"
           test -n "$CLOUDFLARE_R2_BUCKET_NAME"
           test -n "$CLOUDFLARE_CUSTOM_DOMAIN"
+          test -n "$CLOUDFLARE_STATUS_EMAIL_TO"
+          test -n "$CLOUDFLARE_STATUS_EMAIL_FROM"
+          test -n "$OTELLO_DEPLOYMENT_REVISION"
 
       - name: Install pinned Wrangler
         working-directory: cloudflare

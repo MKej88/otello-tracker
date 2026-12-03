@@ -422,3 +422,35 @@ def test_live_revision_diagnostics_and_fail_closed(tmp_path, monkeypatch, capsys
     module.main()
     assert calls == [(revision, revision)]
     assert out.read_text() == "required=false\n"
+
+
+def test_snapshot_drill_supplies_complete_production_renderer_configuration(tmp_path):
+    import json
+    import os
+    import sys
+
+    source = (ROOT / ".github/workflows/r2-snapshot-drill.yml").read_text(encoding="utf-8")
+    deploy = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    bindings = {
+        "CLOUDFLARE_WORKER_NAME": "otello-tracker",
+        "CLOUDFLARE_D1_DATABASE_ID": "11111111-2222-3333-4444-555555555555",
+        "CLOUDFLARE_D1_DATABASE_NAME": "otello-nav",
+        "CLOUDFLARE_R2_BUCKET_NAME": "otello-source-archive",
+        "CLOUDFLARE_CUSTOM_DOMAIN": "nav.example.com",
+        "CLOUDFLARE_STATUS_EMAIL_TO": "owner@example.net",
+        "CLOUDFLARE_STATUS_EMAIL_FROM": "status@nav.example.com",
+        "OTELLO_DEPLOYMENT_REVISION": "a" * 40,
+    }
+    for name in bindings:
+        assert f"      {name}:" in source
+        assert f"      {name}:" in deploy
+        assert f'test -n "${name}"' in source
+    assert "OTELLO_DEPLOYMENT_REVISION: ${{ github.sha }}" in source
+    assert "wrangler deploy" not in source
+    output = tmp_path / "wrangler.production.jsonc"
+    subprocess.run([sys.executable, str(ROOT / "cloudflare/tools/render_production_config.py"),
+                    "--output", str(output)], env={**os.environ, **bindings}, check=True)
+    config = json.loads(output.read_text(encoding="utf-8"))
+    assert config["vars"]["DEPLOYMENT_REVISION"] == bindings["OTELLO_DEPLOYMENT_REVISION"]
+    assert config["vars"]["STATUS_EMAIL_TO"] == bindings["CLOUDFLARE_STATUS_EMAIL_TO"]
+    assert config["vars"]["STATUS_EMAIL_FROM"] == bindings["CLOUDFLARE_STATUS_EMAIL_FROM"]
