@@ -141,6 +141,17 @@ def recover(folder, query, *, now):
     return count
 
 
+def r2_download_env(environ):
+    """Use the established R2 credential only for Wrangler; retain separate D1 access."""
+    child = dict(environ)
+    token = child.pop("CLOUDFLARE_R2_API_TOKEN", "")
+    child.pop("CLOUDFLARE_READ_TOKEN", None)
+    if not token.strip():
+        raise ValueError("Mangler etablert R2-tilgang")
+    child["CLOUDFLARE_API_TOKEN"] = token
+    return child
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("collect", "recover"))
@@ -161,11 +172,13 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", bucket):
         raise ValueError("Ugyldig R2-bucket")
     wrangler = ROOT / "cloudflare" / "node_modules" / ".bin" / "wrangler"
+    r2_env = r2_download_env(os.environ)
 
     def download(key, path):
         subprocess.run([str(wrangler), "r2", "object", "get", bucket + "/" + key,
                         "--file=" + str(path), "--remote"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+                       env=r2_env)
 
     collect(args.folder, d1_client("CLOUDFLARE_READ_TOKEN"), download, now=now)
 

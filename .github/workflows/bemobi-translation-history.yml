@@ -7,7 +7,6 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/workflows/bemobi-translation-history.yml
       - tools/backfill_bemobi_translation_history.py
       - tools/retry_bemobi_immutable_rows.py
       - cloudflare/src/bemobi_cvm_padding_normalization.py
@@ -73,7 +72,7 @@ jobs:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           # D1 SELECT uses the separate READ_TOKEN. R2 GET uses the existing
           # production credential already used by the verified readback below.
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_R2_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
         run: python3 tools/retry_bemobi_immutable_rows.py collect "$RUNNER_TEMP/bemobi-immutable-retry"

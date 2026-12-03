@@ -103,3 +103,15 @@ def test_failed_verification_logs_only_bounded_stage_and_preserves_state(tmp_pat
     assert "manifest_delivery_mismatch" in log
     assert "private-" not in log
     assert all(query(retry.SELECT, (doc,))["results"][0]["status"] == "FAILED" for doc in retry.IDS)
+
+
+
+def test_r2_child_uses_explicit_credential_without_d1_read_token():
+    env = {"CLOUDFLARE_READ_TOKEN": "d1-read", "CLOUDFLARE_R2_API_TOKEN": "r2",
+           "CLOUDFLARE_API_TOKEN": "other", "PATH": "/bin"}
+    assert retry.r2_download_env(env) == {"CLOUDFLARE_API_TOKEN": "r2", "PATH": "/bin"}
+    assert env["CLOUDFLARE_READ_TOKEN"] == "d1-read"
+    assert env["CLOUDFLARE_R2_API_TOKEN"] == "r2"
+    for bad in ({}, {"CLOUDFLARE_API_TOKEN": "other"}, {"CLOUDFLARE_R2_API_TOKEN": " "}):
+        with pytest.raises(ValueError, match="R2-tilgang"):
+            retry.r2_download_env(bad)
