@@ -12,7 +12,8 @@ def _workflow_text() -> str:
 
 def test_cloudflare_diagnostics_runs_after_nightly_full_refresh() -> None:
     workflow = _workflow_text()
-    assert 'cron: "30 4 * * *"' in workflow
+    assert 'cron: "30 4 * * *"' not in workflow
+    assert 'cron: "45 6 * * *"' in workflow
     assert "github.event_name == 'workflow_dispatch'" in workflow
     assert "'otello-full-refresh'" in workflow
     assert "'latest'" in workflow
@@ -261,6 +262,6 @@ def test_all_scheduled_nightly_diagnostics_use_actual_time_gate():
     publish = workflow.split("  publish-status:", 1)[1]
     assert "needs.nightly-fallback.outputs.needed == 'true'" in publish
     assert "target != expected" in publish
-    assert "now.replace(hour=4, minute=30" in publish
+    assert "now.replace(hour=6, minute=45" in publish
     assert "cloudflare-diagnostics-offline-{0}" in workflow
     assert "|| 'cloudflare-readonly-diagnostics'" in workflow
