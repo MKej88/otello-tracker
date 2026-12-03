@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nightly_diagnostic_watchdog import published_for_target, run_watchdog, watchdog_due
 
 
-NOW = datetime(2026, 11, 29, 5, 30, tzinfo=UTC)
-BODY = """- Publisert: `2026-11-29T04:45:00Z`
+NOW = datetime(2026, 11, 29, 7, 30, tzinfo=UTC)
+BODY = """- Publisert: `2026-11-29T07:00:00Z`
 - Datadato: `2026-11-28`
 - Run-ID: `123`
 - Samlet status: **ADVARSEL**
@@ -62,11 +62,12 @@ class WatchdogTests(unittest.IsolatedAsyncioTestCase):
 
     def test_window_and_freshness(self):
         self.assertTrue(watchdog_due(NOW))
-        self.assertTrue(watchdog_due(NOW.replace(hour=6, minute=0)))
+        self.assertTrue(watchdog_due(NOW.replace(hour=8, minute=0)))
         self.assertFalse(watchdog_due(NOW.replace(hour=4)))
+        self.assertFalse(watchdog_due(NOW.replace(hour=6, minute=0)))
         self.assertTrue(published_for_target(BODY, NOW))
         self.assertFalse(published_for_target(BODY.replace("2026-11-28", "2026-11-27"), NOW))
-        self.assertFalse(published_for_target(BODY.replace("04:45", "00:45"), NOW))
+        self.assertFalse(published_for_target(BODY.replace("07:00", "00:45"), NOW))
         self.assertFalse(published_for_target(BODY.replace("success", "skipped"), NOW))
 
     async def test_published_no_alert(self):
@@ -79,7 +80,7 @@ class WatchdogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["evidence"]["full_job"]["id"], 1)
         self.assertEqual(result["evidence"]["full_status"], "SUCCESS")
         self.assertEqual(result["notification"]["status"], "sent")
-        self.assertEqual((await self.check(NOW.replace(hour=6, minute=0)))["reason"], "already_claimed")
+        self.assertEqual((await self.check(NOW.replace(hour=8, minute=0)))["reason"], "already_claimed")
         self.notify.assert_awaited_once()
 
     async def test_github_unavailable_does_not_claim_healthy(self):
