@@ -62,6 +62,21 @@ async def collect():
     return payload
 
 
+def reserve_current_today(query, now):
+    day = base._default_as_of_date(now).isoformat()
+    rows = query("""SELECT value FROM runtime_state
+                    WHERE key=? AND length(CAST(value AS BLOB))<=?
+                    LIMIT 1""", (mirror.STATE_KEY, mirror.MAX_BYTES))["results"]
+    if len(rows) != 1:
+        return False
+    try:
+        payload = json.loads(rows[0]["value"])
+        return (isinstance(payload, dict) and payload.get("as_of_date") == day
+                and mirror.validate(payload, now=now, as_of_date=day) is not None)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def needed(query, now):
     # Extract only bounded status fields; never download the large dashboard snapshot.
     rows = query("""SELECT json_extract(rs.value,'$.generated_at') AS generated_at,
@@ -80,7 +95,7 @@ def needed(query, now):
             stamp = mirror.timestamp(row["generated_at"])
             if (timedelta(0) <= now-stamp <= timedelta(hours=6)
                     and row["http_status"] == 403 and not row["live_ready"]):
-                return True
+                return not reserve_current_today(query, now)
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
     return False
