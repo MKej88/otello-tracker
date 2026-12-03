@@ -14,8 +14,8 @@ STATE_PREFIX = "nightly_diagnostic_watchdog_v1:"
 
 
 def watchdog_due(now: datetime) -> bool:
-    # 06:30/07:00 CET, 07:30/08:00 CEST; aligned with the UTC full refresh.
-    return now.astimezone(UTC).strftime("%H:%M") in {"05:30", "06:00"}
+    # 08:30/09:00 CET, 09:30/10:00 CEST; after the 06:45 UTC daily diagnosis.
+    return now.astimezone(UTC).strftime("%H:%M") in {"07:30", "08:00"}
 
 
 def target_date(now: datetime) -> str:
@@ -31,7 +31,7 @@ def published_for_target(body: str, now: datetime) -> bool:
         stamp = datetime.fromisoformat(published.group(1).replace("Z", "+00:00"))
         if stamp.tzinfo is None:
             return False
-        deadline = now.astimezone(UTC).replace(hour=4, minute=30, second=0, microsecond=0)
+        deadline = now.astimezone(UTC).replace(hour=6, minute=45, second=0, microsecond=0)
         if not deadline <= stamp <= now.astimezone(UTC) + timedelta(minutes=5):
             return False
     except ValueError:
