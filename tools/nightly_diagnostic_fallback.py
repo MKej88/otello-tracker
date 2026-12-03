@@ -10,8 +10,8 @@ from urllib.request import Request, urlopen
 
 def fallback_needed(now, body):
     current = now.astimezone(UTC)
-    # Same 03:35 + 55-minute deadline as production_monitor.expected_nightly_date.
-    if current.time() < time(4, 30):
+    # Daily diagnosis deadline, independent of the underlying full-refresh readiness window.
+    if current.time() < time(6, 45):
         return False
     target = (current.date()-timedelta(days=1)).isoformat()
     date = re.search(r"(?m)^- Datadato: `(\d{4}-\d{2}-\d{2})`$", body)
@@ -20,7 +20,7 @@ def fallback_needed(now, body):
     published = re.search(r"(?m)^- Publisert: `([^\n`]+)`$", body)
     try:
         stamp = datetime.fromisoformat(published.group(1).replace("Z", "+00:00")) if published else None
-        deadline = current.replace(hour=4, minute=30, second=0, microsecond=0)
+        deadline = current.replace(hour=6, minute=45, second=0, microsecond=0)
         if stamp is None or stamp.tzinfo is None or not deadline <= stamp <= current + timedelta(minutes=5):
             return True
     except ValueError:
@@ -37,12 +37,12 @@ def fallback_needed(now, body):
 
 def scheduled_needed(now, schedule, body=""):
     """Check actual UTC time, never rely on the nominal cron time."""
-    if schedule not in {"30 4 * * *", "45 6 * * *", "17 */2 * * *"}:
+    if schedule not in {"45 6 * * *", "17 */2 * * *"}:
         raise ValueError("Ukjent diagnoseplan")
-    if now.astimezone(UTC).time() < time(4, 30):
+    if now.astimezone(UTC).time() < time(6, 45):
         return False
-    # Retain both ordinary full diagnoses, including their ability to
-    # discover a new deviation. Only the fast watchdog deduplicates.
+    # The single daily diagnosis runs unconditionally after the deadline.
+    # Only the fast watchdog deduplicates.
     return schedule != "17 */2 * * *" or fallback_needed(now, body)
 
 
