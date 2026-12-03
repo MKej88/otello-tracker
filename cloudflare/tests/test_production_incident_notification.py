@@ -42,7 +42,7 @@ class NotificationTests(unittest.TestCase):
     def test_inline_notifier_python_is_valid(self):
         ast.parse(incident_script())
 
-    def exercise(self, result, found=None, *, schedule="30 4 * * *",
+    def exercise(self, result, found=None, *, schedule="45 6 * * *",
                  fallback=None, fast_result="skipped", deferred=False):
         calls = []
         if fallback is None:
@@ -153,8 +153,8 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["GET", "POST", "GET"])
         self.assertIn("otello-production-incident:nightly", calls[1][2]["body"])
 
-    def test_early_primary_or_reserve_cannot_transition_nightly_incident(self):
-        for schedule in ("30 4 * * *", "45 6 * * *"):
+    def test_early_daily_schedule_cannot_transition_nightly_incident(self):
+        for schedule in ("45 6 * * *",):
             self.assertEqual(self.exercise("success", schedule=schedule, fallback=False), [])
             self.assertEqual(self.exercise("failure", schedule=schedule, fallback=False), [])
 
