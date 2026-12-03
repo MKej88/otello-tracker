@@ -69,10 +69,8 @@ on:
       - tools/tests/test_nightly_diagnostic_fallback.py
       - tools/tests/test_select_production_diagnostic.py
   schedule:
-    # Full refresh starts at 03:35 UTC. Give it 55 minutes before the daily diagnosis.
-    - cron: "30 4 * * *"
-    # Secondary morning recheck: a delayed/missed GitHub schedule or a transient
-    # failure must not leave the entire day without a full production diagnosis.
+    # Single daily diagnosis at 06:45 UTC (07:45 CET / 08:45 CEST).
+    # Watchdog below retries missing or incomplete reports after this deadline.
     - cron: "45 6 * * *"
     # Read-only watchdog every two hours; also checks for missing daily diagnosis.
     - cron: "17 */2 * * *"
@@ -1155,7 +1153,7 @@ jobs:
     # No privileged workflow_run trigger. Only trusted scheduled main jobs notify.
     if: >-
       always() && github.event_name == 'schedule' &&
-      ((github.event.schedule == '30 4 * * *' || github.event.schedule == '45 6 * * *') ||
+      (github.event.schedule == '45 6 * * *' ||
        github.event.schedule == '17 */2 * * *')
     needs: [diagnose, fast-freshness, nightly-fallback]
     runs-on: ubuntu-latest
@@ -1326,7 +1324,7 @@ jobs:
                      else "IKKE BEKREFTET")
           now = datetime.now(UTC)
           expected = (now.date() - timedelta(days=1)).isoformat()
-          if now < now.replace(hour=4, minute=30, second=0, microsecond=0) or (target != '-' and target != expected):
+          if now < now.replace(hour=6, minute=45, second=0, microsecond=0) or (target != '-' and target != expected):
               print('Diagnose gjelder ikke dagens kontrollvindu; statusrapport beholdes uendret.')
               raise SystemExit(0)
           stamp = now.isoformat(timespec="seconds").replace("+00:00", "Z")
