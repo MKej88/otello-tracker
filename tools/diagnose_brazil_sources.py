@@ -25,7 +25,18 @@ SELECT rs.key, rs.updated_at, j.key AS source,
        json_extract(j.value,'$.response_bytes') AS response_bytes,
        json_extract(j.value,'$.date') AS observation_date,
        json_extract(j.value,'$.survey_date') AS survey_date,
-       json_extract(j.value,'$.last_success_at') AS last_success_at
+       json_extract(j.value,'$.last_success_at') AS last_success_at,
+       json_extract(j.value,'$.fallback_source') AS fallback_source,
+       CASE WHEN rs.key='brazil_dashboard_snapshot_v1'
+            THEN json_extract(rs.value,'$.generated_at') END AS generated_at,
+       CASE WHEN rs.key='brazil_dashboard_snapshot_v1'
+            THEN json_extract(rs.value,'$.as_of_date') END AS as_of_date,
+       CASE WHEN rs.key='brazil_dashboard_snapshot_v1' AND j.key='focus'
+            THEN json_extract(rs.value,'$.focus.data_source') END AS focus_data_source,
+       CASE WHEN rs.key='brazil_dashboard_snapshot_v1' AND j.key='focus_trend'
+            THEN json_extract(rs.value,'$.focus_trend.comparisons.7d.ref_date') END AS focus_7d_ref,
+       CASE WHEN rs.key='brazil_dashboard_snapshot_v1' AND j.key='focus_trend'
+            THEN json_extract(rs.value,'$.focus_trend.comparisons.30d.ref_date') END AS focus_30d_ref
 FROM runtime_state rs, json_each(CASE WHEN json_valid(rs.value) THEN rs.value ELSE '{}' END,
     CASE WHEN rs.key='brazil_sgs_http_diagnostics_v1' THEN '$.sources' ELSE '$.source_status' END) j
 WHERE rs.key IN ('brazil_sgs_http_diagnostics_v1','brazil_dashboard_snapshot_v1')
@@ -34,13 +45,40 @@ LIMIT 10
 """
 
 
+# Read only dates/provenance from the separately published reserve. Never log
+# the full D1 payload, response bodies, source URLs or credentials.
+MIRROR_SQL = """
+SELECT rs.key, rs.updated_at,
+       json_extract(rs.value,'$.fetched_at') AS fetched_at,
+       json_extract(rs.value,'$.as_of_date') AS as_of_date,
+       json_extract(rs.value,'$.metrics.selic.date') AS selic_date,
+       json_extract(rs.value,'$.metrics.ipca_12m.date') AS ipca_12m_date,
+       json_extract(rs.value,'$.metrics.ibc_br.date') AS ibc_br_date,
+       json_extract(rs.value,'$.metrics.ibc_services.date') AS ibc_services_date,
+       json_extract(rs.value,'$.focus.focus_meta.ref_date') AS survey_date
+FROM runtime_state rs
+WHERE rs.key='brazil_official_bcb_mirror_v1' AND json_valid(rs.value)
+LIMIT 1
+"""
+KNOWN_PROVENANCE = frozenset({
+    "BCB_GITHUB_MIRROR", "BCB_OLINDA_LIVE", "LAST_GOOD_D1_CACHE",
+    "PUBLISHED_FOCUS_BOOTSTRAP",
+})
+
+
 def safe_row(row):
     result = {}
     for field in ("key", "source", "error_kind", "response_kind"):
         value = row.get(field)
         if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", value):
             result[field] = value
-    for field in ("updated_at", "observation_date", "survey_date", "last_success_at"):
+    for field in ("fallback_source", "focus_data_source"):
+        value = row.get(field)
+        if isinstance(value, str) and value in KNOWN_PROVENANCE:
+            result[field] = value
+    for field in ("updated_at", "observation_date", "survey_date", "last_success_at",
+                  "generated_at", "as_of_date", "fetched_at", "selic_date", "ipca_12m_date",
+                  "ibc_br_date", "ibc_services_date", "focus_7d_ref", "focus_30d_ref"):
         value = row.get(field)
         if isinstance(value, str) and re.fullmatch(r"[0-9T:Z+.-]{10,35}", value):
             result[field] = value
@@ -112,9 +150,14 @@ def main():
     mode = parser.parse_args().mode
     if mode == "stored":
         from reactivate_bemobi_translation_documents import d1_client
-        rows = d1_client("CLOUDFLARE_READ_TOKEN")(SQL, ())["results"]
+        query = d1_client("CLOUDFLARE_READ_TOKEN")
+        rows = query(SQL, ())["results"]
         print(f"Lagrede kilder: {len(rows)}")
         for row in rows:
+            print(json.dumps(safe_row(row), ensure_ascii=False))
+        mirror_rows = query(MIRROR_SQL, ())["results"]
+        print(f"Lagret offisiell reserve: {len(mirror_rows)}")
+        for row in mirror_rows:
             print(json.dumps(safe_row(row), ensure_ascii=False))
     else:
         day = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
