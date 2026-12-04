@@ -97,15 +97,19 @@ async def replay_immutable_one(provider, leaf):
     translated = await _translate_immutable_value_rows(Observed(), leaf, trace)
     return {"replay": "immutable_row_result", "accepted": translated is not None,
             "calls": calls, "numeric_rows": sum(bool(_VALUE_RE.search(line)) for line in leaf.splitlines()),
-            "immutable_row_rejection": trace.get("immutable_row_rejection")}
+            "immutable_row_rejection": trace.get("immutable_row_rejection"),
+            **({"immutable_json_envelope": trace["immutable_json_envelope"]}
+               if "immutable_json_envelope" in trace else {})}
 
 
 PREFIX = "bemobi_value_replay_native_v1:"
-IMMUTABLE_PREFIX = "bemobi_value_replay_immutable_v2:"
+IMMUTABLE_PREVIOUS_PREFIX = "bemobi_value_replay_immutable_v2:"
+IMMUTABLE_PREFIX = "bemobi_value_replay_immutable_v3:"
 IMMUTABLE_EXPIRES = datetime(2026, 12, 7, tzinfo=timezone.utc)
 IMMUTABLE_REJECTIONS = frozenset({
     "source_ineligible", "segment_limit", "payload_limit", "response_shape",
-    "invalid_json", "key_mismatch", "fragment_type", "fragment_content",
+    "invalid_json", "invalid_json_fence", "duplicate_json_key", "json_extra_data",
+    "key_mismatch", "fragment_type", "fragment_content",
     "row_values_mismatch", "ordered_values_mismatch", "financial_signature_mismatch",
     "missing_values", "parent_table_signature_mismatch",
 })
@@ -158,6 +162,9 @@ def safe_replay_result(value):
     rejection = value.get("immutable_row_rejection")
     if isinstance(rejection, str) and rejection in IMMUTABLE_REJECTIONS:
         result["immutable_row_rejection"] = rejection
+    envelope = value.get("immutable_json_envelope")
+    if isinstance(envelope, str) and envelope in ("plain", "fenced"):
+        result["immutable_json_envelope"] = envelope
     if value.get("category") in AI_CATEGORIES:
         result["category"] = value["category"]
     if type(value.get("http")) is int and 400 <= value["http"] <= 599:

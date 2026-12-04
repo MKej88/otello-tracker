@@ -347,3 +347,18 @@ def test_collect_immutable_replay_uses_separate_keys_and_redacts(capsys):
     out = capsys.readouterr().out
     assert '"immutable_replay"' in out and '"invalid_json"' in out
     assert "private" not in out
+
+
+def test_collect_previous_immutable_replay_preserves_versioned_evidence(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_immutable_replay
+    from bemobi_native_value_replay import IMMUTABLE_PREVIOUS_PREFIX
+    keys = []
+    def query(sql, params):
+        assert sql == "SELECT value FROM runtime_state WHERE key=?"
+        keys.append(params[0])
+        return {"results": [{"value": json.dumps({"replay": "immutable_row_result",
+            "accepted": False, "immutable_row_rejection": "invalid_json"})}]}
+    collect_immutable_replay(query, prefix=IMMUTABLE_PREVIOUS_PREFIX, label="immutable_replay_previous")
+    assert keys == [IMMUTABLE_PREVIOUS_PREFIX + str(i) for i in (292, 287, 7536)]
+    assert capsys.readouterr().out.count('"immutable_replay_previous"') == 3
