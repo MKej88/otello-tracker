@@ -138,7 +138,8 @@ TRACE_COUNTERS = (
     "protected_value_leaf_attempts", "protected_value_leaf_recovered",
     "immutable_row_attempts", "immutable_row_recovered",
     "table_attempts", "table_fallbacks", "table_rows_unverified",
-    "table_batch_attempts", "table_batch_recovered", "ai_provider_calls",
+    "table_batch_attempts", "table_batch_recovered", "numeric_recovery_attempts",
+    "numeric_recovery_calls", "numeric_recovery_successes", "ai_provider_calls",
     "ai_binding_calls", "ai_responses", "parts_saved", "parts_reused",
 )
 
@@ -170,6 +171,10 @@ def safe_failure_trace(row, document_id):
         count = trace.get(key)
         if type(count) is int and 0 <= count <= 1_000_000:
             result[key] = count
+    numeric_rejection = trace.get("numeric_recovery_rejection")
+    if numeric_rejection in ("source_ineligible", "fragment_limit", "source_digit",
+                             "call_budget", "invalid_batch", "incomplete", "reconstruction_mismatch"):
+        result["numeric_recovery_rejection"] = numeric_rejection
     table_rejection = trace.get("table_batch_rejection")
     if isinstance(table_rejection, str) and table_rejection in TABLE_REJECTIONS:
         result["table_batch_rejection"] = table_rejection

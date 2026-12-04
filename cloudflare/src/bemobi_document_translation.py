@@ -1176,7 +1176,7 @@ async def process_pending_translations(
                     await repository.run(
                         """UPDATE source_documents SET translation_status='PENDING',
                            translation_attempts=translation_attempts-1, translation_error=NULL,
-                           translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                           translation_processed_at=NULL
                            WHERE id=? AND translation_status='PROCESSING'
                              AND translation_attempts=?""",
                         (document_id, attempts_before + 1),
@@ -1357,32 +1357,25 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     diagnostics: list[dict[str, Any]] = []
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     queue = await translation_queue_health(repository)
-    native_replay = None
-    # Prioritize ordinary translation work; never claim diagnostics after a
-    # failed probe or a failed ordinary document. The temporary immutable replay
-    # also permits an idle queue (no probe needed for a single bounded call).
+    recovery = None
+    # One bounded recovery campaign, not a series of per-document resets.
+    # Never compete with due ordinary work, an active retry or failed AI.
     if (isinstance(provider, WorkersAIProvider) and not result["failed"]
-            and (probe is None or probe["status"] == "ok")):
+            and not result["selected"] and (probe is None or probe["status"] == "ok")):
         try:
-            from bemobi_native_value_replay import (
-                run_native_value_replay, requeue_accepted_292, requeue_verified_batch,
-            )
-            # One additional ordinary attempt for the accepted v3 fragment.
-            # No document is translated or published by the requeue itself.
-            if await requeue_accepted_292(repository, bucket, provider):
-                queue = await translation_queue_health(repository)
-            native_replay = await run_native_value_replay(repository, bucket, provider, fragment_detail=True)
-            if await requeue_verified_batch(repository, bucket, provider):
+            from bemobi_translation_recovery import requeue_one_verified_failure
+            recovery = await requeue_one_verified_failure(repository, bucket, provider)
+            if recovery is not None:
                 queue = await translation_queue_health(repository)
         except Exception:
-            native_replay = {"replay": "unavailable"}
+            recovery = {"status": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,
         "model": provider.model,
         "ai_probe": probe or {"status": "not_run"},
         "diagnostics": diagnostics,
-        **({"native_value_replay": native_replay} if native_replay is not None else {}),
+        **({"numeric_recovery_campaign": recovery} if recovery is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "
