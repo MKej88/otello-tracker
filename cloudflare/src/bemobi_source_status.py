@@ -268,11 +268,19 @@ def _timestamp(value: Any) -> datetime | None:
 def _life360_reserve_status(values: dict[str, Any], primary: dict[str, Any], *, now: datetime | None = None) -> tuple[str, str] | None:
     """Classify only an unchecked reserve with positive, recent provenance."""
     # A recorded status (including UNKNOWN, DOWN or DEGRADED) must not be hidden.
-    if values.get("status") or values.get("checked_at") or values.get("error_message"):
-        return None
-    if str(primary.get("status") or "").upper() != "OK":
+    if values.get("code") != "LIFE360_IR_LSEG" or values.get("status") or values.get("checked_at") or values.get("error_message"):
         return None
     now = now or datetime.now(UTC)
+    try:
+        price_date = date.fromisoformat(str(primary.get("lif_date") or ""))
+    except ValueError:
+        return None
+    if not 0 <= (now.date() - price_date).days <= 7:
+        return None
+    if primary.get("lif_source") == "LIFE360_IR_LSEG":
+        return ("DEGRADED", "Siste lagrede LIF-sluttkurs kommer fra reservekilden. Reservens nåværende tilgjengelighet er ikke kontrollert.")
+    if str(primary.get("status") or "").upper() != "OK":
+        return None
     checked = _timestamp(primary.get("checked_at"))
     if checked is None or not timedelta(0) <= now - checked <= timedelta(hours=36):
         return None
@@ -283,15 +291,11 @@ def _life360_reserve_status(values: dict[str, Any], primary: dict[str, Any], *, 
             return None
         series = result.get("series")
         lif = series.get("LIF") if isinstance(series, dict) else None
-        price_date = date.fromisoformat(str(primary.get("lif_date") or ""))
     except (TypeError, ValueError):
         return None
     if (result.get("status") != "ok" or not isinstance(lif, dict)
-            or lif.get("status") != "ok"
-            or not 0 <= (now.date() - price_date).days <= 7):
+            or lif.get("status") != "ok"):
         return None
-    if (result.get("fallback_used") is True and primary.get("lif_source") == "LIFE360_IR_LSEG"):
-        return ("DEGRADED", "Life360-reserven leverte siste bekreftede LIF-sluttkurs. Hovedkilden var ikke tilgjengelig i siste kontroll.")
     if (result.get("fallback_used") is not False or result.get("provider") != "Yahoo Finance"
             or primary.get("lif_source") != "YAHOO_FINANCE"):
         return None
@@ -309,7 +313,8 @@ async def _operational_source_items(repository) -> list[dict[str, Any]]:
     rows = await repository.all(
         f"""
         SELECT s.code, s.base_url, sh.checked_at, sh.status, sh.error_message,
-               sh.metadata_json, sd.fetched_at, sd.published_at,
+               CASE WHEN s.code = 'YAHOO_FINANCE' THEN sh.metadata_json END AS metadata_json,
+               sd.fetched_at, sd.published_at,
                lif.lif_source, lif.lif_date
         FROM sources s
         LEFT JOIN source_health sh ON sh.id = (
