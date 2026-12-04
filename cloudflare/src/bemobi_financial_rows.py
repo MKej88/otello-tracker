@@ -12,6 +12,12 @@ from dataclasses import dataclass
 MAX_SEGMENTS = 64
 MAX_RECOVERY_BATCHES = 4
 MAX_INPUT_CHARACTERS = 12_000
+MAX_RESPONSE_CHARACTERS = 32_000
+TABLE_REJECTIONS = frozenset({
+    "payload_limit", "response_shape", "invalid_json_fence", "invalid_json",
+    "duplicate_json_key", "json_extra_data", "key_mismatch", "segment_shape",
+    "segment_values", "row_line_break", "row_values",
+})
 # Keep signs, parentheses, decimal/thousands punctuation, currency and percent.
 _NUMBER = r"[+\-\u2212]?(?:(?:R\$|BRL|USD|US\$|EUR|NOK)[ \t]*)?[+\-\u2212]?\d+(?:[.,]\d+)*(?:[ \t]*%)?"
 _CELL = rf"(?:\({_NUMBER}\)|{_NUMBER}|[-\u2013\u2014])"
@@ -83,37 +89,76 @@ def plan_financial_rows(text: str) -> list[Segment] | None:
     return segments
 
 
+class DuplicateTableKey(ValueError):
+    pass
+
+
 def _unique_pairs(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("Duplikat i tabellsvar")
+            raise DuplicateTableKey("Duplikat i tabellsvar")
         result[key] = value
     return result
 
 
-async def _translate_batch(provider, segments: list[Segment], *, validate, values) -> str | None:
+def _reject_constant(_):
+    raise ValueError("Ugyldig JSON-konstant")
+
+
+def _table_response(raw):
+    """Permit only a complete object or a complete JSON code fence."""
+    if not isinstance(raw, str) or len(raw) > MAX_RESPONSE_CHARACTERS:
+        return None, "response_shape", None
+    raw = raw.strip().removeprefix("\ufeff").strip()
+    fenced = re.fullmatch(r"\x60{3}(?:json)?[ \t]*\r?\n(.*?)\r?\n\x60{3}", raw,
+                         re.DOTALL | re.IGNORECASE)
+    if fenced:
+        raw = fenced.group(1).strip()
+    elif raw.startswith("\x60" * 3):
+        return None, "invalid_json_fence", None
+    try:
+        output = json.loads(raw, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+    except DuplicateTableKey:
+        return None, "duplicate_json_key", None
+    except json.JSONDecodeError as exc:
+        return None, "json_extra_data" if exc.msg == "Extra data" else "invalid_json", None
+    except (TypeError, ValueError, RecursionError):
+        return None, "invalid_json", None
+    if not isinstance(output, dict):
+        return None, "key_mismatch", None
+    return output, None, "fenced" if fenced else "plain"
+
+
+async def _translate_batch(provider, segments: list[Segment], *, validate, values,
+                           trace: dict | None = None) -> str | None:
+    def reject(reason):
+        if trace is not None:
+            trace["table_batch_rejection"] = reason
+        return None
+
     # IDs are only JSON keys, never copied into the output. The model translates
     # text fields; the immutable cell suffixes remain in program memory.
     inputs = {f"segment_{index}": segment.source for index, segment in enumerate(segments)
               if segment.source.strip()}
     payload = json.dumps(inputs, ensure_ascii=False)
     if len(payload) > MAX_INPUT_CHARACTERS:
-        return None
+        return reject("payload_limit")
     if inputs:
         raw = await provider.complete(
             "Oversett hver tekstverdi i JSON-objektet fra portugisisk eller engelsk til norsk bokmål. "
             "Behold nøyaktig de samme nøklene. Oversett alt, inkludert regnskapsbetegnelser, "
             "uten å legge til, fjerne eller endre tall, datoer, navn eller betydning. "
-            "Behold avsnitt. Radetiketter skal være på én linje. Returner kun ett JSON-objekt.",
+            "Behold avsnitt. Radetiketter skal være på én linje. Returner nøyaktig ett "
+            "gyldig JSON-objekt med strengverdier og korrekt JSON-escaping. "
+            "Ingen Markdown, kodegjerder, kommentarer eller tekst utenfor objektet.",
             payload,
         )
-        try:
-            output = json.loads(raw, object_pairs_hook=_unique_pairs)
-        except (TypeError, ValueError):
-            return None
-        if not isinstance(output, dict) or set(output) != set(inputs):
-            return None
+        output, reason, envelope = _table_response(raw)
+        if reason is not None:
+            return reject(reason)
+        if set(output) != set(inputs):
+            return reject("key_mismatch")
     else:
         output = {}
     result = []
@@ -123,23 +168,29 @@ async def _translate_batch(provider, segments: list[Segment], *, validate, value
             continue
         translated = output[f"segment_{index}"]
         if not isinstance(translated, str) or not translated.strip() or len(translated) > MAX_INPUT_CHARACTERS:
-            return None
+            return reject("segment_shape")
         translated = translated.strip()
         if validate(segment.source, translated):
-            return None
+            return reject("segment_values")
         if segment.row:
             # Every existing numeric occurrence in the label must survive;
             # a label cannot invent extra cells, lines or values.
-            if "\n" in translated or "\r" in translated or values(segment.source) != values(translated):
-                return None
+            if re.search(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", translated):
+                return reject("row_line_break")
+            if values(segment.source) != values(translated):
+                return reject("row_values")
         result.append(translated + segment.suffix)
+    if trace is not None:
+        trace.pop("table_batch_rejection", None)
+        if inputs:
+            trace["table_json_envelope"] = envelope
     return "\n".join(result)
 
 
 async def translate_financial_rows(provider, segments: list[Segment], *, validate, values,
                                    trace: dict | None = None) -> str | None:
     """Retry invalid structured output in bounded groups of intact segments."""
-    result = await _translate_batch(provider, segments, validate=validate, values=values)
+    result = await _translate_batch(provider, segments, validate=validate, values=values, trace=trace)
     if result is not None:
         return result
 
@@ -166,7 +217,7 @@ async def translate_financial_rows(provider, segments: list[Segment], *, validat
     for batch in batches:
         if trace is not None:
             trace["table_batch_attempts"] = trace.get("table_batch_attempts", 0) + 1
-        part = await _translate_batch(provider, batch, validate=validate, values=values)
+        part = await _translate_batch(provider, batch, validate=validate, values=values, trace=trace)
         if part is None:
             return None
         rendered.append(part)

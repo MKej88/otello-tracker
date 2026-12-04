@@ -23,7 +23,7 @@ from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
 from bemobi_cvm_rad import filing_identity
 from pypdf import PdfReader
-from bemobi_financial_rows import financial_row_signature, plan_financial_rows
+from bemobi_financial_rows import TABLE_REJECTIONS, financial_row_signature, plan_financial_rows
 from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_web_refresh import _official_mziq_document_fallbacks
@@ -170,6 +170,12 @@ def safe_failure_trace(row, document_id):
         count = trace.get(key)
         if type(count) is int and 0 <= count <= 1_000_000:
             result[key] = count
+    table_rejection = trace.get("table_batch_rejection")
+    if isinstance(table_rejection, str) and table_rejection in TABLE_REJECTIONS:
+        result["table_batch_rejection"] = table_rejection
+    envelope = trace.get("table_json_envelope")
+    if envelope in ("plain", "fenced"):
+        result["table_json_envelope"] = envelope
     rejection = trace.get("immutable_row_rejection")
     if isinstance(rejection, str) and rejection in IMMUTABLE_REJECTIONS:
         result["immutable_row_rejection"] = rejection

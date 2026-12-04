@@ -314,3 +314,75 @@ def test_immutable_fragment_rejections_are_precise_without_raw_text(value, reaso
     trace = {}
     assert asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace)) is None
     assert trace == {"immutable_row_rejection": reason}
+
+
+@pytest.mark.parametrize("envelope", ["plain", "json", "JSON", "bare", "bom"])
+def test_table_complete_json_envelopes_preserve_exact_numeric_cells(envelope):
+    class Provider:
+        async def complete(self, instruction, text):
+            data = json.loads(text)
+            raw = json.dumps({k: v.replace("Receita líquida", "Nettoinntekt")
+                              .replace("Custos", "Kostnader").replace("Resultados", "Resultater")
+                              for k, v in data.items()})
+            if envelope == "plain":
+                return raw
+            if envelope == "bom":
+                return "\ufeff" + raw
+            return "\x60" * 3 + ("" if envelope == "bare" else envelope) + "\n" + raw + "\n" + "\x60" * 3
+
+    trace = {}
+    translated = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", ORIGINAL, trace))
+    assert financial_row_signature(translated) == financial_row_signature(ORIGINAL)
+    assert "Nettoinntekt" in translated and "Kostnader" in translated
+    assert trace["table_rows_preserved"] == 3
+    assert trace["table_json_envelope"] == ("plain" if envelope in ("plain", "bom") else "fenced")
+    assert "table_fallbacks" not in trace
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("prefix", "invalid_json"), ("suffix", "json_extra_data"),
+    ("unclosed", "invalid_json_fence"), ("duplicate", "duplicate_json_key"),
+    ("nonfinite", "invalid_json"), ("extra", "key_mismatch"),
+    ("missing", "key_mismatch"), ("numeric", "row_values"),
+    ("newline", "row_line_break"),
+])
+def test_table_json_envelope_does_not_bypass_row_checks(mutation, reason):
+    from bemobi_financial_rows import translate_financial_rows
+    import re
+
+    class Provider:
+        async def complete(self, instruction, text):
+            data = json.loads(text)
+            # Test one intact row, independent of the bounded batch retry.
+            key = next(iter(data))
+            raw = json.dumps(data)
+            fence = "\x60" * 3
+            if mutation == "prefix":
+                return "Forklaring: " + raw
+            if mutation == "suffix":
+                return raw + " Forklaring"
+            if mutation == "unclosed":
+                return fence + "json\n" + raw
+            if mutation == "duplicate":
+                return raw[:-1] + ", " + json.dumps(key) + ': "Duplikat"}'
+            if mutation == "nonfinite":
+                return '{"segment_0":NaN}'
+            if mutation == "extra":
+                data["unexpected"] = "Uventet"
+            elif mutation == "missing":
+                del data[key]
+            elif mutation == "numeric":
+                data[key] += " 999"
+            elif mutation == "newline":
+                data[key] += "\u2028Ny rad"
+            return fence + "json\n" + json.dumps(data) + "\n" + fence
+
+    from bemobi_financial_rows import Segment
+    trace = {}
+    result = asyncio.run(translate_financial_rows(
+        Provider(), [Segment("Custos", "  123,45  456,78", True)],
+        validate=validate_preserved_values, values=lambda value: re.findall(r"\d+", value),
+        trace=trace,
+    ))
+    assert result is None
+    assert trace["table_batch_rejection"] == reason
