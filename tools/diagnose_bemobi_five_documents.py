@@ -320,12 +320,13 @@ def collect(folder):
 
 
 def r2_download_env(environ):
-    # Same explicit credential separation as the verified #1107 recovery.
+    # Prefer a dedicated R2 read credential; otherwise retain the existing
+    # read-only credential supplied by this workflow. Never use a write token.
     child = dict(environ)
-    token = child.pop("CLOUDFLARE_R2_API_TOKEN", "")
+    token = child.pop("CLOUDFLARE_R2_READ_TOKEN", "").strip() or child.get("CLOUDFLARE_API_TOKEN", "").strip()
     child.pop("CLOUDFLARE_READ_TOKEN", None)
-    if not token.strip():
-        raise ValueError("Mangler etablert R2-tilgang")
+    if not token:
+        raise ValueError("Mangler R2-lesetilgang")
     child["CLOUDFLARE_API_TOKEN"] = token
     return child
 
