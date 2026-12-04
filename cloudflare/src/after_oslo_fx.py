@@ -328,16 +328,20 @@ async def run_fx_close_capture(database: Any, *, now: datetime, enabled: bool, a
     repository = D1WriteRepository(database)
     if capture_window(now) is None:
         return {"status": "skipped", "reason": "outside_reference_window"}
-    result = await capture_fx_close_reference(
-        repository, now=now, enabled=enabled, license_approved=approved, api_key=api_key,
-    )
-    # The last reference-window attempt also tries a strictly time-validated
-    # quote already saved by the ordinary FX poller. Never synthesize a close.
-    if (enabled and approved and result.get("status") != "ok"
-            and now >= capture_window(now) + timedelta(minutes=18)):
-        recovery = await recover_fx_close_reference(repository, now=now)
-        if recovery.get("status") == "ok":
-            result = {**recovery, "capture_fallback_reason": result.get("reason")}
+    try:
+        result = await capture_fx_close_reference(
+            repository, now=now, enabled=enabled, license_approved=approved, api_key=api_key,
+        )
+        # The last reference-window attempt also tries a strictly time-validated
+        # quote already saved by the ordinary FX poller. Never synthesize a close.
+        if (enabled and approved and result.get("status") != "ok"
+                and now >= capture_window(now) + timedelta(minutes=18)):
+            recovery = await recover_fx_close_reference(repository, now=now)
+            if recovery.get("status") == "ok":
+                result = {**recovery, "capture_fallback_reason": result.get("reason")}
+    except Exception as exc:
+        # Record the failure without provider bodies, URLs or credentials.
+        result = {"status": "error", "reason": "capture_exception", "error_type": type(exc).__name__}
     # Preserve individual attempts for the session, including rejected provider
     # timestamps. The existing last-result key remains backward compatible.
     attempt_key = "brlnok_oslo_capture_attempt:" + capture_window(now).astimezone(ZoneInfo("Europe/Oslo")).date().isoformat() + ":" + iso(now)

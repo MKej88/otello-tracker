@@ -202,9 +202,9 @@ class Default(WorkerEntrypoint):
                         approved=str(getattr(bindings, "EXR_DATA_LICENSE_APPROVED", "false")).lower() == "true",
                         api_key=getattr(bindings, "EXCHANGERATE_DEV_API_KEY", None),
                     )
-                except Exception:
-                    # FX capture cannot disrupt the existing Bemobi reference.
-                    pass
+                except Exception as exc:
+                    # Keep Bemobi independent; never silently lose FX capture failures.
+                    print("Oslo close FX capture failed: " + now.isoformat() + " " + type(exc).__name__)
         if cron in AFTER_OSLO_CLOSE_CRONS:
             return await run_after_oslo_close_refresh(
                 bindings.DB,

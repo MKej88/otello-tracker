@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from oslo_calendar import closing_auction, is_oslo_bors_trading_day
+from diagnose_oslo_close_fx import latest_close
 
 OSLO = ZoneInfo("Europe/Oslo")
 
@@ -24,7 +25,8 @@ def should_verify(now: datetime) -> bool:
     if not is_oslo_bors_trading_day(local.date()):
         return False
     delta = now - closing_auction(local.date())
-    return timedelta(minutes=38) <= delta <= timedelta(minutes=75)
+    # A delayed scheduled check must still verify the completed session.
+    return delta >= timedelta(minutes=38)
 
 
 def evaluate(payload: dict, *, require_fx: bool = True) -> list[str]:
@@ -80,7 +82,7 @@ def main() -> int:
         return 1
 
     issues = evaluate(response, require_fx=not args.no_fx)
-    if response.get("oslo_close_at") != closing_auction(now.astimezone(OSLO).date()).astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"):
+    if response.get("oslo_close_at") != latest_close(now).astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"):
         issues.append("session:wrong_close_date")
     if issues:
         print("FAILURE: " + ", ".join(issues))
