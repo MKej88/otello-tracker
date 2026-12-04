@@ -15,11 +15,23 @@ RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
 BRAZIL = {"tools/diagnose_brazil_sources.py"}
 BRAZIL_TEST = {"backend/tests/test_brazil_source_diagnostic.py"}
+SOURCE_STATUS = {"tools/diagnose_bemobi_source_status.py"}
+SOURCE_STATUS_SCOPE = SOURCE_STATUS | COMMON | {
+    "backend/tests/test_select_bemobi_diagnostics.py",
+    "tools/production_deploy_scope.py",
+    "backend/tests/test_production_deploy_gate.py",
+}
+
+
+def select_source_status(event: str, choice: str = "", changed: set[str] | None = None) -> bool:
+    if event == "workflow_dispatch":
+        return choice in {"kildestatus", "alle"}
+    return event in {"push", "pull_request"} and (changed is None or bool(changed & SOURCE_STATUS))
 
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "kildestatus", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
             "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
@@ -31,6 +43,8 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    if changed and changed & SOURCE_STATUS and changed <= SOURCE_STATUS_SCOPE:
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     brazil = bool(changed and changed & (BRAZIL | (BRAZIL_TEST if pr else set())))
     # A scoped Brazil change must not rerun unrelated live diagnostics solely
     # because its route is introduced or updated in the shared workflow.
@@ -83,7 +97,9 @@ def main() -> None:
         changed = changed_paths(event, os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", ""))
         if changed is None:
             print("::warning::Endringsgrunnlaget er utilgjengelig; kjører alle relevante lesekontroller.")
-    results = select(event, os.environ.get("MANUAL_CHOICE", ""), changed)
+    choice = os.environ.get("MANUAL_CHOICE", "")
+    results = select(event, choice, changed)
+    results["source_status"] = select_source_status(event, choice, changed)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in results.items():
             output.write(f"{key}={str(value).lower()}\n")
