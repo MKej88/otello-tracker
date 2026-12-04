@@ -75,6 +75,32 @@ class TranslationUtilitiesTest(unittest.TestCase):
         self.assertIn("12,4%", missing)
         self.assertIn("09/09/2026", missing)
 
+    def test_value_safe_initial_chunks_repair_currency_date_and_percent_boundaries(self):
+        from bemobi_document_translation import _legacy_stable_chunks, _ordered_normalized_values
+        for value in ("R$ 123,45", "12,5 %", "09/09/2026", "123.456,78"):
+            text = "A companhia tem " + value + " e informa aos acionistas."
+            limit = len("A companhia tem ") + len(value)//2
+            legacy = _legacy_stable_chunks(text, limit)
+            self.assertNotEqual(_ordered_normalized_values(text),
+                _ordered_normalized_values("\n\n".join(chunk for _, chunk in legacy)))
+            chunks = stable_chunks(text, limit)
+            self.assertTrue(all(len(chunk) <= limit for _, chunk in chunks))
+            self.assertEqual(_ordered_normalized_values(text),
+                _ordered_normalized_values("\n\n".join(chunk for _, chunk in chunks)))
+            self.assertEqual("".join(text.split()), "".join("".join(chunk.split()) for _, chunk in chunks))
+
+    def test_value_safe_chunks_do_not_change_existing_valid_checkpoints(self):
+        from bemobi_document_translation import _legacy_stable_chunks
+        text = "Receita 123,45\n\nMargem 12,5 %\n\nTexto da companhia."
+        self.assertEqual(stable_chunks(text, 20), _legacy_stable_chunks(text, 20))
+
+    def test_indivisible_value_cannot_be_silently_repaired(self):
+        from bemobi_document_translation import _value_safe_chunks, _ordered_normalized_values
+        text = "R$ 123456789012345678901234567890"
+        self.assertIsNone(_value_safe_chunks(text, 12))
+        self.assertNotEqual(_ordered_normalized_values(text),
+            _ordered_normalized_values("\n\n".join(chunk for _, chunk in stable_chunks(text, 12))))
+
     def test_stable_chunks_keep_order_without_loss(self) -> None:
         text = "Første avsnitt.\n\nAndre avsnitt.\n\nTredje avsnitt."
         chunks = stable_chunks(text, limit=25)
