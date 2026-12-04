@@ -19,6 +19,7 @@ OFFLINE = frozenset({
     "backend/tests/test_production_monitor.py",
     "tools/diagnose_bemobi_five_documents.py",
     "tools/diagnose_brazil_sources.py",
+    "tools/diagnose_bemobi_source_status.py",
     "backend/tests/test_brazil_source_diagnostic.py",
     "tools/select_bemobi_diagnostics.py",
     "backend/tests/test_select_bemobi_diagnostics.py",
