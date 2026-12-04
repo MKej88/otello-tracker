@@ -13,7 +13,7 @@ import re
 from bemobi_document_translation import (
     DEFAULT_WORKERS_AI_MODEL, WorkersAIProvider, WorkersAIError,
     _VALUE_RE, _protected_value_input, _restore_protected_values,
-    _split_for_value_recovery, _translate_protected_values,
+    _split_for_value_recovery, _translate_protected_values, _translate_immutable_value_rows,
     extract_pdf_text, stable_chunks, validate_preserved_values,
 )
 from bemobi_translation_mirror import read_translation_mirror
@@ -81,7 +81,34 @@ async def replay_one(provider, leaf):
 
 
 
+async def replay_immutable_one(provider, leaf):
+    """Exercise the real immutable-row path, without persisting source or output."""
+    trace = {}
+    calls = 0
+
+    class Observed:
+        async def complete(self, instruction, text):
+            nonlocal calls
+            if calls:
+                raise RuntimeError("Replay call budget exhausted")
+            calls += 1
+            return await provider.complete(instruction, text)
+
+    translated = await _translate_immutable_value_rows(Observed(), leaf, trace)
+    return {"replay": "immutable_row_result", "accepted": translated is not None,
+            "calls": calls, "numeric_rows": sum(bool(_VALUE_RE.search(line)) for line in leaf.splitlines()),
+            "immutable_row_rejection": trace.get("immutable_row_rejection")}
+
+
 PREFIX = "bemobi_value_replay_native_v1:"
+IMMUTABLE_PREFIX = "bemobi_value_replay_immutable_v2:"
+IMMUTABLE_EXPIRES = datetime(2026, 12, 7, tzinfo=timezone.utc)
+IMMUTABLE_REJECTIONS = frozenset({
+    "source_ineligible", "segment_limit", "payload_limit", "response_shape",
+    "invalid_json", "key_mismatch", "fragment_type", "fragment_content",
+    "row_values_mismatch", "ordered_values_mismatch", "financial_signature_mismatch",
+    "missing_values", "parent_table_signature_mismatch",
+})
 # A temporary diagnostic, not permanent work on every refresh.
 EXPIRES = datetime(2026, 12, 4, tzinfo=timezone.utc)
 EXPECTED_DATES = {292: "2026-08-12", 287: "2026-08-12", 7536: "2026-11-12"}
@@ -107,12 +134,12 @@ UPDATE runtime_state SET value=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
 WHERE key=? AND value=?
 """
 REPLAY_STATUSES = {"claimed", "model_response", "no_response", "source_shape_mismatch",
-                   "source_unavailable", "ai_unavailable", "unavailable"}
+                   "source_unavailable", "ai_unavailable", "unavailable", "immutable_row_result"}
 AI_CATEGORIES = {"timeout", "quota", "capacity", "account_access", "model_unavailable",
                  "request_too_large", "invalid_request", "provider_error", "binding_error",
                  "invalid_response", "truncated", "empty_response", "probe_validation", "unknown"}
 COUNTERS = ("markers_expected","markers_observed","markers_missing","markers_extra",
-            "unmasked_values","restored_missing_values")
+            "unmasked_values","restored_missing_values", "calls", "numeric_rows")
 FLAGS = ("accepted","marker_order_equal","marker_rows_equal","corrupted_marker_fragment",
          "restoration_possible","restored_values_equal","identity_roundtrip")
 
@@ -128,6 +155,9 @@ def safe_replay_result(value):
     for key in FLAGS:
         if type(value.get(key)) is bool:
             result[key] = value[key]
+    rejection = value.get("immutable_row_rejection")
+    if isinstance(rejection, str) and rejection in IMMUTABLE_REJECTIONS:
+        result["immutable_row_rejection"] = rejection
     if value.get("category") in AI_CATEGORIES:
         result["category"] = value["category"]
     if type(value.get("http")) is int and 400 <= value["http"] <= 599:
@@ -135,12 +165,14 @@ def safe_replay_result(value):
     return result
 
 
-async def run_native_value_replay(repository, bucket, provider, *, now=None):
-    """At most one replay per queue invocation, and one per fixed document ever."""
+async def run_native_value_replay(repository, bucket, provider, *, now=None, immutable=False):
+    """At most one replay per queue invocation, and one per fixed document per diagnostic."""
+    prefix = IMMUTABLE_PREFIX if immutable else PREFIX
+    expires = IMMUTABLE_EXPIRES if immutable else EXPIRES
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
-            or (now or datetime.now(timezone.utc)) >= EXPIRES):
+            or (now or datetime.now(timezone.utc)) >= expires):
         return None
-    rows = await repository.all(SELECT_SQL, (PREFIX,))
+    rows = await repository.all(SELECT_SQL, (prefix,))
     for row in rows:
         document_id = row.get("document_id")
         if document_id not in REPLAY_PARTS or row.get("delivery") != EXPECTED_DATES[document_id]:
@@ -149,7 +181,7 @@ async def run_native_value_replay(repository, bucket, provider, *, now=None):
         match = re.search(r"verdikontroll feilet \((\d{1,6}) mangler\)", error or "")
         if not match or int(match[1]) != EXPECTED_MISSING[document_id]:
             continue
-        key = PREFIX + str(document_id)
+        key = prefix + str(document_id)
         claim = json.dumps({"replay": "claimed"}, sort_keys=True)
         claimed = await repository.run(CLAIM_SQL, (key, claim))
         meta = getattr(claimed, "meta", None)
@@ -164,8 +196,9 @@ async def run_native_value_replay(repository, bucket, provider, *, now=None):
                 masked, values = _protected_value_input(leaf)
                 if ((len(leaf), len(values)) == EXPECTED_LEAF[document_id]
                         and _restore_protected_values(masked, values) == leaf):
-                    # Existing native binding; one masked call with the real prompt.
-                    result = await asyncio.wait_for(replay_one(provider, leaf), timeout=30)
+                    # Existing native binding, one call at most; no publication.
+                    replay = replay_immutable_one if immutable else replay_one
+                    result = await asyncio.wait_for(replay(provider, leaf), timeout=30)
         except WorkersAIError as exc:
             result = {"replay": "ai_unavailable", "category": exc.category, "http": exc.http}
         except TimeoutError:

@@ -330,3 +330,20 @@ def test_immutable_diagnostics_allowlist_and_r2_credential_isolation():
     }
     with pytest.raises(ValueError):
         r2_download_env({})
+
+
+def test_collect_immutable_replay_uses_separate_keys_and_redacts(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_immutable_replay
+    from bemobi_native_value_replay import IMMUTABLE_PREFIX
+    keys = []
+    def query(sql, params):
+        keys.append(params[0])
+        return {"results": [{"value": json.dumps({"replay": "immutable_row_result",
+            "accepted": False, "calls": 1, "immutable_row_rejection": "invalid_json",
+            "raw_response": "private"})}]}
+    collect_immutable_replay(query)
+    assert keys == [IMMUTABLE_PREFIX + str(i) for i in (292, 287, 7536)]
+    out = capsys.readouterr().out
+    assert '"immutable_replay"' in out and '"invalid_json"' in out
+    assert "private" not in out

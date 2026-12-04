@@ -1221,12 +1221,14 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     queue = await translation_queue_health(repository)
     native_replay = None
-    # Prioritize ordinary translation work; never claim extra diagnostic work
-    # after a failed AI probe or a failed regular document in this invocation.
-    if isinstance(provider, WorkersAIProvider) and probe and probe["status"] == "ok" and not result["failed"]:
+    # Prioritize ordinary translation work; never claim diagnostics after a
+    # failed probe or a failed ordinary document. The temporary immutable replay
+    # also permits an idle queue (no probe needed for a single bounded call).
+    if (isinstance(provider, WorkersAIProvider) and not result["failed"]
+            and (probe is None or probe["status"] == "ok")):
         try:
             from bemobi_native_value_replay import run_native_value_replay
-            native_replay = await run_native_value_replay(repository, bucket, provider)
+            native_replay = await run_native_value_replay(repository, bucket, provider, immutable=True)
         except Exception:
             native_replay = {"replay": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
