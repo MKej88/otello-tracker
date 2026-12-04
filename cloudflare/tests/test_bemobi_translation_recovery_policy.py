@@ -1,10 +1,9 @@
+import asyncio
 import json
 import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-
-import pytest
 
 from bemobi_document_translation import DEFAULT_WORKERS_AI_MODEL, WorkersAIProvider
 from bemobi_translation_recovery import requeue_one_verified_failure
@@ -39,36 +38,39 @@ class Repository:
         return SimpleNamespace(meta=SimpleNamespace(changes=cursor.rowcount))
 
 
-@pytest.mark.asyncio
-async def test_recovery_once_and_no_parallel_retry():
-    repo = Repository()
-    repo.add(1)
-    repo.add(2)
-    provider = WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
-    with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
-        first = await requeue_one_verified_failure(repo,None,provider)
-        assert first["status"]=="requeued"
-        assert await requeue_one_verified_failure(repo,None,provider) is None
-        doc=first["document_id"]
-        row=repo.db.execute("SELECT * FROM source_documents WHERE id=?",(doc,)).fetchone()
-        assert row["translation_status"]=="PENDING" and row["translation_attempts"]==2
-        assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["previous_attempts"]==3
-        repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
-                        "translation_processed_at='2026-12-03T00:00:00Z',translation_error="
-                        "'verdikontroll feilet (1 mangler)' WHERE id=?",(doc,))
-        second=await requeue_one_verified_failure(repo,None,provider)
-        assert second["document_id"]!=doc
+def test_recovery_once_and_no_parallel_retry():
+    async def scenario():
+        repo = Repository()
+        repo.add(1)
+        repo.add(2)
+        provider = WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+            first = await requeue_one_verified_failure(repo,None,provider)
+            assert first["status"]=="requeued"
+            assert await requeue_one_verified_failure(repo,None,provider) is None
+            doc=first["document_id"]
+            row=repo.db.execute("SELECT * FROM source_documents WHERE id=?",(doc,)).fetchone()
+            assert row["translation_status"]=="PENDING" and row["translation_attempts"]==2
+            assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["previous_attempts"]==3
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                            "translation_processed_at='2026-12-03T00:00:00Z',translation_error="
+                            "'verdikontroll feilet (1 mangler)' WHERE id=?",(doc,))
+            second=await requeue_one_verified_failure(repo,None,provider)
+            assert second["document_id"]!=doc
+    asyncio.run(scenario())
 
 
-@pytest.mark.asyncio
-async def test_never_reset_unverified_newer_or_superseded():
-    repo=Repository()
-    repo.add(1,latest=False)
-    repo.add(2,processed="2026-12-05T00:00:00Z")
-    repo.add(3,error="download:HTTP 404")
-    repo.add(4)
-    provider=WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
-    with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value=None)) as verify:
-        assert await requeue_one_verified_failure(repo,None,provider)=={"status":"no_verified_candidate"}
-        assert verify.await_count==1
-    assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE translation_status='FAILED'").fetchone()[0]==4
+def test_never_reset_unverified_newer_or_superseded():
+    async def scenario():
+        repo=Repository()
+        repo.add(1,latest=False)
+        repo.add(2,processed="2026-12-05T00:00:00Z")
+        repo.add(3,error="download:HTTP 404")
+        repo.add(4)
+        provider=WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value=None)) as verify:
+            assert await requeue_one_verified_failure(repo,None,provider)=={"status":"no_verified_candidate"}
+            assert verify.await_count==1
+        assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE translation_status='FAILED'").fetchone()[0]==4
+    asyncio.run(scenario())
+
