@@ -34,9 +34,9 @@ class LiveProbeTests(unittest.TestCase):
 
     def test_cron_drift_is_not_reported_as_healthy(self):
         value = schedule_summary({"schedules": [{"cron": "*/30 * * * *"}]},
-                                 ["*/30 * * * *", "37-43 14,15 * * 1-5"])
+                                 ["*/30 * * * *", "37-43 14,15 * * mon-fri"])
         self.assertEqual(value["status"], "mismatch")
-        self.assertEqual(value["missing"], ["37-43 14,15 * * 1-5"])
+        self.assertEqual(value["missing"], ["37-43 14,15 * * mon-fri"])
         with self.assertRaises(ValueError):
             schedule_summary({}, ["*/30 * * * *"])
 

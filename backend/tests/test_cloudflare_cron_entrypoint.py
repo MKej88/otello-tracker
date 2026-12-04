@@ -89,13 +89,13 @@ def _run_handler(cron: str, *, fallback_env: bool = False, watchdog_due: bool = 
             run_watchdog=AsyncMock(side_effect=watchdog),
         ),
         "bemobi_after_oslo": types.SimpleNamespace(
-            REFERENCE_CRONS=("37-43 14,15 * * 1-5", "17-23 11,12 * * 1-5"),
+            REFERENCE_CRONS=("37-43 14,15 * * mon-fri", "17-23 11,12 * * mon-fri"),
             run_reference_capture=AsyncMock(side_effect=reference),
         ),
         "scheduled": types.SimpleNamespace(
             run_scheduled=AsyncMock(side_effect=fast),
             run_after_oslo_close_refresh=AsyncMock(side_effect=postclose),
-            AFTER_OSLO_CLOSE_CRONS=("47,55 14,15 * * 1-5", "27,35 11,12 * * 1-5"),
+            AFTER_OSLO_CLOSE_CRONS=("47,55 14,15 * * mon-fri", "27,35 11,12 * * mon-fri"),
         ),
         "nightly_trigger": types.SimpleNamespace(
             FULL_REFRESH_CRON="35 3 * * *",
@@ -137,14 +137,14 @@ def test_unknown_cron_does_not_start_nightly_workflow() -> None:
 
 
 def test_reference_cron_runs_only_bounded_capture() -> None:
-    result, events, nightly, _ = _run_handler("37-43 14,15 * * 1-5", fallback_env=True)
+    result, events, nightly, _ = _run_handler("37-43 14,15 * * mon-fri", fallback_env=True)
     assert result["status"] == "ok"
     assert events == ["reference"]
     nightly.assert_not_awaited()
 
 
 def test_post_close_cron_runs_independent_refresh_without_nightly() -> None:
-    result, events, nightly, _ = _run_handler("47,55 14,15 * * 1-5")
+    result, events, nightly, _ = _run_handler("47,55 14,15 * * mon-fri")
     assert result["status"] == "SUCCESS"
     assert events == ["postclose"]
     nightly.assert_not_awaited()
@@ -162,3 +162,23 @@ def test_watchdog_failure_does_not_block_fast_refresh() -> None:
     )
     assert events == ["watchdog", "fast", "nightly"]
     assert result["nightly_trigger"]["status"] == "STARTED"
+
+
+def test_cloudflare_close_schedules_use_named_weekdays_and_match_dispatch() -> None:
+    import json
+
+    config = json.loads((ROOT / "cloudflare" / "wrangler.jsonc").read_text(encoding="utf-8"))
+    expected = {
+        "37-43 14,15 * * mon-fri", "17-23 11,12 * * mon-fri",
+        "47,55 14,15 * * mon-fri", "27,35 11,12 * * mon-fri",
+    }
+    assert set(config["triggers"]["crons"]) == expected | {"*/30 * * * *", "35 3 * * *"}
+    actual = set()
+    for file, name in (("bemobi_after_oslo.py", "REFERENCE_CRONS"),
+                       ("scheduled.py", "AFTER_OSLO_CLOSE_CRONS")):
+        tree = ast.parse((ROOT / "cloudflare" / "src" / file).read_text(encoding="utf-8"))
+        assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == name
+                                  for target in node.targets))
+        actual.update(ast.literal_eval(assignment.value))
+    assert actual == expected

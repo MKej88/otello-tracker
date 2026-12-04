@@ -23,7 +23,8 @@ except ImportError:
 
 OSLO_TZ = ZoneInfo("Europe/Oslo")
 B3_TZ = ZoneInfo("America/Sao_Paulo")
-REFERENCE_CRONS = ("37-43 14,15 * * 1-5", "17-23 11,12 * * 1-5")
+# Cloudflare weekdays use 1=Sunday, unlike GitHub Actions. Use names.
+REFERENCE_CRONS = ("37-43 14,15 * * mon-fri", "17-23 11,12 * * mon-fri")
 REFERENCE_DELAY = timedelta(minutes=15)
 REFERENCE_TOLERANCE = timedelta(minutes=3)
 STATE_PREFIX = "bemobi_oslo_reference_v1:"
