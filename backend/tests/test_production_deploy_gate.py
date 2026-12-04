@@ -165,6 +165,7 @@ def test_scope_checks_live_ancestor_not_only_last_commit(tmp_path, monkeypatch) 
         "backend/tests/test_cloudflare_diagnostics_workflow.py",
         "backend/tests/test_production_monitor.py",
         "tools/diagnose_brazil_sources.py",
+        "tools/diagnose_bemobi_source_status.py",
         "backend/tests/test_brazil_source_diagnostic.py",
         "tools/select_bemobi_diagnostics.py",
         "backend/tests/test_select_bemobi_diagnostics.py",
