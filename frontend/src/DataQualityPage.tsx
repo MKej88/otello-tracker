@@ -117,7 +117,7 @@ type SourceStatus = {
   policy?: string;
 };
 
-type QualityState = "OK" | "DEGRADED" | "ERROR" | "WAITING" | "UNKNOWN";
+type QualityState = "OK" | "DEGRADED" | "ERROR" | "WAITING" | "UNKNOWN" | "NOT_REQUIRED";
 type PipelineState = "OK" | "KJØRER" | "FEIL" | "VENTER" | "IKKE AKTUELL";
 
 type Issue = {
@@ -161,6 +161,7 @@ function normalizeStatus(input?: string | null): QualityState {
   if (["PARTIAL", "DEGRADED", "ESTIMATED", "REVIEW_REQUIRED"].includes(value)) return "DEGRADED";
   if (["FAILED", "ERROR", "DOWN"].includes(value)) return "ERROR";
   if (["RUNNING", "WAITING"].includes(value)) return "WAITING";
+  if (value === "NOT_REQUIRED") return "NOT_REQUIRED";
   return "UNKNOWN";
 }
 
@@ -172,6 +173,7 @@ function statusLabel(input?: string | null) {
     ERROR: "FEIL",
     WAITING: "VENTER",
     UNKNOWN: "UKJENT",
+    NOT_REQUIRED: "RESERVE – IKKE I BRUK",
   };
   return labels[state];
 }
@@ -181,7 +183,7 @@ function statusClass(input?: string | null) {
 }
 
 function statusRank(state: QualityState) {
-  return { OK: 0, WAITING: 1, UNKNOWN: 2, DEGRADED: 3, ERROR: 4 }[state];
+  return { OK: 0, NOT_REQUIRED: 0, WAITING: 1, UNKNOWN: 2, DEGRADED: 3, ERROR: 4 }[state];
 }
 
 function worstStatus(values: Array<string | null | undefined>): QualityState {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 
@@ -254,13 +255,67 @@ def _operational_display_status(
     return status, detail
 
 
+def _timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+    except ValueError:
+        return None
+
+
+def _life360_reserve_status(values: dict[str, Any], primary: dict[str, Any], *, now: datetime | None = None) -> tuple[str, str] | None:
+    """Classify only an unchecked reserve with positive, recent provenance."""
+    # A recorded status (including UNKNOWN, DOWN or DEGRADED) must not be hidden.
+    if values.get("code") != "LIFE360_IR_LSEG" or values.get("status") or values.get("checked_at") or values.get("error_message"):
+        return None
+    now = now or datetime.now(UTC)
+    try:
+        price_date = date.fromisoformat(str(primary.get("lif_date") or ""))
+    except ValueError:
+        return None
+    if not 0 <= (now.date() - price_date).days <= 7:
+        return None
+    if primary.get("lif_source") == "LIFE360_IR_LSEG":
+        return ("DEGRADED", "Siste lagrede LIF-sluttkurs kommer fra reservekilden. Reservens nåværende tilgjengelighet er ikke kontrollert.")
+    if str(primary.get("status") or "").upper() != "OK":
+        return None
+    checked = _timestamp(primary.get("checked_at"))
+    if checked is None or not timedelta(0) <= now - checked <= timedelta(hours=36):
+        return None
+    try:
+        metadata = json.loads(str(primary.get("metadata_json") or "{}"))
+        result = metadata.get("result") if isinstance(metadata, dict) else None
+        if not isinstance(result, dict):
+            return None
+        series = result.get("series")
+        lif = series.get("LIF") if isinstance(series, dict) else None
+    except (TypeError, ValueError):
+        return None
+    if (result.get("status") != "ok" or not isinstance(lif, dict)
+            or lif.get("status") != "ok"):
+        return None
+    if (result.get("fallback_used") is not False or result.get("provider") != "Yahoo Finance"
+            or primary.get("lif_source") != "YAHOO_FINANCE"):
+        return None
+    # A reserve document fetched after the last verified primary check may
+    # signal a subsequent fallback attempt; do not declare it inactive.
+    reserve_fetched = _timestamp(values.get("fetched_at"))
+    if values.get("fetched_at") and (reserve_fetched is None or reserve_fetched > checked):
+        return None
+    return ("NOT_REQUIRED", "Reserve – ikke i bruk. Siste kildekontroll og LIF-sluttkurs er bekreftet fra Yahoo Finance. Reservens tilgjengelighet er ikke kontrollert.")
+
+
 async def _operational_source_items(repository) -> list[dict[str, Any]]:
     source_codes = tuple(source.source_code for source in _OPERATIONAL_SOURCE_DEFINITIONS)
     placeholders = ",".join("?" for _ in source_codes)
     rows = await repository.all(
         f"""
         SELECT s.code, s.base_url, sh.checked_at, sh.status, sh.error_message,
-               sd.fetched_at, sd.published_at
+               CASE WHEN s.code = 'YAHOO_FINANCE' THEN sh.metadata_json END AS metadata_json,
+               sd.fetched_at, sd.published_at,
+               lif.lif_source, lif.lif_date
         FROM sources s
         LEFT JOIN source_health sh ON sh.id = (
             SELECT id FROM source_health WHERE source_id = s.id
@@ -270,6 +325,15 @@ async def _operational_source_items(repository) -> list[dict[str, Any]]:
             SELECT id FROM source_documents WHERE source_id = s.id
             ORDER BY fetched_at DESC, id DESC LIMIT 1
         )
+        LEFT JOIN (
+            SELECT ps.code AS lif_source, mp.trading_date AS lif_date
+            FROM market_prices mp
+            JOIN instruments i ON i.id = mp.instrument_id
+            JOIN sources ps ON ps.id = mp.source_id
+            WHERE i.symbol = 'LIF' AND mp.currency = 'USD' AND mp.price_type = 'CLOSE'
+            ORDER BY mp.trading_date DESC, mp.observed_at DESC, mp.id DESC
+            LIMIT 1
+        ) lif ON s.code IN ('YAHOO_FINANCE', 'LIFE360_IR_LSEG')
         WHERE s.code IN ({placeholders})
         """,
         source_codes,
@@ -279,6 +343,10 @@ async def _operational_source_items(repository) -> list[dict[str, Any]]:
     for source in _OPERATIONAL_SOURCE_DEFINITIONS:
         values = values_by_code.get(source.source_code, {})
         status, detail = _operational_display_status(source, values)
+        if source.key == "life360_ir":
+            reserve = _life360_reserve_status(values, values_by_code.get("YAHOO_FINANCE", {}))
+            if reserve is not None:
+                status, detail = reserve
         items.append({
             "key": source.key,
             "label": source.label,
@@ -289,7 +357,8 @@ async def _operational_source_items(repository) -> list[dict[str, Any]]:
             "data_date": values.get("published_at"),
             "quality": None,
             "url": values.get("base_url"),
-            "uses_last_good": status in {"DEGRADED", "ERROR"} and values.get("fetched_at") is not None,
+            "uses_last_good": status in {"DEGRADED", "ERROR"} and values.get("fetched_at") is not None
+            and not (source.key == "life360_ir" and not values.get("status")),
             "detail": detail,
         })
     return items
