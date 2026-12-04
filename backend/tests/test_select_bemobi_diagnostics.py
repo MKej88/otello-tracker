@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from select_bemobi_diagnostics import changed_paths, select
+from select_bemobi_diagnostics import changed_paths, select, select_source_status
 
 
 @pytest.mark.parametrize(
@@ -19,6 +19,7 @@ from select_bemobi_diagnostics import changed_paths, select
         ("alle", (True, True, True, True, True)),
         ("oppgjor-jcp", (False, False, False, True, False)),
         ("brasil-kilder", (False, False, False, False, True)),
+        ("kildestatus", (False, False, False, False, False)),
     ],
 )
 def test_manual_choice(choice, expected):
@@ -96,3 +97,31 @@ def test_five_document_shared_workflow_change_is_scoped_and_read_only():
     assert "secrets.CLOUDFLARE_API_TOKEN" not in workflow
     assert workflow.count("CLOUDFLARE_R2_READ_TOKEN: ${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}") == 1
     assert "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}" in workflow
+
+
+def test_public_source_status_route_and_redaction():
+    from diagnose_bemobi_source_status import KEYS, summarize
+
+    scoped = {"tools/diagnose_bemobi_source_status.py", ".github/workflows/bemobi-diagnostics.yml",
+              "tools/select_bemobi_diagnostics.py", "backend/tests/test_select_bemobi_diagnostics.py",
+              "tools/production_deploy_scope.py", "backend/tests/test_production_deploy_gate.py"}
+    assert not any(select("push", changed=scoped).values())
+    assert not any(select("pull_request", changed=scoped).values())
+    assert select_source_status("push", changed=scoped)
+    assert select_source_status("workflow_dispatch", "kildestatus")
+    assert select_source_status("workflow_dispatch", "alle")
+    assert not select_source_status("workflow_dispatch", "fem-dokumenter")
+    assert select("pull_request", changed=scoped | {"tools/probe_bemobi_cvm_rad.py"})["rad"]
+    workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
+    job = workflow.split("\n  diagnose-source-status:", 1)[1]
+    assert "secrets." not in job and "environment:" not in job
+    assert "github.ref == 'refs/heads/main'" in job
+    items = [{"key": key, "status": "OK", "checked_at": "2026-12-04T07:00:00Z",
+              "url": "secret", "detail": "secret", "uses_last_good": False} for key in KEYS]
+    items[6].update(status="UNKNOWN", checked_at="secret", last_good_at="secret")
+    result = summarize({"overall_status": "UNKNOWN", "items": items, "secret": "secret"})
+    assert result["items"][6]["status"] == "UNKNOWN"
+    assert result["items"][6]["checked_at"] is None
+    assert "secret" not in str(result)
+    with pytest.raises(ValueError):
+        summarize({"items": items[:-1]})
