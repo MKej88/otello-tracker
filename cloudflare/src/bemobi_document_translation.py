@@ -362,27 +362,49 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
     if len(payload) > 12_000:
         return reject("payload_limit")
 
+    class DuplicateJSONKey(ValueError):
+        pass
+
     def unique_pairs(pairs):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError("Duplikat i radoversettelse")
+                raise DuplicateJSONKey("Duplikat i radoversettelse")
             result[key] = value
         return result
+
+    def reject_constant(_):
+        raise ValueError("Ugyldig JSON-konstant")
 
     raw = await provider.complete(
         "Oversett tekstfragmentene i JSON-objektet til norsk bokmål. "
         "Fragmentene følger originalens rekkefølge; tall og skilletegn mellom "
         "fragmentene settes tilbake automatisk. Behold nøyaktig de samme nøklene. "
         "Oversett hvert fragment uten å legge til tall, linjeskift, markører "
-        "eller nye opplysninger. Returner bare ett JSON-objekt.",
+        "eller nye opplysninger. Returner nøyaktig ett gyldig JSON-objekt med "
+        "strengverdier, doble anførselstegn rundt alle nøkler og verdier, og "
+        "korrekt JSON-escaping. Ingen Markdown, kodegjerder, kommentarer, "
+        "forklaring, etterfølgende komma eller tekst utenfor objektet.",
         payload,
     )
     if not isinstance(raw, str) or len(raw) > 16_000:
         return reject("response_shape")
+    # Only a complete envelope is permitted, as for the existing summary
+    # parser. Never extract a JSON substring or repair its internal syntax.
+    raw = raw.strip().removeprefix("\ufeff").strip()
+    fenced = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", raw,
+                         re.DOTALL | re.IGNORECASE)
+    if fenced:
+        raw = fenced.group(1).strip()
+    elif raw.startswith("```"):
+        return reject("invalid_json_fence")
     try:
-        output = json.loads(raw, object_pairs_hook=unique_pairs)
-    except (TypeError, ValueError):
+        output = json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+    except DuplicateJSONKey:
+        return reject("duplicate_json_key")
+    except json.JSONDecodeError as exc:
+        return reject("json_extra_data" if exc.msg == "Extra data" else "invalid_json")
+    except (TypeError, ValueError, RecursionError):
         return reject("invalid_json")
     if not isinstance(output, dict) or set(output) != set(inputs):
         return reject("key_mismatch")
@@ -411,6 +433,7 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
         return reject("missing_values")
     if trace is not None:
         trace.pop("immutable_row_rejection", None)
+        trace["immutable_json_envelope"] = "fenced" if fenced else "plain"
     return restored
 
 
