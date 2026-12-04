@@ -40,13 +40,15 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result[0][2:], ("inverse", Decimal("2")))
 
 
-    def test_pilot_is_limited_to_five_sessions_and_postclose_window(self):
+    def test_pilot_is_limited_to_ten_sessions_and_postclose_window(self):
         for day in (30,):
             self.assertEqual(pilot_date(datetime(2026,11,day,16,15,tzinfo=UTC)).isoformat(), "2026-11-30")
         for day in range(1,5):
             self.assertEqual(pilot_date(datetime(2026,12,day,16,15,tzinfo=UTC)).day, day)
+        for day in range(7,12):
+            self.assertEqual(pilot_date(datetime(2026,12,day,16,15,tzinfo=UTC)).day, day)
         for stamp in ("2026-11-27T16:15:00Z", "2026-11-30T15:15:00Z",
-                      "2026-12-04T18:30:00Z", "2026-12-07T16:15:00Z"):
+                      "2026-12-04T18:30:00Z", "2026-12-14T16:15:00Z"):
             self.assertIsNone(pilot_date(datetime.fromisoformat(stamp)))
 
     def test_close_comparison_requires_correct_session_and_matching_bar(self):

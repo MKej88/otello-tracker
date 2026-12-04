@@ -81,8 +81,8 @@ def schedule_summary(result, expected):
         cron = row.get("cron") if isinstance(row, dict) else None
         if not isinstance(cron, str) or not re.fullmatch(r"[A-Za-z0-9*?,/# -]{1,100}", cron):
             raise ValueError("invalid cron")
-        actual.add(" ".join(cron.split()))
-    expected = set(expected)
+        actual.add(" ".join(cron.lower().split()))
+    expected = {cron.lower() for cron in expected}
     return {"status": "ok" if actual == expected else "mismatch",
             "active": sorted(actual), "missing": sorted(expected-actual),
             "unexpected": sorted(actual-expected)}
@@ -122,6 +122,48 @@ def safe_post_close(row):
             if isinstance(steps, dict) and isinstance(steps.get(name), dict)
         },
     }
+
+
+def scheduled_history(token, account, worker, close):
+    """Best-effort bounded GraphQL read; never log raw API errors or credentials."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", worker):
+        raise ValueError("invalid worker name")
+    # Variables keep identifiers and timestamps out of the query syntax.
+    query = """query($account: string!, $worker: string!, $start: Time!, $end: Time!) {
+      viewer { accounts(filter: {accountTag: $account}) {
+        workersInvocationsScheduled(limit: 100, filter: {
+          scriptName: $worker, datetime_geq: $start, datetime_leq: $end
+        }) { cron datetime scheduledDatetime status }
+      } }
+    }"""
+    payload = {"query": query, "variables": {
+        "account": account, "worker": worker,
+        "start": iso(close-timedelta(minutes=10)),
+        "end": iso(min(close+timedelta(minutes=90), datetime.now(UTC))),
+    }}
+    req = Request(BASE + "/graphql", data=json.dumps(payload).encode(),
+                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with urlopen(req, timeout=20) as response:
+        body = response.read(262145)
+    if len(body) > 262144:
+        raise ValueError("GraphQL response too large")
+    data = json.loads(body)
+    if data.get("errors"):
+        raise RuntimeError("GraphQL query unavailable")
+    accounts = data["data"]["viewer"]["accounts"]
+    if len(accounts) != 1:
+        raise ValueError("account not uniquely resolved")
+    rows = accounts[0]["workersInvocationsScheduled"]
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError("invalid scheduled history")
+    return {"status": "ok", "events": [
+        {"cron": row["cron"] if isinstance(row.get("cron"), str)
+         and re.fullmatch(r"[A-Za-z0-9*?,/# -]{1,100}", row["cron"]) else None,
+         "invoked_at": safe_time(row.get("datetime")),
+         "scheduled_at": safe_time(row.get("scheduledDatetime")),
+         "outcome": safe_error_type(row.get("status"))}
+        for row in rows if isinstance(row, dict)
+    ]}
 
 
 def main():
@@ -172,6 +214,10 @@ def main():
 
     close = latest_close(datetime.now(UTC))
     day = close.astimezone(OSLO).date().isoformat()
+    try:
+        history = scheduled_history(token, account, worker, close)
+    except Exception as exc:
+        history = {"status": "unavailable", "error_type": type(exc).__name__}
     quotes = select(
         """SELECT fr.observed_at FROM fx_rates fr JOIN sources s ON s.id=fr.source_id
            WHERE s.code='EXCHANGERATE_DEV' AND fr.base_currency='BRL'
@@ -203,6 +249,7 @@ def main():
     print(json.dumps({
         "oslo_close": iso(close),
         "worker_schedules": schedules,
+        "worker_scheduled_history": history,
         "bemobi_reference_exists": bool(bemobi_ref),
         "bemobi_reference": safe_attempt(bemobi_ref[0]) if bemobi_ref else None,
         "post_close_refresh": safe_post_close(post_close[0]) if post_close else None,

@@ -488,10 +488,10 @@ def test_wrangler_config_keeps_fast_cron_and_adds_durable_full_refresh() -> None
     assert config["triggers"]["crons"] == [
         "*/30 * * * *",
         "35 3 * * *",
-        "37-43 14,15 * * 1-5",
-        "17-23 11,12 * * 1-5",
-        "47,55 14,15 * * 1-5",
-        "27,35 11,12 * * 1-5",
+        "37-43 14,15 * * mon-fri",
+        "17-23 11,12 * * mon-fri",
+        "47,55 14,15 * * mon-fri",
+        "27,35 11,12 * * mon-fri",
     ]
     assert "python_workers" in config["compatibility_flags"]
     assert "python_workflows" in config["compatibility_flags"]

@@ -17,7 +17,7 @@ PAIRS = ("BRLNOK", "NOKBRL", "USDNOK", "NOKUSD", "USDBRL")
 MAX_BYTES = 524288
 ONE_MINUTE = timedelta(minutes=1)
 PILOT_START = date(2026, 11, 30)
-PILOT_END = date(2026, 12, 4)
+PILOT_END = date(2026, 12, 11)
 OSLO = ZoneInfo("Europe/Oslo")
 
 
@@ -167,7 +167,7 @@ def report(provider, series, results, start, end):
 
 
 def pilot_date(now):
-    """Only five sessions; ignore early, stale or weekend scheduled runs."""
+    """Bounded ten-session pilot; ignore early, stale or weekend scheduled runs."""
     day = now.astimezone(OSLO).date()
     if not PILOT_START <= day <= PILOT_END or not is_oslo_bors_trading_day(day):
         return None
