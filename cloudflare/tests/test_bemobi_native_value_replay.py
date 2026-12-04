@@ -145,3 +145,79 @@ class ImmutableReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(safe_replay_result({"replay": "immutable_row_result",
             "accepted": True, "immutable_json_envelope": "fenced"}),
             {"replay": "immutable_row_result", "accepted": True, "immutable_json_envelope": "fenced"})
+
+
+class FragmentDetailTest(unittest.IsolatedAsyncioTestCase):
+    async def test_requeue_292_requires_verified_original_and_cas(self):
+        import sqlite3
+        from bemobi_native_value_replay import requeue_accepted_292, REQUEUE_SELECT_SQL, REQUEUE_UPDATE_SQL
+
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.executescript("""
+          CREATE TABLE sources(id INTEGER,code TEXT);
+          INSERT INTO sources VALUES(1,'CVM');
+          CREATE TABLE runtime_state(key TEXT,value TEXT);
+          CREATE TABLE source_documents(id INTEGER,source_id INTEGER,url TEXT,published_at TEXT,
+            document_type TEXT,translation_status TEXT,translation_attempts INTEGER,
+            translation_processed_at TEXT,translation_error TEXT,extraction_status TEXT,
+            summary_status TEXT,metadata_json TEXT);
+        """)
+        for doc in (292,287,7536):
+            db.execute("INSERT INTO source_documents VALUES(?,1,'verified','2026-08-12',"
+                "'CVM_IPE_METADATA','FAILED',3,'2026-12-03T23:31:00.000Z',"
+                "'value_validation:ValuePreservationError: verdikontroll feilet (2 mangler)',"
+                "'READY','FAILED','{\"is_latest_version\":1}')", (doc,))
+        class Repository:
+            async def all(self, sql, args):
+                assert sql == REQUEUE_SELECT_SQL
+                return [dict(row) for row in db.execute(sql, args).fetchall()]
+            async def run(self, sql, args):
+                assert sql == REQUEUE_UPDATE_SQL
+                return SimpleNamespace(meta=SimpleNamespace(changes=db.execute(sql, args).rowcount))
+        repo = Repository()
+        provider = WorkersAIProvider(object(), DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026,12,4,tzinfo=timezone.utc)
+        leaf = "Receita 123,45\nMargem 12,5 %"
+        with patch("bemobi_native_value_replay.read_translation_mirror", new=AsyncMock(return_value=b"pdf")) as read, \
+             patch("bemobi_native_value_replay.extract_pdf_text", return_value="text"), \
+             patch("bemobi_native_value_replay.replay_leaf", return_value=leaf), \
+             patch.dict("bemobi_native_value_replay.EXPECTED_LEAF", {292:(len(leaf),2)}):
+            self.assertIsNone(await requeue_accepted_292(repo, object(), provider, now=now))
+            read.assert_not_awaited()
+            db.execute("INSERT INTO runtime_state VALUES(?,?)", ("bemobi_value_replay_immutable_v3:292",
+                json.dumps({"replay":"immutable_row_result","accepted":True,"calls":1,
+                            "numeric_rows":12,"immutable_json_envelope":"plain"})))
+            read.side_effect = ValueError("invalid mirror")
+            self.assertIsNone(await requeue_accepted_292(repo, object(), provider, now=now))
+            read.side_effect = None
+            self.assertTrue(await requeue_accepted_292(repo, object(), provider, now=now))
+            rows = db.execute("SELECT id,translation_status,translation_attempts FROM source_documents ORDER BY id").fetchall()
+            self.assertEqual([tuple(row) for row in rows], [(287,"FAILED",3),(292,"PENDING",2),(7536,"FAILED",3)])
+            db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                       "translation_processed_at='2026-12-03T23:31:00.000Z',"
+                       "translation_error='verdikontroll feilet (2 mangler)' WHERE id=292")
+            self.assertIsNone(await requeue_accepted_292(repo, object(), provider, now=now))
+
+    async def test_v4_only_prior_fragment_failures_and_safe_reasons(self):
+        from bemobi_native_value_replay import FRAGMENT_PREFIX, FRAGMENT_SELECT_SQL
+        row = {"document_id":287,"url":"verified","delivery":"2026-08-12",
+               "error":"verdikontroll feilet (7 mangler)"}
+        repo = SimpleNamespace(all=AsyncMock(return_value=[row]),
+                               run=AsyncMock(return_value=SimpleNamespace(meta=SimpleNamespace(changes=1))))
+        provider = WorkersAIProvider(object(), DEFAULT_WORKERS_AI_MODEL)
+        leaf = "Receita 123,45\nMargem 12,5 %"
+        with patch("bemobi_native_value_replay.read_translation_mirror", new=AsyncMock(return_value=b"pdf")), \
+             patch("bemobi_native_value_replay.extract_pdf_text", return_value="text"), \
+             patch("bemobi_native_value_replay.replay_leaf", return_value=leaf), \
+             patch.dict("bemobi_native_value_replay.EXPECTED_LEAF", {287:(len(leaf),2)}), \
+             patch("bemobi_native_value_replay.replay_immutable_one", new=AsyncMock(return_value={
+                 "replay":"immutable_row_result","accepted":False,"calls":1,
+                 "immutable_row_rejection":"fragment_digit","raw_response":"private"})):
+            result = await run_native_value_replay(repo, object(), provider, fragment_detail=True,
+                now=datetime(2026,12,4,tzinfo=timezone.utc))
+            self.assertEqual(repo.all.await_args.args, (FRAGMENT_SELECT_SQL,(FRAGMENT_PREFIX,)))
+            self.assertEqual(repo.run.await_args_list[0].args[1][0], FRAGMENT_PREFIX+"287")
+            self.assertEqual(result["immutable_row_rejection"],"fragment_digit")
+            self.assertNotIn("private",json.dumps(result))

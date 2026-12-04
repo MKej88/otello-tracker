@@ -416,11 +416,17 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
         if not isinstance(value, str):
             return reject("fragment_type")
         value = value.strip()
-        if (not value or not value[0].isalpha() or not value[-1].isalpha()
-                or any(char.isdigit() for char in value)
-                or re.search(separators, value)
-                or "ZXQVALUE" in value.upper() or "QXZ" in value.upper()):
-            return reject("fragment_content")
+        # Same rejection predicate, with fixed reasons instead of raw text.
+        if not value:
+            return reject("fragment_empty")
+        if any(char.isdigit() for char in value):
+            return reject("fragment_digit")
+        if re.search(separators, value):
+            return reject("fragment_line_break")
+        if "ZXQVALUE" in value.upper() or "QXZ" in value.upper():
+            return reject("fragment_reserved_marker")
+        if not value[0].isalpha() or not value[-1].isalpha():
+            return reject("fragment_nonalpha_edge")
         pieces[index] = prefix + value + suffix
     restored = "".join(pieces)
     # Exact ordered matches per line and globally, not merely a set of values.
@@ -1253,8 +1259,12 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     if (isinstance(provider, WorkersAIProvider) and not result["failed"]
             and (probe is None or probe["status"] == "ok")):
         try:
-            from bemobi_native_value_replay import run_native_value_replay
-            native_replay = await run_native_value_replay(repository, bucket, provider, immutable=True)
+            from bemobi_native_value_replay import run_native_value_replay, requeue_accepted_292
+            # One additional ordinary attempt for the accepted v3 fragment.
+            # No document is translated or published by the requeue itself.
+            if await requeue_accepted_292(repository, bucket, provider):
+                queue = await translation_queue_health(repository)
+            native_replay = await run_native_value_replay(repository, bucket, provider, fragment_detail=True)
         except Exception:
             native_replay = {"replay": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])

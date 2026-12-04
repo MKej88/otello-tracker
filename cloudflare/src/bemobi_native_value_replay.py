@@ -105,11 +105,16 @@ async def replay_immutable_one(provider, leaf):
 PREFIX = "bemobi_value_replay_native_v1:"
 IMMUTABLE_PREVIOUS_PREFIX = "bemobi_value_replay_immutable_v2:"
 IMMUTABLE_PREFIX = "bemobi_value_replay_immutable_v3:"
+FRAGMENT_PREFIX = "bemobi_value_replay_fragment_v4:"
+# Only failed attempts observed before the v3 production deployment qualify.
+RETRY_CUTOFF = "2026-12-04T12:01:33.000Z"
 IMMUTABLE_EXPIRES = datetime(2026, 12, 7, tzinfo=timezone.utc)
 IMMUTABLE_REJECTIONS = frozenset({
     "source_ineligible", "segment_limit", "payload_limit", "response_shape",
     "invalid_json", "invalid_json_fence", "duplicate_json_key", "json_extra_data",
     "key_mismatch", "fragment_type", "fragment_content",
+    "fragment_empty", "fragment_digit", "fragment_line_break",
+    "fragment_reserved_marker", "fragment_nonalpha_edge",
     "row_values_mismatch", "ordered_values_mismatch", "financial_signature_mismatch",
     "missing_values", "parent_table_signature_mismatch",
 })
@@ -128,6 +133,93 @@ WHERE s.code='CVM' AND sd.id IN (292,287,7536)
  AND rs.key IS NULL
 ORDER BY sd.id LIMIT 3
 """
+# Require the actual v3 rejection; v4 cannot replay 292 or unrelated documents.
+FRAGMENT_SELECT_SQL = SELECT_SQL.replace(
+    "sd.id IN (292,287,7536)",
+    """sd.id IN (287,7536)
+ AND sd.translation_processed_at <= '2026-12-04T12:01:33.000Z'
+ AND EXISTS (SELECT 1 FROM runtime_state prior
+    WHERE prior.key='bemobi_value_replay_immutable_v3:' || CAST(sd.id AS TEXT)
+      AND CASE WHEN json_valid(prior.value) THEN
+        json_extract(prior.value,'$.replay')='immutable_row_result'
+        AND json_extract(prior.value,'$.accepted')=0
+        AND json_extract(prior.value,'$.calls')=1
+        AND json_extract(prior.value,'$.immutable_row_rejection')='fragment_content'
+      ELSE 0 END)""",
+)
+
+# Require a positively verified v3 result and an unchanged, exhausted, latest filing.
+# The marker is written atomically with requeue, so a future failure is never reset.
+REQUEUE_GUARD = """
+sd.id=292 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND substr(sd.published_at,1,10)='2026-08-12'
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND sd.translation_processed_at <= ?
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_json_retry_1120') IS NULL
+ ELSE 0 END
+ AND EXISTS (SELECT 1 FROM runtime_state prior
+   WHERE prior.key='bemobi_value_replay_immutable_v3:292'
+     AND CASE WHEN json_valid(prior.value) THEN
+       json_extract(prior.value,'$.replay')='immutable_row_result'
+       AND json_type(prior.value,'$.accepted')='true'
+       AND json_extract(prior.value,'$.calls')=1
+       AND json_extract(prior.value,'$.numeric_rows')=12
+       AND json_extract(prior.value,'$.immutable_json_envelope') IN ('plain','fenced')
+     ELSE 0 END)
+"""
+REQUEUE_SELECT_SQL = """SELECT sd.id AS document_id, sd.url, substr(sd.published_at,1,10) AS delivery,
+ sd.translation_processed_at AS processed_at, sd.translation_error AS error
+ FROM source_documents sd WHERE """ + REQUEUE_GUARD
+REQUEUE_UPDATE_SQL = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING', translation_attempts=2, translation_error=NULL,
+ translation_processed_at=NULL, extraction_status='PENDING', summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_json_retry_1120',
+   strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+WHERE """ + REQUEUE_GUARD + """
+ AND sd.url=? AND sd.translation_processed_at=? AND sd.translation_error=?
+"""
+
+
+async def requeue_accepted_292(repository, bucket, provider, *, now=None):
+    """One ordinary retry only, after independent mirror and fragment-shape checks."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or (now or datetime.now(timezone.utc)) >= IMMUTABLE_EXPIRES):
+        return None
+    rows = await repository.all(REQUEUE_SELECT_SQL, (RETRY_CUTOFF,))
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    error = row.get("error")
+    if (row.get("document_id") != 292 or row.get("delivery") != EXPECTED_DATES[292]
+            or not isinstance(error, str)
+            or not re.search(r"verdikontroll feilet \((2) mangler\)", error)
+            or not isinstance(row.get("processed_at"), str)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", row["processed_at"])
+            or row["processed_at"] > RETRY_CUTOFF):
+        return None
+    try:
+        raw = await read_translation_mirror(bucket, row["url"], delivery=row["delivery"])
+        leaf = replay_leaf(292, extract_pdf_text(raw))
+        if leaf is None:
+            return None
+        masked, values = _protected_value_input(leaf)
+        if ((len(leaf), len(values)) != EXPECTED_LEAF[292]
+                or _restore_protected_values(masked, values) != leaf):
+            return None
+    except Exception:
+        return None
+    updated = await repository.run(REQUEUE_UPDATE_SQL,
+        (RETRY_CUTOFF, row["url"], row["processed_at"], error))
+    if int(getattr(getattr(updated, "meta", None), "changes", 0)) == 1:
+        print("bemobi_translation document_id=292 requeued_verified_v3_once")
+        return True
+    return None
+
+
 CLAIM_SQL = """
 INSERT INTO runtime_state(key,value,updated_at)
 VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -172,17 +264,19 @@ def safe_replay_result(value):
     return result
 
 
-async def run_native_value_replay(repository, bucket, provider, *, now=None, immutable=False):
+async def run_native_value_replay(repository, bucket, provider, *, now=None, immutable=False,
+                                  fragment_detail=False):
     """At most one replay per queue invocation, and one per fixed document per diagnostic."""
-    prefix = IMMUTABLE_PREFIX if immutable else PREFIX
-    expires = IMMUTABLE_EXPIRES if immutable else EXPIRES
+    prefix = FRAGMENT_PREFIX if fragment_detail else IMMUTABLE_PREFIX if immutable else PREFIX
+    expires = IMMUTABLE_EXPIRES if immutable or fragment_detail else EXPIRES
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
             or (now or datetime.now(timezone.utc)) >= expires):
         return None
-    rows = await repository.all(SELECT_SQL, (prefix,))
+    rows = await repository.all(FRAGMENT_SELECT_SQL if fragment_detail else SELECT_SQL, (prefix,))
     for row in rows:
         document_id = row.get("document_id")
-        if document_id not in REPLAY_PARTS or row.get("delivery") != EXPECTED_DATES[document_id]:
+        if (document_id not in REPLAY_PARTS or (fragment_detail and document_id == 292)
+                or row.get("delivery") != EXPECTED_DATES[document_id]):
             continue
         error = row.get("error")
         match = re.search(r"verdikontroll feilet \((\d{1,6}) mangler\)", error or "")
@@ -204,7 +298,7 @@ async def run_native_value_replay(repository, bucket, provider, *, now=None, imm
                 if ((len(leaf), len(values)) == EXPECTED_LEAF[document_id]
                         and _restore_protected_values(masked, values) == leaf):
                     # Existing native binding, one call at most; no publication.
-                    replay = replay_immutable_one if immutable else replay_one
+                    replay = replay_immutable_one if immutable or fragment_detail else replay_one
                     result = await asyncio.wait_for(replay(provider, leaf), timeout=30)
         except WorkersAIError as exc:
             result = {"replay": "ai_unavailable", "category": exc.category, "http": exc.http}

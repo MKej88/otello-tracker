@@ -259,7 +259,7 @@ def test_immutable_recovery_accepts_only_complete_json_envelope(fence):
     ("prefix", "invalid_json"), ("suffix", "json_extra_data"),
     ("unclosed", "invalid_json_fence"), ("two_objects", "json_extra_data"),
     ("duplicate", "duplicate_json_key"), ("trailing_comma", "invalid_json"),
-    ("nonfinite", "invalid_json"), ("fenced_digit", "fragment_content"),
+    ("nonfinite", "invalid_json"), ("fenced_digit", "fragment_digit"),
     ("fenced_missing", "key_mismatch"),
 ])
 def test_immutable_json_envelope_never_bypasses_validation(mutation, reason):
@@ -289,6 +289,27 @@ def test_immutable_json_envelope_never_bypasses_validation(mutation, reason):
             else:
                 del out[key]
             return "```json\n" + json.dumps(out) + "\n```"
+
+    trace = {}
+    assert asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace)) is None
+    assert trace == {"immutable_row_rejection": reason}
+
+
+@pytest.mark.parametrize("value,reason", [
+    ("  ", "fragment_empty"),
+    ("-Nettoinntekt", "fragment_nonalpha_edge"),
+    ("Nettoinntekt 12", "fragment_digit"),
+    ("Netto\ninntekt", "fragment_line_break"),
+    ("Netto ZXQVALUEAAAAQXZ", "fragment_reserved_marker"),
+])
+def test_immutable_fragment_rejections_are_precise_without_raw_text(value, reason):
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            out = {k: IMMUTABLE_LABELS[v] for k, v in json.loads(text).items()}
+            out[next(iter(out))] = value
+            return json.dumps(out)
 
     trace = {}
     assert asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace)) is None

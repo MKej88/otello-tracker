@@ -145,6 +145,8 @@ IMMUTABLE_REJECTIONS = frozenset({
     "source_ineligible", "segment_limit", "payload_limit", "response_shape",
     "invalid_json", "invalid_json_fence", "duplicate_json_key", "json_extra_data",
     "key_mismatch", "fragment_type", "fragment_content",
+    "fragment_empty", "fragment_digit", "fragment_line_break",
+    "fragment_reserved_marker", "fragment_nonalpha_edge",
     "row_values_mismatch", "ordered_values_mismatch", "financial_signature_mismatch",
     "missing_values", "parent_table_signature_mismatch",
 })
@@ -195,7 +197,7 @@ def collect_value_history(query):
 
 
 from bemobi_native_value_replay import (
-    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX,
+    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX, FRAGMENT_PREFIX,
     replay_leaf, marker_diagnostic,
     replay_one, safe_replay_result,
 )
@@ -223,8 +225,8 @@ def collect_native_replay(query):
         print(json.dumps({"document_id": document_id, "native_replay": result}, sort_keys=True))
 
 
-def collect_immutable_replay(query, *, prefix=IMMUTABLE_PREFIX, label="immutable_replay"):
-    for document_id in REPLAY_PARTS:
+def collect_immutable_replay(query, *, prefix=IMMUTABLE_PREFIX, label="immutable_replay", ids=REPLAY_PARTS):
+    for document_id in ids:
         try:
             rows = query("SELECT value FROM runtime_state WHERE key=?", (prefix + str(document_id),))["results"]
             result = safe_replay_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"replay": "not_run"}
@@ -331,6 +333,7 @@ def collect(folder):
     collect_native_replay(query)
     collect_immutable_replay(query, prefix=IMMUTABLE_PREVIOUS_PREFIX, label="immutable_replay_previous")
     collect_immutable_replay(query)
+    collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
 
 
 def r2_download_env(environ):
