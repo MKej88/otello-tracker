@@ -15,6 +15,7 @@ on:
           - cvm-kilder
           - oppgjor-jcp
           - brasil-kilder
+          - kildestatus
           - alle
   push:
     branches: [main]
@@ -25,6 +26,7 @@ on:
       - tools/audit_bemobi_translation_archive.py
       - tools/diagnose_bemobi_jcp_settlement.py
       - tools/diagnose_brazil_sources.py
+      - tools/diagnose_bemobi_source_status.py
   pull_request:
     paths:
       - .github/workflows/bemobi-diagnostics.yml
@@ -34,6 +36,7 @@ on:
       - tools/audit_bemobi_translation_archive.py
       - tools/diagnose_bemobi_jcp_settlement.py
       - tools/diagnose_brazil_sources.py
+      - tools/diagnose_bemobi_source_status.py
       - backend/tests/test_bemobi_five_document_diagnostic.py
       - backend/tests/test_bemobi_translation_archive_audit.py
       - backend/tests/test_select_bemobi_diagnostics.py
@@ -54,6 +57,7 @@ jobs:
       rad: ${{ steps.route.outputs.rad }}
       jcp: ${{ steps.route.outputs.jcp }}
       brazil: ${{ steps.route.outputs.brazil }}
+      source_status: ${{ steps.route.outputs.source_status }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -223,3 +227,16 @@ jobs:
       - name: Compare official BCB endpoints without credentials
         if: always() && !cancelled()
         run: python3 tools/diagnose_brazil_sources.py upstream
+
+
+  diagnose-source-status:
+    needs: select
+    if: needs.select.outputs.source_status == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Les offentlig kildestatus uten credentials
+        run: python3 tools/diagnose_bemobi_source_status.py
