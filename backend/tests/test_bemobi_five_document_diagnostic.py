@@ -333,6 +333,7 @@ def test_immutable_diagnostics_allowlist_and_r2_credential_isolation():
 
 
 def test_collect_immutable_replay_uses_separate_keys_and_redacts(capsys):
+    import json
     from diagnose_bemobi_five_documents import collect_immutable_replay
     from bemobi_native_value_replay import IMMUTABLE_PREFIX
     keys = []
