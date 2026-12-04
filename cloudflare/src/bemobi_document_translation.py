@@ -332,6 +332,9 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
     The model receives only text fragments, never numerical cells or markers.
     One bounded request; reconstruct in source order, irrespective of JSON order.
     """
+    if trace is not None:
+        trace.pop("immutable_json_envelope", None)
+
     def reject(reason: str) -> None:
         if trace is not None:
             trace["immutable_row_rejection"] = reason
