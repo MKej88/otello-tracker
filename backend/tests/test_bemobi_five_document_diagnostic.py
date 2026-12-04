@@ -34,9 +34,12 @@ def test_metrics_detect_document_limit_and_preexisting_chunk_split():
     historical = source_metrics("de da do " + "a" * 170000)
     assert historical["chunks"] > 40
     assert not historical["exceeds_limit"]
-    # Boundary crosses a financial number even before AI has translated it.
+    # Legacy split crosses a financial number; repaired split must preserve it.
     metrics = source_metrics("a" * 3996 + " 1234567")
-    assert metrics["values_lost_by_chunking"] == 1
+    assert metrics["legacy_values_lost_by_chunking"] == 1
+    assert metrics["values_lost_by_chunking"] == 0
+    assert metrics["ordered_source_values_preserved"]
+    assert metrics["chunk_repair_used"]
     assert not metrics["exceeds_limit"]
 
 
@@ -459,3 +462,14 @@ def test_whole_queue_marks_truncation_and_rejects_extra_foreign_original(tmp_pat
         "delivery":"2026-09-01","url":"https://example.invalid/private"}]))
     with pytest.raises(ValueError):
         diag.load_queue_originals(tmp_path)
+
+
+def test_source_metrics_report_repair_before_translation():
+    from bemobi_document_translation import MAX_CHUNK_CHARACTERS
+    prefix = "A " * ((MAX_CHUNK_CHARACTERS - 4)//2)
+    original = prefix + "R$ 123,45 e receita."
+    metrics = source_metrics(original)
+    assert metrics["legacy_values_lost_by_chunking"] == 1
+    assert metrics["values_lost_by_chunking"] == 0
+    assert metrics["ordered_source_values_preserved"]
+    assert metrics["chunk_repair_used"]

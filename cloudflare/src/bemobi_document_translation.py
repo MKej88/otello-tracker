@@ -209,7 +209,7 @@ def extract_pdf_text(payload: bytes) -> str:
     return "\n\n".join(page for page in pages if page).strip()
 
 
-def stable_chunks(
+def _legacy_stable_chunks(
     text: str, limit: int = MAX_CHUNK_CHARACTERS
 ) -> list[tuple[str, str]]:
     paragraphs = re.split(r"\n\s*\n", text.strip())
@@ -230,6 +230,56 @@ def stable_chunks(
     if current:
         chunks.append(current)
     return [(f"chunk-{index:04d}", chunk) for index, chunk in enumerate(chunks, 1)]
+
+
+def _ordered_normalized_values(text: str) -> list[str]:
+    return [re.sub(r"\s+", "", value).casefold() for value in _VALUE_RE.findall(text)]
+
+
+def _value_safe_chunks(text: str, limit: int) -> list[tuple[str, str]] | None:
+    """Split only at whitespace outside recognized financial values."""
+    from bisect import bisect_right
+
+    text = text.strip()
+    spans = [(match.start(), match.end()) for match in _VALUE_RE.finditer(text)]
+    starts = [start for start, _ in spans]
+    chunks = []
+    start = 0
+    while start < len(text):
+        if len(text) - start <= limit:
+            chunks.append(text[start:])
+            break
+        end = start + limit
+        boundary = None
+        for match in re.finditer(r"\s+", text[start:end + 1]):
+            offset = start + match.start()
+            index = bisect_right(starts, offset) - 1
+            if offset > start and not (index >= 0 and spans[index][0] < offset < spans[index][1]):
+                boundary = offset
+        if boundary is None:
+            return None
+        chunks.append(text[start:boundary].strip())
+        start = boundary
+        while start < len(text) and text[start].isspace():
+            start += 1
+    joined = "\n\n".join(chunks)
+    if (not chunks or any(len(chunk) > limit for chunk in chunks)
+            or _ordered_normalized_values(text) != _ordered_normalized_values(joined)
+            or re.sub(r"\s+", "", text) != re.sub(r"\s+", "", joined)):
+        return None
+    return [(f"chunk-{i:04d}", chunk) for i, chunk in enumerate(chunks, 1)]
+
+
+def stable_chunks(text: str, limit: int = MAX_CHUNK_CHARACTERS) -> list[tuple[str, str]]:
+    if limit < 1:
+        raise ValueError("Ugyldig tekstblokkgrense")
+    legacy = _legacy_stable_chunks(text, limit)
+    # Preserve existing chunk identities/checkpoints wherever possible.
+    if _ordered_normalized_values(text) == _ordered_normalized_values(
+            "\n\n".join(chunk for _, chunk in legacy)):
+        return legacy
+    safe = _value_safe_chunks(text, limit)
+    return safe if safe is not None else legacy
 
 
 def validate_preserved_values(original: str, translated: str) -> list[str]:
@@ -1058,6 +1108,12 @@ async def process_pending_translations(
             chunks = stable_chunks(text)
             trace["source_characters"] = len(text)
             trace["source_chunks"] = len(chunks)
+            # Do not spend AI calls or reuse part checkpoints on an invalid split.
+            joined_source = "\n\n".join(chunk for _, chunk in chunks)
+            if _ordered_normalized_values(text) != _ordered_normalized_values(joined_source):
+                trace["source_value_split_mismatch"] = 1
+                trace["value_missing_count"] = len(validate_preserved_values(text, joined_source))
+                raise ValueError("Tallrekkefølgen kan ikke bevares ved tekstoppdeling")
             if len(chunks) > MAX_DOCUMENT_CHUNKS:
                 trace["translation_limit"] = "max_document_chunks"
                 raise ValueError("Dokumentet overskrider sikker behandlingsgrense")

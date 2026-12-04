@@ -30,7 +30,7 @@ from bemobi_web_refresh import _official_mziq_document_fallbacks
 from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
-    _protected_value_input, _restore_protected_values,
+    _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
@@ -133,7 +133,7 @@ WHERE json_extract(d.value,'$.document_id')=?
 ORDER BY recent.id DESC LIMIT 4
 """
 TRACE_COUNTERS = (
-    "source_chunks", "source_characters", "value_missing_count", "value_chunk_retries",
+    "source_chunks", "source_characters", "source_value_split_mismatch", "value_missing_count", "value_chunk_retries",
     "value_chunk_splits", "protected_value_attempts", "protected_value_recovered",
     "protected_value_leaf_attempts", "protected_value_leaf_recovered",
     "immutable_row_attempts", "immutable_row_recovered",
@@ -241,6 +241,8 @@ def collect_immutable_replay(query, *, prefix=IMMUTABLE_PREFIX, label="immutable
 def classify_error(error):
     # Only fixed labels and bounded numeric fields may leave this function.
     error = error if isinstance(error, str) else ""
+    if "Tallrekkefølgen kan ikke bevares ved tekstoppdeling" in error:
+        return {"reason": "source_value_split_mismatch"}
     if "Dokumentet overskrider sikker behandlingsgrense" in error:
         return {"reason": "max_document_chunks"}
     match = re.search(r"verdikontroll feilet \((\d{1,6}) mangler\)", error)
@@ -272,6 +274,8 @@ def classify_error(error):
 def source_metrics(text):
     chunks = stable_chunks(text)
     joined = "\n\n".join(chunk for _, chunk in chunks)
+    legacy = _legacy_stable_chunks(text)
+    legacy_joined = "\n\n".join(chunk for _, chunk in legacy)
     table_parts = [chunk for _, chunk in chunks if plan_financial_rows(chunk) is not None]
     return {
         "financial_table_parts": len(table_parts),
@@ -283,6 +287,9 @@ def source_metrics(text):
         "chunk_characters": MAX_CHUNK_CHARACTERS,
         "exceeds_limit": len(chunks) > MAX_DOCUMENT_CHUNKS,
         "values_lost_by_chunking": len(validate_preserved_values(text, joined)),
+        "legacy_values_lost_by_chunking": len(validate_preserved_values(text, legacy_joined)),
+        "ordered_source_values_preserved": _ordered_normalized_values(text) == _ordered_normalized_values(joined),
+        "chunk_repair_used": chunks != legacy,
         "max_unique_values_per_chunk": max(
             (len(validate_preserved_values(chunk, "")) for _, chunk in chunks), default=0),
     }
@@ -387,7 +394,7 @@ def queue_detail(row):
         action = "value_preservation"
     elif reason["reason"] == "ai_error":
         action = "provider_diagnostics"
-    elif reason["reason"] in ("download_http","ocr_required","max_document_chunks"):
+    elif reason["reason"] in ("download_http","ocr_required","max_document_chunks","source_value_split_mismatch"):
         action = "source_or_extraction"
     else:
         action = "review_unknown"
