@@ -64,7 +64,11 @@ def test_labels_may_not_invent_numbers():
     class Provider:
         async def complete(self, instruction, text):
             data = json.loads(text)
-            data[next(key for key, value in data.items() if value == "Custos")] = "Kostnader 999"
+            # Every batch containing the affected row is corrupted; intact
+            # preceding batches must not crash the synthetic provider.
+            for key, value in data.items():
+                if value == "Custos":
+                    data[key] = "Kostnader 999"
             return json.dumps(data)
     plan = plan_financial_rows(ORIGINAL)
     result = asyncio.run(translate_financial_rows(Provider(), plan, validate=validate_preserved_values,
