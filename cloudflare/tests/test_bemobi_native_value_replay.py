@@ -92,7 +92,8 @@ class ImmutableReplayTest(unittest.IsolatedAsyncioTestCase):
                                    for key, value in json.loads(text).items()})
         result = await replay_immutable_one(Provider(), leaf)
         self.assertEqual(result, {"replay": "immutable_row_result", "accepted": True,
-                                  "calls": 1, "numeric_rows": 2, "immutable_row_rejection": None})
+                                  "calls": 1, "numeric_rows": 2, "immutable_row_rejection": None,
+                                  "immutable_json_envelope": "plain"})
         class Invalid:
             async def complete(self, instruction, text):
                 return "private invalid answer"
@@ -129,3 +130,18 @@ class ImmutableReplayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(replay.await_count, 1)
             self.assertIsNone(await run_native_value_replay(repo, object(), provider,
                 immutable=True, now=IMMUTABLE_EXPIRES))
+
+
+    def test_json_replay_preserves_v2_results_and_only_safe_fields(self):
+        from bemobi_native_value_replay import IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX
+        self.assertEqual(IMMUTABLE_PREVIOUS_PREFIX, "bemobi_value_replay_immutable_v2:")
+        self.assertNotEqual(IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX)
+        for reason in ("invalid_json_fence", "duplicate_json_key", "json_extra_data"):
+            self.assertEqual(safe_replay_result({"replay": "immutable_row_result",
+                "accepted": False, "immutable_row_rejection": reason,
+                "immutable_json_envelope": "private raw output"}),
+                {"replay": "immutable_row_result", "accepted": False,
+                 "immutable_row_rejection": reason})
+        self.assertEqual(safe_replay_result({"replay": "immutable_row_result",
+            "accepted": True, "immutable_json_envelope": "fenced"}),
+            {"replay": "immutable_row_result", "accepted": True, "immutable_json_envelope": "fenced"})
