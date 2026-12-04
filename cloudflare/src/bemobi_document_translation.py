@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import hashlib
 import io
 import inspect
@@ -291,6 +292,19 @@ def validate_preserved_values(original: str, translated: str) -> list[str]:
     return sorted(source - target)
 
 
+def numeric_occurrences_match(original: str, translated: str) -> bool:
+    """Compare occurrences, not sets; allow ordinary prose to change word order."""
+    return Counter(_ordered_normalized_values(original)) == Counter(_ordered_normalized_values(translated))
+
+
+class NumericOccurrenceError(ValueError):
+    pass
+
+
+class FinancialRowPreservationError(ValueError):
+    pass
+
+
 class ValuePreservationError(ValueError):
     def __init__(self, missing_count: int):
         self.missing_count = missing_count
@@ -496,7 +510,7 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
     return restored
 
 
-async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
+async def _translate_verified_chunk_legacy(provider, chunk_id: str, chunk: str, trace: dict,
                                    *, depth: int = 0) -> str:
     # A confidently identified table is handled before ordinary AI translation:
     # the model never sees its numeric cells and the program copies them exactly.
@@ -584,8 +598,40 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         raise ValuePreservationError(len(missing))
     if not table_ok(translated):
         trace["table_rows_unverified"] = len(table_signature)
-        raise ValueError("Finansielle tabellrader kunne ikke verifiseres")
+        raise FinancialRowPreservationError("Finansielle tabellrader kunne ikke verifiseres")
     return translated
+
+
+async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
+                                   *, depth: int = 0) -> str:
+    # Keep the proven fast path, including the existing bounded split strategy.
+    # Recover a complete root chunk if any child fails; never publish a partial
+    # translation or ask the model to recreate numeric values in recovery.
+    if depth:
+        return await _translate_verified_chunk_legacy(provider, chunk_id, chunk, trace, depth=depth)
+    try:
+        translated = await _translate_verified_chunk_legacy(provider, chunk_id, chunk, trace)
+        if not numeric_occurrences_match(chunk, translated):
+            raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
+        return translated
+    except (ValuePreservationError, FinancialRowPreservationError, NumericOccurrenceError):
+        if not _VALUE_RE.search(chunk):
+            raise
+        from bemobi_numeric_recovery import recover_numeric_text
+        trace["numeric_recovery_attempts"] = trace.get("numeric_recovery_attempts", 0) + 1
+        recovered = await recover_numeric_text(
+            provider, chunk, value_pattern=_VALUE_RE,
+            row_signature=financial_row_signature, trace=trace,
+        )
+        if recovered is None or not numeric_occurrences_match(chunk, recovered):
+            raise
+        trace["numeric_recovery_successes"] = trace.get("numeric_recovery_successes", 0) + 1
+        # Keep aggregate attempt counters; do not misreport a recovered child as
+        # the final failed chunk of this successful root.
+        for key in ("value_missing_count", "value_missing_kinds", "value_failed_chunk",
+                    "table_rows_unverified", "immutable_row_rejection"):
+            trace.pop(key, None)
+        return recovered
 
 
 def translated_object_key(content_hash: str) -> str:
@@ -757,7 +803,8 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
         if (checkpoint["identity"] != identity or not isinstance(translated, str)
                 or not translated.strip()
                 or hashlib.sha256(translated.encode()).hexdigest() != checkpoint["translation_sha256"]
-                or validate_preserved_values(original, translated)):
+                or validate_preserved_values(original, translated)
+                or not numeric_occurrences_match(original, translated)):
             return None
         # Existing verified text checkpoints can be reused, but recognized table
         # parts must also pass the newly introduced signed cell/row control.
@@ -1142,6 +1189,8 @@ async def process_pending_translations(
             if missing:
                 trace["value_missing_count"] = len(missing)
                 raise ValuePreservationError(len(missing))
+            if not numeric_occurrences_match(text, full_translation):
+                raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
             if trace["translation_checkpoint"] != "reused":
                 try:
                     await _write_translation_checkpoint(bucket, identity, full_translation)
