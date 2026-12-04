@@ -79,3 +79,53 @@ class NativeReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(safe_replay_result({"replay": "ai_unavailable", "category": "timeout",
                                             "http": 503, "raw_response": "secret"}),
                          {"replay": "ai_unavailable", "category": "timeout", "http": 503})
+
+
+class ImmutableReplayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_immutable_replay_exercises_real_validator_and_counts_calls(self):
+        from bemobi_native_value_replay import replay_immutable_one
+
+        leaf = "Receita 123,45\nMargem 12,5 %"
+        class Provider:
+            async def complete(self, instruction, text):
+                return json.dumps({key: value.replace("Receita", "Inntekt").replace("Margem", "Margin")
+                                   for key, value in json.loads(text).items()})
+        result = await replay_immutable_one(Provider(), leaf)
+        self.assertEqual(result, {"replay": "immutable_row_result", "accepted": True,
+                                  "calls": 1, "numeric_rows": 2, "immutable_row_rejection": None})
+        class Invalid:
+            async def complete(self, instruction, text):
+                return "private invalid answer"
+        result = safe_replay_result(await replay_immutable_one(Invalid(), leaf))
+        self.assertEqual(result["immutable_row_rejection"], "invalid_json")
+        self.assertFalse(result["accepted"])
+        self.assertEqual(result["calls"], 1)
+        self.assertNotIn("private", json.dumps(result))
+        result = await replay_immutable_one(Invalid(), "Receita 123,45")
+        self.assertEqual(result["calls"], 0)
+        self.assertEqual(result["immutable_row_rejection"], "source_ineligible")
+
+    async def test_immutable_claim_is_separate_and_expiry_bounded(self):
+        from bemobi_native_value_replay import IMMUTABLE_PREFIX, IMMUTABLE_EXPIRES
+
+        row = {"document_id": 292, "url": "verified", "delivery": "2026-08-12",
+               "error": "verdikontroll feilet (2 mangler)"}
+        repo = SimpleNamespace(all=AsyncMock(return_value=[row]),
+                               run=AsyncMock(return_value=SimpleNamespace(meta=SimpleNamespace(changes=1))))
+        provider = WorkersAIProvider(object(), DEFAULT_WORKERS_AI_MODEL)
+        leaf = "Receita 123,45\nMargem 12,5 %"
+        with patch("bemobi_native_value_replay.read_translation_mirror", new=AsyncMock(return_value=b"pdf")), \
+             patch("bemobi_native_value_replay.extract_pdf_text", return_value="text"), \
+             patch("bemobi_native_value_replay.replay_leaf", return_value=leaf), \
+             patch.dict("bemobi_native_value_replay.EXPECTED_LEAF", {292: (len(leaf), 2)}), \
+             patch("bemobi_native_value_replay.replay_immutable_one", new=AsyncMock(return_value={
+                 "replay": "immutable_row_result", "accepted": False, "calls": 1,
+                 "immutable_row_rejection": "key_mismatch"})) as replay:
+            result = await run_native_value_replay(repo, object(), provider, immutable=True,
+                now=datetime(2026, 12, 4, tzinfo=timezone.utc))
+            self.assertEqual(result["immutable_row_rejection"], "key_mismatch")
+            self.assertEqual(repo.all.await_args.args, (SELECT_SQL, (IMMUTABLE_PREFIX,)))
+            self.assertEqual(repo.run.await_args_list[0].args[1][0], IMMUTABLE_PREFIX + "292")
+            self.assertEqual(replay.await_count, 1)
+            self.assertIsNone(await run_native_value_replay(repo, object(), provider,
+                immutable=True, now=IMMUTABLE_EXPIRES))
