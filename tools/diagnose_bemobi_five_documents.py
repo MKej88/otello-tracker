@@ -194,7 +194,7 @@ def collect_value_history(query):
 
 
 from bemobi_native_value_replay import (
-    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, replay_leaf, marker_diagnostic,
+    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, IMMUTABLE_PREFIX, replay_leaf, marker_diagnostic,
     replay_one, safe_replay_result,
 )
 
@@ -219,6 +219,16 @@ def collect_native_replay(query):
         except Exception:
             result = {"replay": "unavailable"}
         print(json.dumps({"document_id": document_id, "native_replay": result}, sort_keys=True))
+
+
+def collect_immutable_replay(query):
+    for document_id in REPLAY_PARTS:
+        try:
+            rows = query("SELECT value FROM runtime_state WHERE key=?", (IMMUTABLE_PREFIX + str(document_id),))["results"]
+            result = safe_replay_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"replay": "not_run"}
+        except Exception:
+            result = {"replay": "unavailable"}
+        print(json.dumps({"document_id": document_id, "immutable_replay": result}, sort_keys=True))
 
 
 def classify_error(error):
@@ -317,6 +327,7 @@ def collect(folder):
     (folder / "ir-rows.json").write_text(json.dumps(ir_rows), encoding="utf-8")
     collect_value_history(query)
     collect_native_replay(query)
+    collect_immutable_replay(query)
 
 
 def r2_download_env(environ):
