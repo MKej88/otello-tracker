@@ -34,9 +34,12 @@ def test_metrics_detect_document_limit_and_preexisting_chunk_split():
     historical = source_metrics("de da do " + "a" * 170000)
     assert historical["chunks"] > 40
     assert not historical["exceeds_limit"]
-    # Boundary crosses a financial number even before AI has translated it.
+    # Legacy split crosses a financial number; repaired split must preserve it.
     metrics = source_metrics("a" * 3996 + " 1234567")
-    assert metrics["values_lost_by_chunking"] == 1
+    assert metrics["legacy_values_lost_by_chunking"] == 1
+    assert metrics["values_lost_by_chunking"] == 0
+    assert metrics["ordered_source_values_preserved"]
+    assert metrics["chunk_repair_used"]
     assert not metrics["exceeds_limit"]
 
 
