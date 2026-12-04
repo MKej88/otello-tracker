@@ -326,15 +326,20 @@ async def _translate_protected_values(provider, chunk: str) -> str | None:
     return restored
 
 
-async def _translate_immutable_value_rows(provider, chunk: str) -> str | None:
+async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | None = None) -> str | None:
     """Last-resort translation: copy values, line breaks and adjacent punctuation.
 
     The model receives only text fragments, never numerical cells or markers.
     One bounded request; reconstruct in source order, irrespective of JSON order.
     """
+    def reject(reason: str) -> None:
+        if trace is not None:
+            trace["immutable_row_rejection"] = reason
+        return None
+
     if ("ZXQVALUE" in chunk.upper() or len(chunk) > MAX_CHUNK_CHARACTERS
             or sum(bool(_VALUE_RE.search(line)) for line in chunk.splitlines()) < 2):
-        return None
+        return reject("source_ineligible")
     # Also protect digits outside the existing financial regex (e.g. 3T26).
     # Every separator is immutable; the original line layout is reconstructed.
     separators = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
@@ -352,10 +357,10 @@ async def _translate_immutable_value_rows(provider, chunk: str) -> str | None:
         inputs[key] = part[start:end]
         edges[key] = (index, part[:start], part[end:])
     if not inputs or len(inputs) > 64:
-        return None
+        return reject("segment_limit")
     payload = json.dumps(inputs, ensure_ascii=False)
     if len(payload) > 12_000:
-        return None
+        return reject("payload_limit")
 
     def unique_pairs(pairs):
         result = {}
@@ -374,33 +379,38 @@ async def _translate_immutable_value_rows(provider, chunk: str) -> str | None:
         payload,
     )
     if not isinstance(raw, str) or len(raw) > 16_000:
-        return None
+        return reject("response_shape")
     try:
         output = json.loads(raw, object_pairs_hook=unique_pairs)
     except (TypeError, ValueError):
-        return None
+        return reject("invalid_json")
     if not isinstance(output, dict) or set(output) != set(inputs):
-        return None
+        return reject("key_mismatch")
     for key, (index, prefix, suffix) in edges.items():
         value = output[key]
         if not isinstance(value, str):
-            return None
+            return reject("fragment_type")
         value = value.strip()
         if (not value or not value[0].isalpha() or not value[-1].isalpha()
                 or any(char.isdigit() for char in value)
                 or re.search(separators, value)
                 or "ZXQVALUE" in value.upper() or "QXZ" in value.upper()):
-            return None
+            return reject("fragment_content")
         pieces[index] = prefix + value + suffix
     restored = "".join(pieces)
     # Exact ordered matches per line and globally, not merely a set of values.
     def row_values(text):
         return [_VALUE_RE.findall(line) for line in text.splitlines()]
-    if (row_values(chunk) != row_values(restored)
-            or _VALUE_RE.findall(chunk) != _VALUE_RE.findall(restored)
-            or financial_row_signature(chunk) != financial_row_signature(restored)
-            or validate_preserved_values(chunk, restored)):
-        return None
+    if row_values(chunk) != row_values(restored):
+        return reject("row_values_mismatch")
+    if _VALUE_RE.findall(chunk) != _VALUE_RE.findall(restored):
+        return reject("ordered_values_mismatch")
+    if financial_row_signature(chunk) != financial_row_signature(restored):
+        return reject("financial_signature_mismatch")
+    if validate_preserved_values(chunk, restored):
+        return reject("missing_values")
+    if trace is not None:
+        trace.pop("immutable_row_rejection", None)
     return restored
 
 
@@ -473,10 +483,12 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         # Only terminal multiline failures qualify; at most four extra calls per chunk.
         if sum(bool(_VALUE_RE.search(line)) for line in chunk.splitlines()) >= 2:
             trace["immutable_row_attempts"] = trace.get("immutable_row_attempts", 0) + 1
-            immutable = await _translate_immutable_value_rows(provider, chunk)
+            immutable = await _translate_immutable_value_rows(provider, chunk, trace)
             if immutable is not None and table_ok(immutable):
                 trace["immutable_row_recovered"] = trace.get("immutable_row_recovered", 0) + 1
                 return immutable
+            if immutable is not None:
+                trace["immutable_row_rejection"] = "parent_table_signature_mismatch"
     if missing:
         trace["value_missing_count"] = len(missing)
         trace["value_failed_chunk"] = chunk_id
