@@ -336,21 +336,22 @@ def test_unchecked_life360_reserve_requires_fresh_positive_provenance():
     from app.bemobi.source_status import _life360_reserve_status
 
     now = datetime(2026, 12, 4, 8, tzinfo=UTC)
-    reserve = {"fetched_at": "2026-08-26T16:36:08Z"}
+    reserve = {"code": "LIFE360_IR_LSEG", "fetched_at": "2026-08-26T16:36:08Z"}
     result = {"status": "ok", "provider": "Yahoo Finance", "fallback_used": False,
               "series": {"LIF": {"status": "ok"}}}
     primary = {"status": "OK", "checked_at": "2026-12-04T03:45:14Z",
                "metadata_json": json.dumps({"result": result}),
                "lif_source": "YAHOO_FINANCE", "lif_date": "2026-12-03"}
     assert _life360_reserve_status(reserve, primary, now=now)[0] == "NOT_REQUIRED"
-    for update in ({"status": "DOWN"}, {"status": "DEGRADED"}, {"status": "UNKNOWN"},
+    for update in ({"code": None}, {"status": "DOWN"}, {"status": "DEGRADED"}, {"status": "UNKNOWN"},
                    {"checked_at": "2026-12-04T04:00:00Z"},
                    {"fetched_at": "2026-12-04T07:00:00Z"}):
         assert _life360_reserve_status({**reserve, **update}, primary, now=now) is None
     for update in ({"status": "DOWN"}, {"checked_at": "2026-12-01T03:45:14Z"},
-                   {"metadata_json": "{}"}, {"lif_source": "LIFE360_IR_LSEG"},
+                   {"metadata_json": "{}"}, {"lif_source": "UNVERIFIED"},
                    {"lif_date": "2026-11-01"}, {"lif_date": None}):
         assert _life360_reserve_status(reserve, {**primary, **update}, now=now) is None
     active = {**primary, "lif_source": "LIFE360_IR_LSEG",
               "metadata_json": json.dumps({"result": {**result, "fallback_used": True}})}
     assert _life360_reserve_status(reserve, active, now=now)[0] == "DEGRADED"
+    assert _life360_reserve_status(reserve, {**active, "status": "DOWN"}, now=now)[0] == "DEGRADED"
