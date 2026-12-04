@@ -362,3 +362,19 @@ def test_collect_previous_immutable_replay_preserves_versioned_evidence(capsys):
     collect_immutable_replay(query, prefix=IMMUTABLE_PREVIOUS_PREFIX, label="immutable_replay_previous")
     assert keys == [IMMUTABLE_PREVIOUS_PREFIX + str(i) for i in (292, 287, 7536)]
     assert capsys.readouterr().out.count('"immutable_replay_previous"') == 3
+
+
+def test_collect_fragment_replay_only_two_ids_and_safe_reason(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_immutable_replay
+    from bemobi_native_value_replay import FRAGMENT_PREFIX
+    keys = []
+    def query(sql, params):
+        keys.append(params[0])
+        return {"results":[{"value":json.dumps({"replay":"immutable_row_result",
+            "accepted":False,"immutable_row_rejection":"fragment_nonalpha_edge",
+            "raw_response":"private"})}]}
+    collect_immutable_replay(query,prefix=FRAGMENT_PREFIX,label="fragment_replay",ids=(287,7536))
+    assert keys == [FRAGMENT_PREFIX+str(i) for i in (287,7536)]
+    output = capsys.readouterr().out
+    assert output.count('"fragment_nonalpha_edge"') == 2 and "private" not in output
