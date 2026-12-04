@@ -51,7 +51,9 @@ class Repository:
             return {"value": json.dumps(self.frozen)} if self.frozen else None
         if "s.code='EXCHANGERATE_DEV'" in sql:
             return self.latest
-        if "s.code='NORGES_BANK'" in sql:
+        if "s.code='NORGES_BANK'" in sql or (
+            "FROM fx_rates" in sql and "CASE s.code WHEN 'NORGES_BANK'" in sql
+        ):
             return {"rate": "1.72", "observed_at": iso(CLOSE - timedelta(days=1)), "source": "NORGES_BANK"}
         if "market_prices" in sql:
             return {"price": "18.50", "price_type": "CLOSE", "observed_at": iso(CLOSE), "source": "EURONEXT"}
