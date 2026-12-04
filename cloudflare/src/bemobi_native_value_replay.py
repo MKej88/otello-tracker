@@ -1,7 +1,7 @@
-"""One-shot native Workers AI replay of three previously observed value failures.
+"""Bounded native AI diagnostics and guarded one-time incident retries.
 
-No source document updates, no translation checkpoint writes, no new credentials.
-A durable per-document claim prevents repeat calls even after interruption.
+No publication, translation checkpoint writes or new credentials here.
+Durable claims and atomic requeue markers prevent repeated work.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from bemobi_document_translation import (
     _VALUE_RE, _protected_value_input, _restore_protected_values,
     _split_for_value_recovery, _translate_protected_values, _translate_immutable_value_rows,
     extract_pdf_text, stable_chunks, validate_preserved_values,
+    _legacy_stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
 )
 from bemobi_translation_mirror import read_translation_mirror
 
@@ -217,6 +218,123 @@ async def requeue_accepted_292(repository, bucket, provider, *, now=None):
     if int(getattr(getattr(updated, "meta", None), "changes", 0)) == 1:
         print("bemobi_translation document_id=292 requeued_verified_v3_once")
         return True
+    return None
+
+
+# Exact failures and verified source shapes from diagnostic 145139293864.
+# 230: confirmed source-split repair; 250/254: immutable JSON failures
+# on runs started before #1120 was deployed. These are eligibility checks,
+# not evidence that the full document will pass translation.
+BATCH_RETRY_CASES = {
+    230: ("2025-04-24", "2026-12-03T19:01:03.152Z", 1, 24408, 8, 7, 1, 5669),
+    250: ("2025-03-20", "2026-12-04T12:04:13.085Z", 1, 234047, 66, 66, 0, 5704),
+    254: ("2025-03-20", "2026-12-04T09:34:26.263Z", 3, 71459, 23, 23, 0, 5699),
+}
+BATCH_RETRY_EXPIRES = datetime(2026, 12, 7, tzinfo=timezone.utc)
+BATCH_RETRY_GUARD = """
+sd.id IN (230,250,254) AND sd.id=?
+ AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND substr(sd.published_at,1,10)=?
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND sd.translation_processed_at=?
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_verified_retry_1123') IS NULL
+ ELSE 0 END
+"""
+BATCH_RETRY_SELECT = """SELECT sd.id AS document_id,sd.url,
+ substr(sd.published_at,1,10) AS delivery,sd.translation_processed_at AS processed_at,
+ sd.translation_error AS error FROM source_documents sd WHERE """ + BATCH_RETRY_GUARD
+BATCH_RETRY_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING', translation_attempts=2, translation_error=NULL,
+ translation_processed_at=NULL, extraction_status='PENDING', summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_verified_retry_1123',
+   strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+WHERE """ + BATCH_RETRY_GUARD + " AND sd.url=? AND sd.translation_error=?"
+BATCH_RETRY_HISTORY = """
+SELECT d.value AS trace FROM job_runs jr,
+ json_each(CASE WHEN json_valid(jr.metadata_json) THEN jr.metadata_json ELSE '{}' END,
+ '$.steps.bemobi_translation.diagnostics') d
+WHERE jr.id=? AND jr.job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+ AND json_extract(d.value,'$.document_id')=? AND json_extract(d.value,'$.outcome')='error'
+LIMIT 2
+"""
+BATCH_RETRY_BUSY = """
+SELECT COUNT(*) AS total FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code IN ('CVM','BEMOBI_IR') AND sd.id IN (230,250,254,292)
+ AND sd.translation_status IN ('PENDING','PROCESSING')
+"""
+
+
+def _batch_retry_history_matches(doc, rows):
+    if len(rows) != 1:
+        return False
+    try:
+        trace = rows[0]["trace"]
+        trace = json.loads(trace) if isinstance(trace, str) else trace
+        _, _, missing, chars, old_count, _, _, _ = BATCH_RETRY_CASES[doc]
+        if (not isinstance(trace, dict) or trace.get("document_id") != doc
+                or trace.get("outcome") != "error" or trace.get("source_characters") != chars
+                or trace.get("source_chunks") != old_count or trace.get("value_missing_count") != missing):
+            return False
+        if doc == 230:
+            return trace.get("ai_binding_calls") == 0 and trace.get("parts_reused") == 8
+        return (trace.get("immutable_row_attempts") == 1
+                and trace.get("immutable_row_rejection") == "invalid_json"
+                and trace.get("value_failed_chunk") == {250: "chunk-0024-2-1", 254: "chunk-0018-1-1"}[doc])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _batch_retry_source_matches(doc, source):
+    _, _, _, chars, old_count, new_count, old_missing, _ = BATCH_RETRY_CASES[doc]
+    legacy = _legacy_stable_chunks(source)
+    chunks = stable_chunks(source)
+    joined = "\n\n".join(chunk for _, chunk in chunks)
+    old_joined = "\n\n".join(chunk for _, chunk in legacy)
+    return (len(source) == chars and len(legacy) == old_count
+            and len(chunks) == new_count <= MAX_DOCUMENT_CHUNKS
+            and len(validate_preserved_values(source, old_joined)) == old_missing
+            and not validate_preserved_values(source, joined)
+            and _ordered_normalized_values(source) == _ordered_normalized_values(joined)
+            and (chunks != legacy) == (doc == 230))
+
+
+async def requeue_verified_batch(repository, bucket, provider, *, now=None):
+    """At most one new ordinary claim at a time; never reset an unexpected failure."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or (now or datetime.now(timezone.utc)) >= BATCH_RETRY_EXPIRES):
+        return None
+    busy = await repository.all(BATCH_RETRY_BUSY, ())
+    if len(busy) != 1 or busy[0].get("total") != 0:
+        return None
+    for doc, (delivery, processed, missing, _, _, _, _, run_id) in BATCH_RETRY_CASES.items():
+        params = (doc, delivery, processed)
+        rows = await repository.all(BATCH_RETRY_SELECT, params)
+        if len(rows) != 1:
+            continue
+        row = rows[0]
+        error = row.get("error")
+        if (row.get("document_id") != doc or row.get("delivery") != delivery
+                or row.get("processed_at") != processed or not isinstance(row.get("url"), str)
+                or not isinstance(error, str)
+                or not re.search(rf"verdikontroll feilet \({missing} mangler\)", error)):
+            continue
+        history = await repository.all(BATCH_RETRY_HISTORY, (run_id, doc))
+        if not _batch_retry_history_matches(doc, history):
+            continue
+        try:
+            raw = await read_translation_mirror(bucket, row["url"], delivery=delivery)
+            if not _batch_retry_source_matches(doc, extract_pdf_text(raw)):
+                continue
+        except Exception:
+            continue
+        updated = await repository.run(BATCH_RETRY_UPDATE, (*params, row["url"], error))
+        if int(getattr(getattr(updated, "meta", None), "changes", 0)) == 1:
+            print(f"bemobi_translation document_id={doc} requeued_verified_batch_once")
+            return doc
     return None
 
 
