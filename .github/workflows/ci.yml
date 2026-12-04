@@ -194,6 +194,15 @@ jobs:
           python -m pip install --require-hashes -r ../backend/requirements-dev.lock.txt
           python -m pip install --require-hashes -r worker-tooling.lock.txt
           python -m pip check
+      - name: Required Bemobi translation and recovery regression gate
+        working-directory: cloudflare
+        run: >-
+          PYTHONPATH=.:src python -m pytest -q
+          tests/test_bemobi_document_translation.py
+          tests/test_bemobi_financial_rows.py
+          tests/test_bemobi_protected_values.py
+          tests/test_bemobi_numeric_recovery.py
+          tests/test_bemobi_translation_recovery_policy.py
       - name: Regress nightly NAV target-date and Bemobi status policies
         run: >-
           PYTHONPATH=.:src python -m pytest -q

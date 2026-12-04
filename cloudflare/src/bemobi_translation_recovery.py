@@ -1,0 +1,135 @@
+"""One bounded recovery opportunity for the pre-fix Bemobi failure backlog.
+
+Only unchanged, exhausted, in-scope documents with verified originals qualify.
+The compare-and-set records the old attempt count and the permanent campaign
+marker atomically; a subsequent failure is never automatically reset again.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+
+from bemobi_document_translation import (
+    DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
+    extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
+)
+from bemobi_cvm_rad import filing_identity
+from bemobi_ir_translation_intake import official_identity
+from bemobi_ir_news import STATE_KEY
+from bemobi_translation_mirror import read_translation_mirror
+
+# A finite migration of pre-policy failures, not automatic retries of failures
+# created by the new algorithm. The policy is recorded at claim time, so a
+# delayed deployment or an in-flight older attempt cannot strand a document.
+GUARD = """
+sd.translation_status='FAILED' AND sd.translation_attempts>=3
+AND sd.translation_processed_at IS NOT NULL
+AND date(sd.published_at) BETWEEN date('now','-24 months') AND date('now')
+AND CASE WHEN json_valid(sd.metadata_json) THEN
+ json_extract(sd.metadata_json,'$.translation_numeric_recovery_v1') IS NULL
+ AND json_extract(sd.metadata_json,'$.translation_attempt_policy') IS NOT ?
+ ELSE 0 END
+AND (sd.translation_error LIKE '%verdikontroll feilet (% mangler)%'
+ OR sd.translation_error LIKE '%Finansielle tabellrader kunne ikke verifiseres%'
+ OR sd.translation_error LIKE '%Maksimalt antall behandlingsforsøk etter avbrutt kjøring%')
+AND ((sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.document_type='CVM_IPE_METADATA'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.is_latest_version')=1 ELSE 0 END)
+ OR (sd.source_id IN (SELECT id FROM sources WHERE code='BEMOBI_IR')
+ AND sd.document_type='BEMOBI_IR_FILING_PDF'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.discovered_via')='bemobi_official_ir_news' ELSE 0 END))
+"""
+BUSY = """
+NOT EXISTS (SELECT 1 FROM source_documents active JOIN sources s ON s.id=active.source_id
+ WHERE s.code IN ('CVM','BEMOBI_IR')
+ AND (active.translation_status='PROCESSING'
+ OR (active.translation_status='PENDING' AND active.translation_attempts>0)))
+"""
+SELECT_SQL = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ (SELECT code FROM sources WHERE id=sd.source_id) AS source_code
+FROM source_documents sd WHERE """ + GUARD + " AND " + BUSY + """
+ORDER BY CASE WHEN sd.translation_error LIKE '%Finansielle tabellrader%' THEN 1
+ WHEN sd.translation_error LIKE '%avbrutt kjøring%' THEN 2 ELSE 0 END,
+ sd.published_at DESC,sd.id DESC LIMIT 20
+"""
+UPDATE_SQL = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_numeric_recovery_v1',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'queued_at',
+ strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + GUARD + " AND " + BUSY + """
+AND sd.id=? AND sd.url=? AND sd.external_id IS ?
+AND sd.published_at=? AND sd.translation_attempts=?
+AND sd.translation_processed_at=? AND sd.translation_error=?
+AND sd.metadata_json=? AND sd.content_sha256 IS ?
+"""
+
+
+async def verified_source(repository, bucket, row, *, fetcher=None):
+    url = row["url"]
+    delivery = row["published_at"][:10]
+    if row["source_code"] == "CVM":
+        if not filing_identity(url):
+            return None
+        raw = await read_translation_mirror(bucket, url, delivery=delivery)
+    else:
+        # Only a URL/ID/date from the official validated IR feed qualifies.
+        snapshot = await repository.first(
+            "SELECT value FROM runtime_state WHERE key=? LIMIT 1", (STATE_KEY,))
+        records = json.loads(snapshot["value"]).get("rows", []) if snapshot else []
+        if not isinstance(records, list) or len(records) > 3000:
+            return None
+        if not any(isinstance(record, dict) and record.get("url") == url
+                   and record.get("date") == delivery
+                   and official_identity(record) == row["external_id"]
+                   for record in records):
+            return None
+        if fetcher is None:
+            from workers import fetch
+            fetcher = fetch
+        raw = await _download_original(url, bucket, fetcher, delivery=delivery,
+                                       document_id=row["id"])
+    if row.get("content_sha256") and hashlib.sha256(raw).hexdigest() != row["content_sha256"]:
+        return None
+    text = extract_pdf_text(raw)
+    chunks = stable_chunks(text)
+    if not chunks or len(chunks) > MAX_DOCUMENT_CHUNKS or len(text.strip()) < 80:
+        return None
+    if _ordered_normalized_values(text) != _ordered_normalized_values(
+            "\n\n".join(chunk for _, chunk in chunks)):
+        return None
+    return text
+
+
+async def requeue_one_verified_failure(repository, bucket, provider):
+    if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
+        return None
+    candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
+    # A single ordinary attempt per invocation, never 20 simultaneous claims.
+    # Check all bounded candidates until one verified original is found, but
+    # stop after at most three reads per invocation.
+    # Rotate the bounded candidate slice every half hour so a missing mirror
+    # cannot permanently starve a later document. CAS still admits one retry.
+    from datetime import datetime, timezone
+    offset = int(datetime.now(timezone.utc).timestamp() // 1800) % max(1, len(candidates))
+    ordered = candidates[offset:] + candidates[:offset]
+    for row in ordered[:3]:
+        try:
+            if not await verified_source(repository, bucket, row):
+                continue
+        except Exception:
+            continue
+        result = await repository.run(UPDATE_SQL, (
+            TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
+            row["translation_attempts"], row["translation_processed_at"],
+            row["translation_error"], row["metadata_json"], row["content_sha256"],
+        ))
+        if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+            return {"status": "requeued", "document_id": row["id"]}
+    return {"status": "no_verified_candidate"} if candidates else None

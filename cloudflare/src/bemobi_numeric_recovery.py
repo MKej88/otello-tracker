@@ -1,0 +1,119 @@
+"""Bounded deterministic recovery for numeric-rich Bemobi source text.
+
+The model receives only digit-free fragments. Source numeric tokens, line
+breaks, whitespace and adjacent punctuation are copied, not regenerated.
+No partial result, marker repair, or unbounded retry is permitted.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections import deque
+
+from bemobi_financial_rows import _table_response
+
+MAX_SOURCE_CHARS = 4000
+MAX_UNIQUE_FRAGMENTS = 96
+BATCH_FIELDS = 16
+MAX_CALLS = 8
+_LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
+
+
+async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace):
+    def reject(reason):
+        trace["numeric_recovery_rejection"] = reason
+        return None
+
+    trace.pop("numeric_recovery_rejection", None)
+    if (not source or len(source) > MAX_SOURCE_CHARS or "ZXQVALUE" in source.upper()
+            or not value_pattern.search(source)):
+        return reject("source_ineligible")
+    pieces = re.split(
+        "(" + value_pattern.pattern + r"|\d+|" + _LINE_BREAKS + ")",
+        source, flags=re.IGNORECASE,
+    )
+    fields = {}
+    by_text = {}
+    slots = []
+    for index in range(0, len(pieces), 2):
+        part = pieces[index]
+        letters = [i for i, char in enumerate(part) if char.isalpha()]
+        if not letters:
+            continue
+        start, end = letters[0], letters[-1] + 1
+        fragment = part[start:end]
+        # Only exact duplicate fragments are reused, within this source chunk.
+        key = by_text.get(fragment)
+        if key is None:
+            key = f"segment_{len(fields)}"
+            fields[key] = fragment
+            by_text[fragment] = key
+        slots.append((index, part[:start], part[end:], key))
+    if not fields or len(fields) > MAX_UNIQUE_FRAGMENTS:
+        return reject("fragment_limit")
+    if any(any(c.isdigit() for c in fragment) for fragment in fields.values()):
+        return reject("source_digit")
+    items = list(fields.items())
+    batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
+    output = {}
+    calls = 0
+    while batches:
+        if calls >= MAX_CALLS:
+            return reject("call_budget")
+        batch = batches.popleft()
+        calls += 1
+        trace["numeric_recovery_calls"] = trace.get("numeric_recovery_calls", 0) + 1
+        try:
+            raw = await provider.complete(
+                "Oversett bare tekstverdiene i dette JSON-objektet til norsk bokmål. "
+            "Behold samme nøkler og betydning. Tall og skilletegn utenfor "
+            "fragmentene settes tilbake fra originalen automatisk. Ikke legg "
+            "til tall, linjeskift, markører, anførselstegn rundt fragmentene "
+            "eller annen tekst. Hver verdi må begynne og slutte med en bokstav. "
+            "Returner nøyaktig ett gyldig JSON-objekt.",
+                json.dumps(batch, ensure_ascii=False),
+            )
+        except Exception as exc:
+            if getattr(exc, "category", None) not in {
+                "truncated", "request_too_large", "invalid_response", "empty_response",
+            }:
+                raise
+            raw = None
+        values, reason, _ = _table_response(raw)
+        valid = reason is None and set(values) == set(batch)
+        if valid:
+            cleaned = {}
+            for key, value in values.items():
+                if not isinstance(value, str):
+                    valid = False
+                    break
+                value = value.strip()
+                if (not value or len(value) > 4000 or any(c.isdigit() for c in value)
+                        or re.search(_LINE_BREAKS, value) or "ZXQVALUE" in value.upper()
+                        or "QXZ" in value.upper() or not value[0].isalpha()
+                        or not value[-1].isalpha()):
+                    valid = False
+                    break
+                cleaned[key] = value
+        if not valid:
+            # Split only the rejected batch; completed work is retained.
+            if len(batch) < 2 or calls + len(batches) + 2 > MAX_CALLS:
+                return reject("invalid_batch")
+            entries = list(batch.items())
+            middle = len(entries) // 2
+            batches.appendleft(dict(entries[middle:]))
+            batches.appendleft(dict(entries[:middle]))
+            continue
+        output.update(cleaned)
+    if set(output) != set(fields):
+        return reject("incomplete")
+    for index, prefix, suffix, key in slots:
+        pieces[index] = prefix + output[key] + suffix
+    result = "".join(pieces)
+    # Check exact occurrence order, per-line grouping, and signed table cells.
+    if ([value_pattern.findall(line) for line in source.splitlines()]
+            != [value_pattern.findall(line) for line in result.splitlines()]
+            or re.findall(r"\d+", source) != re.findall(r"\d+", result)
+            or row_signature(source) != row_signature(result)):
+        return reject("reconstruction_mismatch")
+    return result

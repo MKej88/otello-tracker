@@ -442,11 +442,11 @@ class OriginalFallbackTest(unittest.IsolatedAsyncioTestCase):
             if candidate == url:
                 return SimpleNamespace(ok=False, status=526)
             async def body():
-                return b"%PDF-1.4 test"
+                return b"%PDF-1.4 test\n%%EOF"
             return SimpleNamespace(ok=True, headers={}, arrayBuffer=body)
 
         trace = {"downloads": []}
-        self.assertEqual(await _download_original(url, None, fetcher, trace=trace), b"%PDF-1.4 test")
+        self.assertEqual(await _download_original(url, None, fetcher, trace=trace), b"%PDF-1.4 test\n%%EOF")
         self.assertEqual(trace["downloads"], [{"route": "original", "result": "http_error", "http": 526},
                                               {"route": "official_alternative", "result": "ok"}])
         self.assertEqual(calls, [url, alternate])
@@ -780,6 +780,7 @@ class BoundedDocumentProgressTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"selected": 1, "completed": 0, "failed": 0, "deferred": 1})
         query, params = repository.updates[-1]
         self.assertIn("translation_attempts=translation_attempts-1", query)
+        self.assertIn("translation_processed_at=NULL", query)
         self.assertIn("translation_status='PENDING'", query)
         self.assertEqual(params, (9, 3))
         self.assertEqual(diagnostics[0]["outcome"], "progress")

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+import pytest
+
+from bemobi_document_translation import (
+    _VALUE_RE, numeric_occurrences_match, translate_verified_chunk,
+)
+from bemobi_financial_rows import financial_row_signature
+from bemobi_numeric_recovery import MAX_CALLS, recover_numeric_text
+
+
+def recover(provider, text, trace):
+    return asyncio.run(recover_numeric_text(provider, text, value_pattern=_VALUE_RE,
+                       row_signature=financial_row_signature, trace=trace))
+
+
+def test_copies_repeated_values_signed_cells_and_row_layout():
+    text = "Receita  -100  100\nCustos  100  (100)\nMargem  12,5 %\nReceita  100  100"
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            values = json.loads(payload)
+            assert all(not re.search(r"\d", value) for value in values.values())
+            assert list(values.values()).count("Receita") == 1
+            return json.dumps({k: {"Receita": "Inntekt", "Custos": "Kostnader",
+                                  "Margem": "Margin"}[v] for k, v in values.items()})
+
+    result = recover(Provider(), text, {})
+    assert result == text.replace("Receita", "Inntekt").replace("Custos", "Kostnader").replace("Margem", "Margin")
+    assert financial_row_signature(result) == financial_row_signature(text)
+    assert numeric_occurrences_match(text, result)
+
+
+def test_rejected_batch_is_split_and_bounded():
+    text = "\n".join(f"Receita {chr(65+i)} 100" for i in range(12))
+
+    class Provider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            values = json.loads(payload)
+            if len(values) > 6:
+                return "{}"
+            return json.dumps({k: v.replace("Receita", "Inntekt") for k, v in values.items()})
+
+    provider = Provider()
+    trace = {}
+    assert recover(provider, text, trace) == text.replace("Receita", "Inntekt")
+    assert provider.calls == trace["numeric_recovery_calls"] == 3
+
+
+@pytest.mark.parametrize("bad", ["Inntekt 999", "Inntekt\nNy", "-Inntekt", "ZXQVALUEAAAAQXZ", ""])
+def test_invalid_fragment_never_publishes(bad):
+    class Provider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            return json.dumps({key: bad for key in json.loads(payload)})
+
+    provider = Provider()
+    assert recover(provider, "Receita 100\nCustos 100", {}) is None
+    assert provider.calls <= MAX_CALLS
+
+
+def test_occurrence_check_rejects_lost_duplicates_and_invented_numbers():
+    assert not numeric_occurrences_match("100 100 200", "100 200")
+    assert not numeric_occurrences_match("100 200", "100 200 999")
+    assert numeric_occurrences_match("100 200", "200 100")
+
+
+def test_root_recovers_when_model_loses_duplicate_value():
+    class Provider:
+        async def complete(self, instruction, payload):
+            if payload.startswith("{"):
+                return json.dumps({k: v.replace("Receita", "Inntekt")
+                                   for k, v in json.loads(payload).items()})
+            return "Inntekt 100"
+
+    trace = {}
+    result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001",
+                                                "Receita 100 e 100", trace))
+    assert result == "Inntekt 100 e 100"
+    assert trace["numeric_recovery_successes"] == 1
+
+
+def test_table_recovery_restores_rows_when_ordinary_translation_fails():
+    text = "Receita  100  200\nCustos  -300  400"
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            if "fragmentene" in instruction:
+                return json.dumps({k: v.replace("Receita", "Inntekt").replace("Custos", "Kostnader")
+                                   for k, v in json.loads(payload).items()})
+            if payload.startswith("{"):
+                return "{}"
+            return "Inntekt 100 200 -300 400"
+
+    result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", text, {}))
+    assert result == "Inntekt  100  200\nKostnader  -300  400"
+
+
+def test_dense_table_without_structured_plan_still_requires_signed_row_layout():
+    text = "\n".join("Receita  100  200" for _ in range(65))
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            if payload.startswith("{"):
+                return json.dumps({k: "Inntekt" for k in json.loads(payload)})
+            if "ZXQVALUE" in payload:
+                return payload.replace("Receita", "Inntekt")
+            return payload.replace("Receita", "Inntekt").replace("\n", " ")
+
+    result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", text, {}))
+    assert financial_row_signature(result) == financial_row_signature(text)

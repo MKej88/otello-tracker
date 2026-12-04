@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from time import monotonic
 import hashlib
 import io
 import inspect
@@ -23,11 +25,15 @@ MAX_SUMMARY_CHARACTERS = 48_000
 # Bound total source size separately from the amount of new AI work per claim.
 MAX_DOCUMENT_CHUNKS = 120
 MAX_NEW_CHUNKS_PER_CLAIM = 6
+MAX_AI_CALLS_BEFORE_YIELD = 16
+MAX_SECONDS_BEFORE_YIELD = 150
 MIN_SPLIT_CHARACTERS = 600
 MAX_VALUE_SPLIT_DEPTH = 2
 MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
 MAX_SUMMARY_RESPONSE_CHARS = 16_384
 TRANSLATOR_VERSION = "bemobi-nb-v2"
+# Separate from checkpoint identity: keep verified legacy checkpoints reusable.
+TRANSLATION_ATTEMPT_POLICY = "numeric-recovery-v1"
 DEFAULT_WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 STALE_PROCESSING_HOURS = 6
 MAX_TRANSLATION_ATTEMPTS = 3
@@ -291,6 +297,19 @@ def validate_preserved_values(original: str, translated: str) -> list[str]:
     return sorted(source - target)
 
 
+def numeric_occurrences_match(original: str, translated: str) -> bool:
+    """Compare occurrences, not sets; allow ordinary prose to change word order."""
+    return Counter(_ordered_normalized_values(original)) == Counter(_ordered_normalized_values(translated))
+
+
+class NumericOccurrenceError(ValueError):
+    pass
+
+
+class FinancialRowPreservationError(ValueError):
+    pass
+
+
 class ValuePreservationError(ValueError):
     def __init__(self, missing_count: int):
         self.missing_count = missing_count
@@ -496,7 +515,7 @@ async def _translate_immutable_value_rows(provider, chunk: str, trace: dict | No
     return restored
 
 
-async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
+async def _translate_verified_chunk_legacy(provider, chunk_id: str, chunk: str, trace: dict,
                                    *, depth: int = 0) -> str:
     # A confidently identified table is handled before ordinary AI translation:
     # the model never sees its numeric cells and the program copies them exactly.
@@ -584,8 +603,49 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         raise ValuePreservationError(len(missing))
     if not table_ok(translated):
         trace["table_rows_unverified"] = len(table_signature)
-        raise ValueError("Finansielle tabellrader kunne ikke verifiseres")
+        raise FinancialRowPreservationError("Finansielle tabellrader kunne ikke verifiseres")
     return translated
+
+
+async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: dict,
+                                   *, depth: int = 0) -> str:
+    # Keep the proven fast path, including the existing bounded split strategy.
+    # Recover a complete root chunk if any child fails; never publish a partial
+    # translation or ask the model to recreate numeric values in recovery.
+    if depth:
+        return await _translate_verified_chunk_legacy(provider, chunk_id, chunk, trace, depth=depth)
+    try:
+        translated = await _translate_verified_chunk_legacy(provider, chunk_id, chunk, trace)
+        if not numeric_occurrences_match(chunk, translated):
+            raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
+        signature = financial_row_signature(chunk)
+        if len(signature) >= 2 and financial_row_signature(translated) != signature:
+            raise FinancialRowPreservationError("Finansielle tabellrader kunne ikke verifiseres")
+        return translated
+    except (ValuePreservationError, FinancialRowPreservationError, NumericOccurrenceError, WorkersAIError) as exc:
+        # Retry a malformed or truncated response with smaller fragments, not
+        # a provider-wide quota, outage, access or configuration failure.
+        if isinstance(exc, WorkersAIError) and exc.category not in {
+            "truncated", "request_too_large", "invalid_response", "empty_response",
+        }:
+            raise
+        if not _VALUE_RE.search(chunk):
+            raise
+        from bemobi_numeric_recovery import recover_numeric_text
+        trace["numeric_recovery_attempts"] = trace.get("numeric_recovery_attempts", 0) + 1
+        recovered = await recover_numeric_text(
+            provider, chunk, value_pattern=_VALUE_RE,
+            row_signature=financial_row_signature, trace=trace,
+        )
+        if recovered is None or not numeric_occurrences_match(chunk, recovered):
+            raise
+        trace["numeric_recovery_successes"] = trace.get("numeric_recovery_successes", 0) + 1
+        # Keep aggregate attempt counters; do not misreport a recovered child as
+        # the final failed chunk of this successful root.
+        for key in ("value_missing_count", "value_missing_kinds", "value_failed_chunk",
+                    "table_rows_unverified", "immutable_row_rejection"):
+            trace.pop(key, None)
+        return recovered
 
 
 def translated_object_key(content_hash: str) -> str:
@@ -757,12 +817,14 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
         if (checkpoint["identity"] != identity or not isinstance(translated, str)
                 or not translated.strip()
                 or hashlib.sha256(translated.encode()).hexdigest() != checkpoint["translation_sha256"]
-                or validate_preserved_values(original, translated)):
+                or validate_preserved_values(original, translated)
+                or not numeric_occurrences_match(original, translated)):
             return None
         # Existing verified text checkpoints can be reused, but recognized table
         # parts must also pass the newly introduced signed cell/row control.
-        if "part" in identity and plan_financial_rows(original) is not None:
-            if financial_row_signature(original) != financial_row_signature(translated):
+        signature = financial_row_signature(original)
+        if "part" in identity and len(signature) >= 2:
+            if signature != financial_row_signature(translated):
                 return None
         return translated
     except Exception:
@@ -773,6 +835,8 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     """Persist verified parts and do bounded new work; None means durable progress."""
     translations = []
     new = reused = 0
+    started = monotonic()
+    initial_calls = trace.get("ai_provider_calls", 0)
     for chunk_id, chunk in chunks:
         part_identity = {
             **identity, "part": chunk_id,
@@ -783,7 +847,12 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
         if translated is not None:
             reused += 1
         else:
-            if new >= MAX_NEW_CHUNKS_PER_CLAIM:
+            # Yield only at a durable boundary. A difficult chunk may exceed
+            # the soft threshold, but cannot prevent the next tick resuming.
+            if new >= MAX_NEW_CHUNKS_PER_CLAIM or (new and (
+                trace.get("ai_provider_calls", 0) - initial_calls >= MAX_AI_CALLS_BEFORE_YIELD
+                or monotonic() - started >= MAX_SECONDS_BEFORE_YIELD
+            )):
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
                 return None
@@ -1021,7 +1090,12 @@ async def process_pending_translations(
             f"""UPDATE source_documents
                SET translation_status='PROCESSING',
                    translation_attempts=translation_attempts+1,
-                   translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                   translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                   metadata_json=CASE WHEN json_valid(metadata_json) THEN
+                       CASE WHEN json_type(metadata_json)='object' THEN
+                           json_set(metadata_json,'$.translation_attempt_policy','{TRANSLATION_ATTEMPT_POLICY}')
+                       ELSE metadata_json END
+                       ELSE metadata_json END
                WHERE id=? AND {_ELIGIBLE}""",
             (document_id,),
         )
@@ -1129,7 +1203,7 @@ async def process_pending_translations(
                     await repository.run(
                         """UPDATE source_documents SET translation_status='PENDING',
                            translation_attempts=translation_attempts-1, translation_error=NULL,
-                           translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                           translation_processed_at=NULL
                            WHERE id=? AND translation_status='PROCESSING'
                              AND translation_attempts=?""",
                         (document_id, attempts_before + 1),
@@ -1142,6 +1216,8 @@ async def process_pending_translations(
             if missing:
                 trace["value_missing_count"] = len(missing)
                 raise ValuePreservationError(len(missing))
+            if not numeric_occurrences_match(text, full_translation):
+                raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
             if trace["translation_checkpoint"] != "reused":
                 try:
                     await _write_translation_checkpoint(bucket, identity, full_translation)
@@ -1308,32 +1384,25 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     diagnostics: list[dict[str, Any]] = []
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     queue = await translation_queue_health(repository)
-    native_replay = None
-    # Prioritize ordinary translation work; never claim diagnostics after a
-    # failed probe or a failed ordinary document. The temporary immutable replay
-    # also permits an idle queue (no probe needed for a single bounded call).
+    recovery = None
+    # One bounded recovery campaign, not a series of per-document resets.
+    # Never compete with due ordinary work, an active retry or failed AI.
     if (isinstance(provider, WorkersAIProvider) and not result["failed"]
-            and (probe is None or probe["status"] == "ok")):
+            and not result["selected"] and (probe is None or probe["status"] == "ok")):
         try:
-            from bemobi_native_value_replay import (
-                run_native_value_replay, requeue_accepted_292, requeue_verified_batch,
-            )
-            # One additional ordinary attempt for the accepted v3 fragment.
-            # No document is translated or published by the requeue itself.
-            if await requeue_accepted_292(repository, bucket, provider):
-                queue = await translation_queue_health(repository)
-            native_replay = await run_native_value_replay(repository, bucket, provider, fragment_detail=True)
-            if await requeue_verified_batch(repository, bucket, provider):
+            from bemobi_translation_recovery import requeue_one_verified_failure
+            recovery = await requeue_one_verified_failure(repository, bucket, provider)
+            if recovery is not None:
                 queue = await translation_queue_health(repository)
         except Exception:
-            native_replay = {"replay": "unavailable"}
+            recovery = {"status": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,
         "model": provider.model,
         "ai_probe": probe or {"status": "not_run"},
         "diagnostics": diagnostics,
-        **({"native_value_replay": native_replay} if native_replay is not None else {}),
+        **({"numeric_recovery_campaign": recovery} if recovery is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "
