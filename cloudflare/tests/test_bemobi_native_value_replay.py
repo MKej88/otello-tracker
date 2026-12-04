@@ -221,3 +221,79 @@ class FragmentDetailTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(repo.run.await_args_list[0].args[1][0], FRAGMENT_PREFIX+"287")
             self.assertEqual(result["immutable_row_rejection"],"fragment_digit")
             self.assertNotIn("private",json.dumps(result))
+
+
+class VerifiedBatchRetryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_batch_requires_exact_failure_evidence_and_requeues_once(self):
+        import sqlite3
+        from bemobi_native_value_replay import (
+            BATCH_RETRY_CASES, BATCH_RETRY_BUSY, BATCH_RETRY_SELECT,
+            BATCH_RETRY_UPDATE, BATCH_RETRY_HISTORY, BATCH_RETRY_EXPIRES,
+            requeue_verified_batch,
+        )
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.executescript("""
+          CREATE TABLE sources(id INTEGER,code TEXT);
+          INSERT INTO sources VALUES(1,'CVM');
+          CREATE TABLE source_documents(id INTEGER,source_id INTEGER,url TEXT,published_at TEXT,
+            document_type TEXT,translation_status TEXT,translation_attempts INTEGER,
+            translation_processed_at TEXT,translation_error TEXT,extraction_status TEXT,
+            summary_status TEXT,metadata_json TEXT);
+          CREATE TABLE job_runs(id INTEGER,job_name TEXT,metadata_json TEXT);
+        """)
+        for doc, (delivery, processed, missing, chars, old_count, _, _, run_id) in BATCH_RETRY_CASES.items():
+            db.execute("INSERT INTO source_documents VALUES(?,1,'verified',?,'CVM_IPE_METADATA',"
+                "'FAILED',3,?,?,'READY','FAILED','{\"is_latest_version\":1}')",
+                (doc,delivery,processed,f"verdikontroll feilet ({missing} mangler)"))
+            trace = {"document_id":doc,"outcome":"error","source_characters":chars,
+                     "source_chunks":old_count,"value_missing_count":missing}
+            if doc == 230:
+                trace.update(ai_binding_calls=0,parts_reused=8)
+            else:
+                trace.update(immutable_row_attempts=1,immutable_row_rejection="invalid_json",
+                    value_failed_chunk={250:"chunk-0024-2-1",254:"chunk-0018-1-1"}[doc])
+            metadata = {"steps":{"bemobi_translation":{"diagnostics":[trace]}}}
+            db.execute("INSERT INTO job_runs VALUES(?,'cloudflare_fast_refresh',?)",(run_id,json.dumps(metadata)))
+
+        class Repository:
+            async def all(self,sql,args):
+                assert sql in (BATCH_RETRY_BUSY,BATCH_RETRY_SELECT,BATCH_RETRY_HISTORY)
+                return [dict(row) for row in db.execute(sql,args)]
+            async def run(self,sql,args):
+                assert sql == BATCH_RETRY_UPDATE
+                return SimpleNamespace(meta=SimpleNamespace(changes=db.execute(sql,args).rowcount))
+
+        repo=Repository()
+        provider=WorkersAIProvider(object(),DEFAULT_WORKERS_AI_MODEL)
+        now=datetime(2026,12,4,tzinfo=timezone.utc)
+        with patch("bemobi_native_value_replay.read_translation_mirror",new=AsyncMock(return_value=b"pdf")) as read, \
+             patch("bemobi_native_value_replay.extract_pdf_text",return_value="source"), \
+             patch("bemobi_native_value_replay._batch_retry_source_matches",return_value=True) as shape:
+            self.assertIsNone(await requeue_verified_batch(repo,object(),provider,now=BATCH_RETRY_EXPIRES))
+            read.assert_not_awaited()
+            # A newer failure is not eligible. A failed mirror check cannot reset the row.
+            db.execute("UPDATE source_documents SET translation_processed_at='2026-12-04T15:00:00.000Z' WHERE id=250")
+            read.side_effect=ValueError("invalid mirror")
+            self.assertIsNone(await requeue_verified_batch(repo,object(),provider,now=now))
+            read.side_effect=None
+            shape.return_value=False
+            self.assertIsNone(await requeue_verified_batch(repo,object(),provider,now=now))
+            shape.return_value=True
+            self.assertEqual(await requeue_verified_batch(repo,object(),provider,now=now),230)
+            self.assertIsNone(await requeue_verified_batch(repo,object(),provider,now=now))
+            # Even an identical old failure cannot be reset again after the marker.
+            db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                "translation_processed_at=?,translation_error='verdikontroll feilet (1 mangler)' WHERE id=230",
+                (BATCH_RETRY_CASES[230][1],))
+            self.assertEqual(await requeue_verified_batch(repo,object(),provider,now=now),254)
+            rows=db.execute("SELECT id,translation_status,translation_attempts FROM source_documents ORDER BY id")
+            self.assertEqual([tuple(row) for row in rows],[(230,"FAILED",3),(250,"FAILED",3),(254,"PENDING",2)])
+            self.assertIsNone(await requeue_verified_batch(repo,object(),provider,now=now))
+
+    def test_batch_rejects_wrong_history_and_requires_real_split_repair(self):
+        from bemobi_native_value_replay import _batch_retry_history_matches, _batch_retry_source_matches
+        self.assertFalse(_batch_retry_history_matches(230,[]))
+        self.assertFalse(_batch_retry_history_matches(250,[{"trace":"{}"}]))
+        self.assertFalse(_batch_retry_source_matches(230,"unrelated source"))

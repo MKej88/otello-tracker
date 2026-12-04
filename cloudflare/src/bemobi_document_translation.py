@@ -1315,12 +1315,16 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     if (isinstance(provider, WorkersAIProvider) and not result["failed"]
             and (probe is None or probe["status"] == "ok")):
         try:
-            from bemobi_native_value_replay import run_native_value_replay, requeue_accepted_292
+            from bemobi_native_value_replay import (
+                run_native_value_replay, requeue_accepted_292, requeue_verified_batch,
+            )
             # One additional ordinary attempt for the accepted v3 fragment.
             # No document is translated or published by the requeue itself.
             if await requeue_accepted_292(repository, bucket, provider):
                 queue = await translation_queue_health(repository)
             native_replay = await run_native_value_replay(repository, bucket, provider, fragment_detail=True)
+            if await requeue_verified_batch(repository, bucket, provider):
+                queue = await translation_queue_health(repository)
         except Exception:
             native_replay = {"replay": "unavailable"}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
