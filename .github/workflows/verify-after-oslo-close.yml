@@ -52,7 +52,7 @@ jobs:
       - name: Run offline post-close regressions
         run: |
           PYTHONPATH=cloudflare/src python -m unittest discover -s cloudflare/tests -p test_after_oslo_close_refresh.py
-          PYTHONPATH=cloudflare/src python -m unittest discover -s cloudflare/tests -p test_after_oslo_fx.py
+          PYTHONPATH=cloudflare:cloudflare/src python -m unittest discover -s cloudflare/tests -p test_after_oslo_fx.py
           PYTHONPATH=cloudflare/src:tools python -m unittest discover -s tools/tests -p test_verify_after_oslo_close.py
           PYTHONPATH=cloudflare/src:tools python -m unittest discover -s tools/tests -p test_probe_free_oslo_fx.py
 
