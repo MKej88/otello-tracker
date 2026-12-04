@@ -252,7 +252,12 @@ SET translation_status='PENDING', translation_attempts=2, translation_error=NULL
  translation_processed_at=NULL, extraction_status='PENDING', summary_status='PENDING',
  metadata_json=json_set(metadata_json,'$.translation_verified_retry_1123',
    strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-WHERE """ + BATCH_RETRY_GUARD + " AND sd.url=? AND sd.translation_error=?"
+WHERE """ + BATCH_RETRY_GUARD + """
+ AND sd.url=? AND sd.translation_error=?
+ AND NOT EXISTS (SELECT 1 FROM source_documents active
+   WHERE active.id IN (230,250,254,292)
+     AND active.translation_status IN ('PENDING','PROCESSING'))
+"""
 BATCH_RETRY_HISTORY = """
 SELECT d.value AS trace FROM job_runs jr,
  json_each(CASE WHEN json_valid(jr.metadata_json) THEN jr.metadata_json ELSE '{}' END,
