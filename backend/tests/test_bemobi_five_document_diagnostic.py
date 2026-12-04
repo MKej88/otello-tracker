@@ -151,6 +151,7 @@ def test_collect_includes_exhausted_ir_metadata_without_persisting_ir_url(tmp_pa
                              "error": "value_validation:ValuePreservationError: verdikontroll feilet (2 mangler) secret"}]}
 
     monkeypatch.setattr(diag, "d1_client", lambda _: query)
+    monkeypatch.setattr(diag, "collect_failure_queue", lambda *_: None)
     diag.collect(tmp_path)
     assert ("BEMOBI_IR", 8702) in calls and ("BEMOBI_IR", 8703) in calls
     assert ("CVM", 298) in calls and ("CVM", 7536) in calls
@@ -378,3 +379,83 @@ def test_collect_fragment_replay_only_two_ids_and_safe_reason(capsys):
     assert keys == [FRAGMENT_PREFIX+str(i) for i in (287,7536)]
     output = capsys.readouterr().out
     assert output.count('"fragment_nonalpha_edge"') == 2 and "private" not in output
+
+
+def test_whole_failure_queue_has_complete_counts_and_safe_history(tmp_path,capsys):
+    import json
+    import sqlite3
+    import diagnose_bemobi_five_documents as diag
+
+    db=sqlite3.connect(":memory:")
+    db.row_factory=sqlite3.Row
+    db.executescript("""
+    CREATE TABLE sources(id INTEGER,code TEXT);
+    INSERT INTO sources VALUES(1,'CVM'),(2,'BEMOBI_IR'),(3,'OTHER');
+    CREATE TABLE source_documents(id INTEGER,source_id INTEGER,translation_status TEXT,
+      translation_attempts INTEGER,translation_error TEXT,translation_processed_at TEXT,
+      published_at TEXT,url TEXT,document_type TEXT,metadata_json TEXT);
+    CREATE TABLE job_runs(id INTEGER,job_name TEXT,started_at TEXT,metadata_json TEXT);
+    """)
+    url=("https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?"
+         "CodigoInstituicao=1&descTipo=IPE&numProtocolo=1&numSequencia=2&numVersao=1")
+    def add(doc,source,status,attempts,error,metadata='{"is_latest_version":1}'):
+        db.execute("INSERT INTO source_documents VALUES(?,?,?,?,?,NULL,date('now'),?,'CVM_IPE_METADATA',?)",
+                   (doc,source,status,attempts,error,url,metadata))
+    add(292,1,"FAILED",3,"verdikontroll feilet (2 mangler) private error")
+    add(294,1,"FAILED",3,"Finansielle tabellrader kunne ikke verifiseres")
+    add(296,1,"FAILED",4,"Maksimalt antall behandlingsforsøk etter avbrutt kjøring")
+    add(8702,2,"FAILED",2,"verdikontroll feilet (1 mangler)")
+    add(250,1,"PENDING",2,"private error")
+    add(251,1,"PROCESSING",1,None)
+    add(252,1,"READY",1,None)
+    add(253,1,"PENDING",0,None)
+    add(254,3,"FAILED",3,"excluded")
+    meta={"steps":{"bemobi_translation":{"diagnostics":[{"document_id":294,"outcome":"error",
+        "immutable_row_rejection":"fragment_digit","raw_response":"private trace"}]}}}
+    db.execute("INSERT INTO job_runs VALUES(1,'cloudflare_fast_refresh',strftime('%Y-%m-%dT%H:%M:%fZ','now'),?)",
+               (json.dumps(meta),))
+    def query(sql,params):
+        assert sql.lstrip().startswith(("SELECT","WITH"))
+        return {"results":[dict(row) for row in db.execute(sql,params)]}
+    details=diag.collect_failure_queue(tmp_path,query)
+    records=[json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    summary=records[0]
+    assert summary["complete"] is True and summary["detail_rows"]==6
+    assert summary["failure_queue_summary"]["failed"]==4
+    assert summary["failure_queue_summary"]["exhausted"]==3
+    assert summary["failure_queue_summary"]["pending"]==2
+    assert summary["failure_queue_summary"]["retry_pending"]==1
+    assert summary["failure_queue_summary"]["stale_processing"]==1
+    assert summary["failed_by_next_review"]=={"financial_rows":1,"investigate_interruption":1,
+        "ordinary_queue":1,"value_preservation":1}
+    assert {row["document_id"] for row in details}=={292,294,296,8702,250,251}
+    assert any(row.get("failure_queue_history",{}).get("immutable_row_rejection")=="fragment_digit"
+               for row in records if isinstance(row.get("failure_queue_history"),dict))
+    assert "private" not in json.dumps(records) and url not in json.dumps(records)
+    assert {row["document_id"] for row in diag.load_queue_originals(tmp_path)}=={294,296}
+    db.close()
+
+
+def test_whole_queue_marks_truncation_and_rejects_extra_foreign_original(tmp_path,monkeypatch,capsys):
+    import json
+    import pytest
+    import diagnose_bemobi_five_documents as diag
+    monkeypatch.setattr(diag,"MAX_QUEUE_DETAILS",1)
+    def query(sql,params):
+        if sql==diag.QUEUE_TOTALS_SQL:
+            return {"results":[{"source":"CVM","status":"FAILED","total":2,"exhausted":2,
+                                "retry_pending":0,"stale_processing":0}]}
+        if sql==diag.QUEUE_DETAILS_SQL:
+            return {"results":[{"document_id":999,"source":"CVM","status":"FAILED","queue_total":2,
+                "attempts":3,"error":"private","version":"latest","retry_state":"exhausted",
+                "delivery":"2026-09-01","url":"https://example.invalid/private","document_type":"CVM_IPE_METADATA"}]}
+        raise RuntimeError("history unavailable")
+    diag.collect_failure_queue(tmp_path,query)
+    output=capsys.readouterr().out
+    assert '"complete": false' in output and '"failure_queue_history": "unavailable"' in output
+    assert "private" not in output
+    assert diag.load_queue_originals(tmp_path)==[]
+    (tmp_path/"queue-originals.json").write_text(json.dumps([{"document_id":999,
+        "delivery":"2026-09-01","url":"https://example.invalid/private"}]))
+    with pytest.raises(ValueError):
+        diag.load_queue_originals(tmp_path)
