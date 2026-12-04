@@ -11,6 +11,7 @@ from src.after_oslo_fx import (
     REFERENCE_PREFIX,
     capture_fx_close_reference,
     fx_close_movement,
+    run_fx_close_capture,
 )
 from src.bemobi_after_oslo import closing_auction, otec_effect, iso
 
@@ -50,7 +51,9 @@ class Repository:
             return {"value": json.dumps(self.frozen)} if self.frozen else None
         if "s.code='EXCHANGERATE_DEV'" in sql:
             return self.latest
-        if "s.code='NORGES_BANK'" in sql:
+        if "s.code='NORGES_BANK'" in sql or (
+            "FROM fx_rates" in sql and "CASE s.code WHEN 'NORGES_BANK'" in sql
+        ):
             return {"rate": "1.72", "observed_at": iso(CLOSE - timedelta(days=1)), "source": "NORGES_BANK"}
         if "market_prices" in sql:
             return {"price": "18.50", "price_type": "CLOSE", "observed_at": iso(CLOSE), "source": "EURONEXT"}
@@ -75,6 +78,24 @@ class Repository:
 
 
 class OsloCloseFxTests(unittest.TestCase):
+    def test_unexpected_capture_failure_is_journaled_without_raw_error(self):
+        import sys
+        from types import SimpleNamespace
+
+        repo = Repository()
+        async def fail(*args, **kwargs):
+            raise RuntimeError("private provider detail")
+        with patch.dict(sys.modules, {"repository": SimpleNamespace(D1WriteRepository=lambda _: repo)}):
+            with patch("src.after_oslo_fx.capture_fx_close_reference", side_effect=fail):
+                result = asyncio.run(run_fx_close_capture(
+                    None, now=NOW, enabled=True, approved=True, api_key=None,
+                ))
+        self.assertEqual(result, {"status": "error", "reason": "capture_exception",
+                                  "error_type": "RuntimeError"})
+        self.assertEqual(len(repo.writes), 2)
+        self.assertTrue(repo.writes[0][1][0].startswith("brlnok_oslo_capture_attempt:"))
+        self.assertNotIn("private provider detail", repo.writes[0][1][1])
+
     def test_exact_near_close_observation_captured_and_frozen_once(self):
         repo = Repository()
         calls = []

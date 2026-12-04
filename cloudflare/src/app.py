@@ -62,6 +62,9 @@ D1_TIMING_ROUTES = frozenset({
 })
 
 app = FastAPI(
+    # Cloudflare's bundled OpenTelemetry API is not compatible with FastAPI's
+    # native instrumentation. Keep Worker/D1 diagnostics and request logs intact.
+    telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     title="Otello NAV-oversikt",
     version=API_VERSION,
     description="Cloudflare Worker API for Otello NAV-oversikt",

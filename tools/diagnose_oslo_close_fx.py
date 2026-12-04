@@ -6,6 +6,7 @@ import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -20,6 +21,10 @@ ALLOWED = {
     "fx_disabled_or_not_approved", "upstream_error", "provider_error",
     "missing_sanity_reference", "deviation_from_official_rate",
     "recovered_from_stored_quote", "no_valid_stored_reference",
+    "capture_exception", "reference_already_captured", "outside_reference_window",
+    "not_b3_trading_day", "historical_reference_unavailable", "no_valid_historical_reference",
+    "awaiting_reference_window", "feature_disabled", "license_not_approved",
+    "observation_not_newer", "provider_unavailable_or_invalid",
 }
 
 
@@ -59,6 +64,63 @@ def safe_attempt(row):
         "status": value.get("status") if value.get("status") in ALLOWED else None,
         "reason": value.get("reason") if value.get("reason") in ALLOWED else None,
         "observed_at": safe_time(value.get("observed_at")),
+        "error_type": safe_error_type(value.get("error_type")),
+    }
+
+
+def safe_error_type(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", value) else None
+
+
+def schedule_summary(result, expected):
+    rows = result.get("schedules") if isinstance(result, dict) else None
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError("invalid schedules")
+    actual = set()
+    for row in rows:
+        cron = row.get("cron") if isinstance(row, dict) else None
+        if not isinstance(cron, str) or not re.fullmatch(r"[A-Za-z0-9*?,/# -]{1,100}", cron):
+            raise ValueError("invalid cron")
+        actual.add(" ".join(cron.split()))
+    expected = set(expected)
+    return {"status": "ok" if actual == expected else "mismatch",
+            "active": sorted(actual), "missing": sorted(expected-actual),
+            "unexpected": sorted(actual-expected)}
+
+
+def safe_job(row):
+    return {
+        "job_name": row.get("job_name") if row.get("job_name") in {
+            "cloudflare_bemobi_oslo_reference", "cloudflare_after_oslo_close_refresh",
+        } else None,
+        "started_at": safe_time(row.get("started_at")),
+        "finished_at": safe_time(row.get("finished_at")),
+        "status": row.get("status") if row.get("status") in {
+            "RUNNING", "SUCCESS", "PARTIAL", "FAILED", "SKIPPED",
+        } else None,
+        "result": safe_attempt({"value": row.get("metadata_json")}),
+    }
+
+
+def safe_post_close(row):
+    try:
+        value = json.loads(row["value"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    steps = value.get("steps")
+    return {
+        "checked_at": safe_time(value.get("checked_at")),
+        "card_status": value.get("card_status") if value.get("card_status") in {
+            "ready", "waiting_reference", "missing_reference", "waiting_quote", "error",
+        } else None,
+        "fx_ready": value.get("fx_ready") is True,
+        "steps": {
+            name: safe_attempt({"value": json.dumps(steps[name])})
+            for name in ("bemobi_reference", "fx_reference", "bemobi_quote", "fx_quote")
+            if isinstance(steps, dict) and isinstance(steps.get(name), dict)
+        },
     }
 
 
@@ -94,6 +156,20 @@ def main():
             raise RuntimeError("D1 select failed")
         return result[0]["results"]
 
+    # Read-only Workers schedule API; D1 diagnostics continue if permission is missing.
+    schedules = {"status": "unavailable"}
+    try:
+        worker = os.environ.get("CLOUDFLARE_WORKER_NAME", "otello-tracker")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", worker):
+            raise ValueError("invalid worker name")
+        config_path = Path(__file__).resolve().parents[1] / "cloudflare" / "wrangler.jsonc"
+        expected = json.loads(config_path.read_text(encoding="utf-8"))["triggers"]["crons"]
+        schedules = schedule_summary(
+            request(f"/accounts/{account}/workers/scripts/{worker}/schedules"), expected,
+        )
+    except Exception as exc:
+        schedules["error_type"] = type(exc).__name__
+
     close = latest_close(datetime.now(UTC))
     day = close.astimezone(OSLO).date().isoformat()
     quotes = select(
@@ -113,8 +189,24 @@ def main():
     )
     ref = select("SELECT value,updated_at FROM runtime_state WHERE key=?",
                  ["brlnok_oslo_reference_v1:" + day])
+    bemobi_ref = select("SELECT value,updated_at FROM runtime_state WHERE key=?",
+                        ["bemobi_oslo_reference_v1:" + day])
+    post_close = select("SELECT value,updated_at FROM runtime_state WHERE key=?",
+                        ["bemobi_oslo_post_close_status_v1:" + day])
+    jobs = select(
+        """SELECT job_name,started_at,finished_at,status,metadata_json FROM job_runs
+           WHERE job_name IN ('cloudflare_bemobi_oslo_reference','cloudflare_after_oslo_close_refresh')
+             AND julianday(started_at) BETWEEN julianday(?) AND julianday(?)
+           ORDER BY julianday(started_at) LIMIT 50""",
+        [iso(close), iso(close+timedelta(hours=2))],
+    )
     print(json.dumps({
         "oslo_close": iso(close),
+        "worker_schedules": schedules,
+        "bemobi_reference_exists": bool(bemobi_ref),
+        "bemobi_reference": safe_attempt(bemobi_ref[0]) if bemobi_ref else None,
+        "post_close_refresh": safe_post_close(post_close[0]) if post_close else None,
+        "reference_jobs": [safe_job(row) for row in jobs],
         "reference_exists": bool(ref),
         "stored_observations": [safe_time(row.get("observed_at")) for row in quotes],
         "capture_attempts": [safe_attempt(row) for row in attempts],
