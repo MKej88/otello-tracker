@@ -232,3 +232,64 @@ def test_immutable_recovery_reports_bounded_rejection_without_raw_output():
     result = asyncio.run(_translate_immutable_value_rows(Provider(), "Receita 123,45", trace))
     assert result is None
     assert trace == {"immutable_row_rejection": "source_ineligible"}
+
+
+@pytest.mark.parametrize("fence", ["plain", "json", "JSON", "bare", "bom"])
+def test_immutable_recovery_accepts_only_complete_json_envelope(fence):
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            assert "Ingen Markdown" in instruction
+            raw = json.dumps({k: IMMUTABLE_LABELS[v] for k, v in json.loads(text).items()})
+            if fence == "plain":
+                return raw
+            if fence == "bom":
+                return "\ufeff" + raw
+            return "```" + ("" if fence == "bare" else fence) + "\n" + raw + "\n```"
+
+    trace = {}
+    result = asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace))
+    assert result == IMMUTABLE_EXPECTED
+    assert trace["immutable_json_envelope"] == ("plain" if fence in ("plain", "bom") else "fenced")
+    assert "immutable_row_rejection" not in trace
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("prefix", "invalid_json"), ("suffix", "json_extra_data"),
+    ("unclosed", "invalid_json_fence"), ("two_objects", "json_extra_data"),
+    ("duplicate", "duplicate_json_key"), ("trailing_comma", "invalid_json"),
+    ("nonfinite", "invalid_json"), ("fenced_digit", "fragment_content"),
+    ("fenced_missing", "key_mismatch"),
+])
+def test_immutable_json_envelope_never_bypasses_validation(mutation, reason):
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            out = {k: IMMUTABLE_LABELS[v] for k, v in json.loads(text).items()}
+            key = next(iter(out))
+            raw = json.dumps(out)
+            if mutation == "prefix":
+                return "Her er oversettelsen:\n" + raw
+            if mutation == "suffix":
+                return raw + "\nForklaring"
+            if mutation == "unclosed":
+                return "```json\n" + raw
+            if mutation == "two_objects":
+                return raw + raw
+            if mutation == "duplicate":
+                return "```json\n" + raw[:-1] + ", " + json.dumps(key) + ': "Duplikat"}\n```'
+            if mutation == "trailing_comma":
+                return raw[:-1] + ",}"
+            if mutation == "nonfinite":
+                return '{"segment_0":NaN}'
+            if mutation == "fenced_digit":
+                out[key] += " 999"
+            else:
+                del out[key]
+            return "```json\n" + json.dumps(out) + "\n```"
+
+    trace = {}
+    assert asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace)) is None
+    assert trace == {"immutable_row_rejection": reason}
