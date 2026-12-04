@@ -133,10 +133,20 @@ TRACE_COUNTERS = (
     "source_chunks", "source_characters", "value_missing_count", "value_chunk_retries",
     "value_chunk_splits", "protected_value_attempts", "protected_value_recovered",
     "protected_value_leaf_attempts", "protected_value_leaf_recovered",
+    "immutable_row_attempts", "immutable_row_recovered",
     "table_attempts", "table_fallbacks", "table_rows_unverified",
     "table_batch_attempts", "table_batch_recovered", "ai_provider_calls",
     "ai_binding_calls", "ai_responses", "parts_saved", "parts_reused",
 )
+
+
+
+IMMUTABLE_REJECTIONS = frozenset({
+    "source_ineligible", "segment_limit", "payload_limit", "response_shape",
+    "invalid_json", "key_mismatch", "fragment_type", "fragment_content",
+    "row_values_mismatch", "ordered_values_mismatch", "financial_signature_mismatch",
+    "missing_values", "parent_table_signature_mismatch",
+})
 
 
 def safe_failure_trace(row, document_id):
@@ -154,6 +164,9 @@ def safe_failure_trace(row, document_id):
         count = trace.get(key)
         if type(count) is int and 0 <= count <= 1_000_000:
             result[key] = count
+    rejection = trace.get("immutable_row_rejection")
+    if isinstance(rejection, str) and rejection in IMMUTABLE_REJECTIONS:
+        result["immutable_row_rejection"] = rejection
     chunk = trace.get("value_failed_chunk")
     if isinstance(chunk, str) and re.fullmatch(r"chunk-\d{4}(?:-[12]){0,2}", chunk):
         result["value_failed_chunk"] = chunk
@@ -306,17 +319,32 @@ def collect(folder):
     collect_native_replay(query)
 
 
+def r2_download_env(environ):
+    # Prefer a dedicated R2 read credential; otherwise retain the existing
+    # read-only credential supplied by this workflow. Never use a write token.
+    child = dict(environ)
+    token = child.pop("CLOUDFLARE_R2_READ_TOKEN", "").strip() or child.get("CLOUDFLARE_API_TOKEN", "").strip()
+    child.pop("CLOUDFLARE_READ_TOKEN", None)
+    if not token:
+        raise ValueError("Mangler R2-lesetilgang")
+    child["CLOUDFLARE_API_TOKEN"] = token
+    return child
+
+
 def read_r2(folder):
     bucket = os.environ["CLOUDFLARE_R2_BUCKET_NAME"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", bucket):
         raise ValueError("Ugyldig R2-bucket")
     wrangler = ROOT / "cloudflare" / "node_modules" / ".bin" / "wrangler"
 
+    r2_env = r2_download_env(os.environ)
+
     def download(key, path):
-        # Read-only token, fixed GET operation; suppress raw CLI output.
+        # Fixed GET operation only; suppress raw CLI output.
         subprocess.run([str(wrangler), "r2", "object", "get", bucket + "/" + key,
                         "--file=" + str(path), "--remote"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+                       env=r2_env)
 
     for row in load_rows(folder):
         document_id = row["document_id"]
@@ -324,8 +352,12 @@ def read_r2(folder):
             verify_stored_document(row, folder, download)
             (folder / str(document_id) / "verified").write_text("yes")
             print(f"Dokument {document_id}: R2-original verifisert")
+        except subprocess.TimeoutExpired:
+            print(f"Dokument {document_id}: R2-original ikke bekreftet (timeout)")
+        except subprocess.CalledProcessError:
+            print(f"Dokument {document_id}: R2-original ikke bekreftet (download_failed)")
         except Exception:
-            print(f"Dokument {document_id}: R2-original ikke bekreftet")
+            print(f"Dokument {document_id}: R2-original ikke bekreftet (validation_or_io_failed)")
 
 
 def load_rows(folder):

@@ -308,3 +308,25 @@ def test_native_replay_results_are_read_only_and_redacted(capsys):
     output = capsys.readouterr().out
     assert "private" not in output and "secret" not in output
     assert output.count('"markers_missing": 2') == 3
+
+
+def test_immutable_diagnostics_allowlist_and_r2_credential_isolation():
+    from diagnose_bemobi_five_documents import safe_failure_trace, r2_download_env
+    import pytest
+
+    trace = {"document_id": 292, "outcome": "error", "immutable_row_attempts": 1,
+             "immutable_row_recovered": 0, "immutable_row_rejection": "key_mismatch"}
+    result = safe_failure_trace({"trace": trace}, 292)
+    assert result["immutable_row_attempts"] == 1
+    assert result["immutable_row_recovered"] == 0
+    assert result["immutable_row_rejection"] == "key_mismatch"
+    trace["immutable_row_rejection"] = "private provider output"
+    assert "immutable_row_rejection" not in safe_failure_trace({"trace": trace}, 292)
+    env = {"CLOUDFLARE_READ_TOKEN": "d1", "CLOUDFLARE_R2_READ_TOKEN": "r2", "PATH": "/bin"}
+    assert r2_download_env(env) == {"CLOUDFLARE_API_TOKEN": "r2", "PATH": "/bin"}
+    assert env["CLOUDFLARE_READ_TOKEN"] == "d1"
+    assert r2_download_env({"CLOUDFLARE_API_TOKEN": "existing-read", "CLOUDFLARE_R2_READ_TOKEN": ""}) == {
+        "CLOUDFLARE_API_TOKEN": "existing-read",
+    }
+    with pytest.raises(ValueError):
+        r2_download_env({})

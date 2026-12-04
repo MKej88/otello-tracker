@@ -39,6 +39,15 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
         "tools/production_deploy_scope.py", "backend/tests/test_production_deploy_gate.py",
     }):
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": True}
+    # The shared workflow is edited only to change the five-document GET step
+    # in this narrowly scoped change. Do not run unrelated live CVM probes.
+    if changed and changed & FIVE and changed <= (FIVE | COMMON | {
+        "backend/tests/test_bemobi_five_document_diagnostic.py",
+        "backend/tests/test_select_bemobi_diagnostics.py",
+        "cloudflare/src/bemobi_document_translation.py",
+        "cloudflare/tests/test_bemobi_financial_rows.py",
+    }):
+        return {"five": True, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed is None or changed & COMMON:
         return {"five": True, "archive": True, "rad": pr, "jcp": bool(changed and changed & JCP) or pr, "brazil": changed is None or brazil}
     return {

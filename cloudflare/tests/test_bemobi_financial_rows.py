@@ -215,3 +215,20 @@ def test_immutable_recovery_does_not_call_ai_for_single_line_or_excess_segments(
     assert asyncio.run(_translate_immutable_value_rows(Provider(), "Receita 123,45")) is None
     assert asyncio.run(_translate_immutable_value_rows(
         Provider(), "\n".join("Receita 123,45" for _ in range(65)))) is None
+
+
+def test_immutable_recovery_reports_bounded_rejection_without_raw_output():
+    from bemobi_document_translation import _translate_immutable_value_rows
+
+    class Provider:
+        async def complete(self, instruction, text):
+            return "private invalid provider output"
+
+    trace = {}
+    result = asyncio.run(_translate_immutable_value_rows(Provider(), IMMUTABLE_ORIGINAL, trace))
+    assert result is None
+    assert trace == {"immutable_row_rejection": "invalid_json"}
+    trace = {}
+    result = asyncio.run(_translate_immutable_value_rows(Provider(), "Receita 123,45", trace))
+    assert result is None
+    assert trace == {"immutable_row_rejection": "source_ineligible"}
