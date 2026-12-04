@@ -1262,7 +1262,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             from bemobi_native_value_replay import run_native_value_replay, requeue_accepted_292
             # One additional ordinary attempt for the accepted v3 fragment.
             # No document is translated or published by the requeue itself.
-            await requeue_accepted_292(repository, bucket, provider)
+            if await requeue_accepted_292(repository, bucket, provider):
+                queue = await translation_queue_health(repository)
             native_replay = await run_native_value_replay(repository, bucket, provider, fragment_detail=True)
         except Exception:
             native_replay = {"replay": "unavailable"}
