@@ -322,8 +322,11 @@ def test_immutable_diagnostics_allowlist_and_r2_credential_isolation():
     assert result["immutable_row_rejection"] == "key_mismatch"
     trace["immutable_row_rejection"] = "private provider output"
     assert "immutable_row_rejection" not in safe_failure_trace({"trace": trace}, 292)
-    env = {"CLOUDFLARE_READ_TOKEN": "d1", "CLOUDFLARE_R2_API_TOKEN": "r2", "PATH": "/bin"}
+    env = {"CLOUDFLARE_READ_TOKEN": "d1", "CLOUDFLARE_R2_READ_TOKEN": "r2", "PATH": "/bin"}
     assert r2_download_env(env) == {"CLOUDFLARE_API_TOKEN": "r2", "PATH": "/bin"}
     assert env["CLOUDFLARE_READ_TOKEN"] == "d1"
+    assert r2_download_env({"CLOUDFLARE_API_TOKEN": "existing-read", "CLOUDFLARE_R2_READ_TOKEN": ""}) == {
+        "CLOUDFLARE_API_TOKEN": "existing-read",
+    }
     with pytest.raises(ValueError):
-        r2_download_env({"CLOUDFLARE_API_TOKEN": "unaliased"})
+        r2_download_env({})
