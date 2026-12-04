@@ -32,6 +32,8 @@ MAX_VALUE_SPLIT_DEPTH = 2
 MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
 MAX_SUMMARY_RESPONSE_CHARS = 16_384
 TRANSLATOR_VERSION = "bemobi-nb-v2"
+# Separate from checkpoint identity: keep verified legacy checkpoints reusable.
+TRANSLATION_ATTEMPT_POLICY = "numeric-recovery-v1"
 DEFAULT_WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 STALE_PROCESSING_HOURS = 6
 MAX_TRANSLATION_ATTEMPTS = 3
@@ -1088,7 +1090,12 @@ async def process_pending_translations(
             f"""UPDATE source_documents
                SET translation_status='PROCESSING',
                    translation_attempts=translation_attempts+1,
-                   translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                   translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                   metadata_json=CASE WHEN json_valid(metadata_json) THEN
+                       CASE WHEN json_type(metadata_json)='object' THEN
+                           json_set(metadata_json,'$.translation_attempt_policy','{TRANSLATION_ATTEMPT_POLICY}')
+                       ELSE metadata_json END
+                       ELSE metadata_json END
                WHERE id=? AND {_ELIGIBLE}""",
             (document_id,),
         )

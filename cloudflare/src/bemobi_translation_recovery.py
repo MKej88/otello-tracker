@@ -10,7 +10,7 @@ import hashlib
 import json
 
 from bemobi_document_translation import (
-    DEFAULT_WORKERS_AI_MODEL, WorkersAIProvider, _download_original,
+    DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
     extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
 )
 from bemobi_cvm_rad import filing_identity
@@ -18,15 +18,16 @@ from bemobi_ir_translation_intake import official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_translation_mirror import read_translation_mirror
 
-# A finite migration of previously observed failures, not automatic retries of
-# failures created by the new translation algorithm.
-CUTOFF = "2026-12-04T19:24:00Z"
+# A finite migration of pre-policy failures, not automatic retries of failures
+# created by the new algorithm. The policy is recorded at claim time, so a
+# delayed deployment or an in-flight older attempt cannot strand a document.
 GUARD = """
 sd.translation_status='FAILED' AND sd.translation_attempts>=3
-AND julianday(sd.translation_processed_at)<julianday(?)
+AND sd.translation_processed_at IS NOT NULL
 AND date(sd.published_at) BETWEEN date('now','-24 months') AND date('now')
 AND CASE WHEN json_valid(sd.metadata_json) THEN
  json_extract(sd.metadata_json,'$.translation_numeric_recovery_v1') IS NULL
+ AND json_extract(sd.metadata_json,'$.translation_attempt_policy') IS NOT ?
  ELSE 0 END
 AND (sd.translation_error LIKE '%verdikontroll feilet (% mangler)%'
  OR sd.translation_error LIKE '%Finansielle tabellrader kunne ikke verifiseres%'
@@ -109,7 +110,7 @@ async def verified_source(repository, bucket, row, *, fetcher=None):
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
-    candidates = await repository.all(SELECT_SQL, (CUTOFF,))
+    candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
     # A single ordinary attempt per invocation, never 20 simultaneous claims.
     # Check all bounded candidates until one verified original is found, but
     # stop after at most three reads per invocation.
@@ -125,7 +126,7 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         except Exception:
             continue
         result = await repository.run(UPDATE_SQL, (
-            CUTOFF, row["id"], row["url"], row["external_id"], row["published_at"],
+            TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
             row["translation_attempts"], row["translation_processed_at"],
             row["translation_error"], row["metadata_json"], row["content_sha256"],
         ))

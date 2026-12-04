@@ -5,7 +5,9 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from bemobi_document_translation import DEFAULT_WORKERS_AI_MODEL, WorkersAIProvider
+from bemobi_document_translation import (
+    DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider,
+)
 from bemobi_translation_recovery import requeue_one_verified_failure
 
 
@@ -24,11 +26,11 @@ class Repository:
         """)
 
     def add(self, doc, *, status="FAILED", attempts=3, latest=True, processed="2026-12-03T00:00:00Z",
-            error="value_validation:ValuePreservationError: verdikontroll feilet (1 mangler)"):
+            policy=None, error="value_validation:ValuePreservationError: verdikontroll feilet (1 mangler)"):
         today = datetime.now(timezone.utc).date().isoformat()
         self.db.execute("INSERT INTO source_documents VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (doc,1,"https://example.com/filing","external"+str(doc),today,"CVM_IPE_METADATA",
-             status,attempts,processed,error,json.dumps({"is_latest_version":latest}),None,None,None))
+             status,attempts,processed,error,json.dumps({"is_latest_version":latest, "translation_attempt_policy":policy}),None,None,None))
 
     async def all(self, query, args):
         return [dict(row) for row in self.db.execute(query,args)]
@@ -60,11 +62,11 @@ def test_recovery_once_and_no_parallel_retry():
     asyncio.run(scenario())
 
 
-def test_never_reset_unverified_newer_or_superseded():
+def test_never_reset_unverified_current_policy_or_superseded():
     async def scenario():
         repo=Repository()
         repo.add(1,latest=False)
-        repo.add(2,processed="2026-12-05T00:00:00Z")
+        repo.add(2,policy=TRANSLATION_ATTEMPT_POLICY)
         repo.add(3,error="download:HTTP 404")
         repo.add(4)
         provider=WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
