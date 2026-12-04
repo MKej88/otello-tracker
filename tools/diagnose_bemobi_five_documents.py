@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+from collections import Counter
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -19,6 +21,7 @@ from reactivate_bemobi_translation_documents import d1_client, verify_stored_doc
 from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
+from bemobi_cvm_rad import filing_identity
 from pypdf import PdfReader
 from bemobi_financial_rows import financial_row_signature, plan_financial_rows
 from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
@@ -285,6 +288,202 @@ def source_metrics(text):
     }
 
 
+# The fixed incident sample remains intact. Inventory the entire error queue
+# independently, with explicit completeness and a bounded readback budget.
+MAX_QUEUE_DETAILS = 100
+MAX_QUEUE_R2_EXTRA = 24
+QUEUE_TOTALS_SQL = """
+SELECT s.code AS source, sd.translation_status AS status, COUNT(*) AS total,
+ SUM(CASE WHEN sd.translation_status='FAILED' AND sd.translation_attempts>=3 THEN 1 ELSE 0 END) AS exhausted,
+ SUM(CASE WHEN sd.translation_status='PENDING' AND COALESCE(trim(sd.translation_error),'')<>'' THEN 1 ELSE 0 END) AS retry_pending,
+ SUM(CASE WHEN sd.translation_status='PROCESSING' AND (sd.translation_processed_at IS NULL
+    OR sd.translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')) THEN 1 ELSE 0 END) AS stale_processing
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code IN ('CVM','BEMOBI_IR')
+ AND sd.translation_status IN ('FAILED','PENDING','PROCESSING','READY','NOT_REQUIRED')
+GROUP BY s.code,sd.translation_status
+"""
+QUEUE_DETAILS_SQL = """
+SELECT sd.id AS document_id,s.code AS source,sd.translation_status AS status,
+ sd.translation_attempts AS attempts,sd.translation_error AS error,
+ sd.translation_processed_at AS processed_at,substr(sd.published_at,1,10) AS delivery,
+ sd.url,sd.document_type,COUNT(*) OVER () AS queue_total,
+ CASE WHEN s.code='CVM' AND json_valid(sd.metadata_json) THEN
+   CASE json_extract(sd.metadata_json,'$.is_latest_version') WHEN 1 THEN 'latest'
+     WHEN 0 THEN 'superseded' ELSE 'unknown' END
+   WHEN s.code='CVM' THEN 'unknown' ELSE 'not_applicable' END AS version,
+ CASE WHEN date(sd.published_at) BETWEEN date('now','-24 months') AND date('now')
+   THEN 1 ELSE 0 END AS within_24_months,
+ CASE WHEN sd.translation_status='PROCESSING' THEN
+   CASE WHEN sd.translation_processed_at IS NULL OR sd.translation_processed_at <
+     strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours') THEN 'stale_processing'
+     ELSE 'processing' END
+   WHEN sd.translation_attempts>=3 THEN 'exhausted'
+   WHEN sd.translation_attempts=0 AND sd.translation_status='PENDING' THEN 'eligible'
+   WHEN sd.translation_attempts<3 AND (sd.translation_processed_at IS NULL
+     OR sd.translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours'))
+     THEN 'eligible'
+   WHEN sd.translation_attempts BETWEEN 0 AND 2 THEN 'cooldown'
+   ELSE 'unknown' END AS retry_state
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code IN ('CVM','BEMOBI_IR') AND (
+ sd.translation_status IN ('FAILED','PROCESSING')
+ OR (sd.translation_status='PENDING' AND COALESCE(trim(sd.translation_error),'')<>''))
+ORDER BY sd.id LIMIT ?
+"""
+QUEUE_HISTORY_SQL = """
+WITH recent AS (
+ SELECT id,started_at,metadata_json FROM job_runs
+ WHERE job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+ AND started_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-7 days')
+ ORDER BY id DESC LIMIT 400
+), traces AS (
+ SELECT recent.id AS run_id,recent.started_at,
+ json_extract(d.value,'$.document_id') AS document_id,d.value AS trace,
+ ROW_NUMBER() OVER (PARTITION BY json_extract(d.value,'$.document_id') ORDER BY recent.id DESC) AS seq
+ FROM recent,json_each(CASE WHEN json_valid(recent.metadata_json) THEN recent.metadata_json
+   ELSE '{}' END,'$.steps.bemobi_translation.diagnostics') d
+ WHERE json_extract(d.value,'$.document_id') IN
+   (SELECT value FROM json_each(?))
+ AND json_extract(d.value,'$.outcome')='error'
+)
+SELECT run_id,started_at,document_id,trace FROM traces WHERE seq=1 ORDER BY document_id
+"""
+
+
+def queue_reason(error):
+    if isinstance(error, str) and "Maksimalt antall behandlingsforsøk etter avbrutt kjøring" in error:
+        return {"reason": "interrupted_exhausted"}
+    return classify_error(error)
+
+
+def queue_detail(row):
+    doc = row.get("document_id")
+    source = row.get("source")
+    status = row.get("status")
+    if (type(doc) is not int or doc<=0 or source not in ("CVM","BEMOBI_IR")
+            or status not in ("FAILED","PENDING","PROCESSING")):
+        raise ValueError("Ugyldig køidentitet")
+    attempts = row.get("attempts")
+    processed = row.get("processed_at")
+    try:
+        delivery = date.fromisoformat(row["delivery"]).isoformat()
+    except (TypeError, ValueError, KeyError):
+        delivery = None
+    version = row.get("version")
+    state = row.get("retry_state")
+    reason = queue_reason(row.get("error"))
+    if state not in ("eligible","cooldown","exhausted","processing","stale_processing"):
+        state = "unknown"
+    if state in ("eligible","cooldown","processing"):
+        action = "ordinary_queue"
+    elif state == "stale_processing" or reason["reason"] == "interrupted_exhausted":
+        action = "investigate_interruption"
+    elif version == "superseded":
+        action = "review_version_scope"
+    elif reason["reason"] == "financial_rows_unverified":
+        action = "financial_rows"
+    elif reason["reason"] in ("missing_values","value_validation_unknown"):
+        action = "value_preservation"
+    elif reason["reason"] == "ai_error":
+        action = "provider_diagnostics"
+    elif reason["reason"] in ("download_http","ocr_required","max_document_chunks"):
+        action = "source_or_extraction"
+    else:
+        action = "review_unknown"
+    return {
+        "document_id":doc,"source":source,"status":status,"delivery":delivery,
+        "attempts":attempts if type(attempts) is int and 0<=attempts<=100 else None,
+        "processed_at":processed if isinstance(processed,str) and re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z",processed) else None,
+        "version":version if version in ("latest","superseded","not_applicable") else "unknown",
+        "within_24_months":row.get("within_24_months")==1,
+        "retry_state":state,"next_review":action,**reason,
+    }
+
+
+def collect_failure_queue(folder, query):
+    """Current whole-queue metadata, not a claim that a historical trace proves root cause."""
+    totals = query(QUEUE_TOTALS_SQL, ())["results"]
+    counts = Counter()
+    for row in totals:
+        if (row.get("source") not in ("CVM","BEMOBI_IR")
+                or row.get("status") not in ("FAILED","PENDING","PROCESSING","READY","NOT_REQUIRED")):
+            raise ValueError("Uventet køstatus")
+        for key in ("total","exhausted","retry_pending","stale_processing"):
+            if type(row.get(key)) is not int or row[key]<0:
+                raise ValueError("Ugyldig køtelling")
+        counts[row["status"].lower()] += row["total"]
+        for key in ("exhausted","retry_pending","stale_processing"):
+            counts[key] += row[key]
+    expected = counts["failed"] + counts["retry_pending"] + counts["processing"]
+    rows = query(QUEUE_DETAILS_SQL, (MAX_QUEUE_DETAILS,))["results"]
+    if len(rows)>MAX_QUEUE_DETAILS:
+        raise ValueError("Kødetaljene overskrider grensen")
+    details = [queue_detail(row) for row in rows]
+    ids = [row["document_id"] for row in details]
+    if len(set(ids))!=len(ids):
+        raise ValueError("Duplikat i kødetaljer")
+    # Two snapshots can differ while the worker is processing; do not call
+    # the inventory complete when counts disagree or the cap truncates it.
+    actual = rows[0]["queue_total"] if rows else 0
+    complete = (type(actual) is int and actual==expected==len(rows)
+                and all(row.get("queue_total")==actual for row in rows))
+    print(json.dumps({"failure_queue_summary":{key:counts[key] for key in
+        ("ready","failed","exhausted","pending","retry_pending","processing","stale_processing","not_required")},
+        "detail_total":actual,"detail_rows":len(rows),"complete":complete,
+        "failed_by_reason":dict(Counter(row["reason"] for row in details if row["status"]=="FAILED")),
+        "failed_by_next_review":dict(Counter(row["next_review"] for row in details if row["status"]=="FAILED"))},
+        sort_keys=True))
+    for row in details:
+        print(json.dumps({"failure_queue_document":row},sort_keys=True))
+    try:
+        traces = query(QUEUE_HISTORY_SQL,(json.dumps(ids),))["results"] if ids else []
+        if len(traces)>len(ids):
+            raise ValueError("For mange historiske spor")
+        by_id = {}
+        for row in traces:
+            doc = row.get("document_id")
+            if type(doc) is int and doc in ids:
+                safe = safe_failure_trace(row,doc)
+                if safe is not None:
+                    by_id[doc]=safe
+        for doc in ids:
+            print(json.dumps({"document_id":doc,"failure_queue_history":by_id.get(doc,{"history":"not_found"})},
+                sort_keys=True))
+    except Exception:
+        print(json.dumps({"failure_queue_history":"unavailable"}))
+    # Only verified CVM identity candidates outside the original fixed sample.
+    # Extra files are local to the runner; no raw URL or error reaches logs.
+    extra = []
+    for row,info in zip(rows,details,strict=True):
+        if (info["status"]=="FAILED" and info["source"]=="CVM"
+                and info["document_id"] not in IDS and info["delivery"]
+                and row.get("document_type")=="CVM_IPE_METADATA"
+                and isinstance(row.get("url"),str) and filing_identity(row["url"])):
+            extra.append({"document_id":info["document_id"],"delivery":info["delivery"],"url":row["url"]})
+    print(json.dumps({"failure_queue_extra_r2_candidates":len(extra),
+        "selected":min(len(extra),MAX_QUEUE_R2_EXTRA)},sort_keys=True))
+    (folder/"queue-originals.json").write_text(json.dumps(extra[:MAX_QUEUE_R2_EXTRA]),encoding="utf-8")
+    return details
+
+
+def load_queue_originals(folder):
+    path = folder/"queue-originals.json"
+    if not path.is_file():
+        return []
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(rows,list) or len(rows)>MAX_QUEUE_R2_EXTRA
+            or any(not isinstance(row,dict) or type(row.get("document_id")) is not int
+                or row["document_id"]<=0 or row["document_id"] in IDS
+                or not isinstance(row.get("delivery"),str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",row["delivery"])
+                or not isinstance(row.get("url"),str) or not filing_identity(row["url"]) for row in rows)
+            or len({row["document_id"] for row in rows})!=len(rows)):
+        raise ValueError("Uventede ekstra køoriginaler")
+    return rows
+
+
 def collect(folder):
     query = d1_client("CLOUDFLARE_READ_TOKEN")
     folder.mkdir(parents=True, exist_ok=True)
@@ -334,6 +533,7 @@ def collect(folder):
     collect_immutable_replay(query, prefix=IMMUTABLE_PREVIOUS_PREFIX, label="immutable_replay_previous")
     collect_immutable_replay(query)
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
+    collect_failure_queue(folder,query)
 
 
 def r2_download_env(environ):
@@ -363,10 +563,10 @@ def read_r2(folder):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
                        env=r2_env)
 
-    for row in load_rows(folder):
+    def verify_row(row, downloader):
         document_id = row["document_id"]
         try:
-            verify_stored_document(row, folder, download)
+            verify_stored_document(row, folder, downloader)
             (folder / str(document_id) / "verified").write_text("yes")
             print(f"Dokument {document_id}: R2-original verifisert")
         except subprocess.TimeoutExpired:
@@ -375,6 +575,24 @@ def read_r2(folder):
             print(f"Dokument {document_id}: R2-original ikke bekreftet (download_failed)")
         except Exception:
             print(f"Dokument {document_id}: R2-original ikke bekreftet (validation_or_io_failed)")
+
+    for row in load_rows(folder):
+        verify_row(row,download)
+    # Extra GETs are bounded by total time, not just per-request timeout.
+    deadline = time.monotonic()+180
+    def extra_download(key,path):
+        remaining = deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError("Ekstra lesebudsjett brukt opp")
+        subprocess.run([str(wrangler),"r2","object","get",bucket+"/"+key,
+                        "--file="+str(path),"--remote"],check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                       timeout=min(45,remaining),env=r2_env)
+    for row in load_queue_originals(folder):
+        if time.monotonic()>=deadline:
+            print(json.dumps({"document_id":row["document_id"],"queue_original":"not_checked_budget"}))
+            continue
+        verify_row(row,extra_download)
 
 
 def load_rows(folder):
@@ -664,6 +882,19 @@ def diagnose(folder):
             except Exception:
                 metrics = {"original": "ir_pdf_not_verified"}
             print(json.dumps({"document_id": item["document_id"], **metrics}, sort_keys=True))
+    for row in load_queue_originals(folder):
+        doc = row["document_id"]
+        local = folder/str(doc)
+        if not (local/"verified").is_file():
+            print(json.dumps({"document_id":doc,"queue_original":"not_verified_r2"}))
+            continue
+        try:
+            with (local/"original.pdf").open("rb") as handle:
+                raw = bounded_read(handle,MAX_PDF)
+            metrics = source_metrics(extract_pdf_text(raw))
+            print(json.dumps({"document_id":doc,"queue_original":"verified_r2",**metrics},sort_keys=True))
+        except Exception:
+            print(json.dumps({"document_id":doc,"queue_original":"verified_r2_extraction_failed"}))
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 
