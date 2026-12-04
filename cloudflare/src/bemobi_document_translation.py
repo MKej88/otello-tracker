@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from time import monotonic
 import hashlib
 import io
 import inspect
@@ -24,6 +25,8 @@ MAX_SUMMARY_CHARACTERS = 48_000
 # Bound total source size separately from the amount of new AI work per claim.
 MAX_DOCUMENT_CHUNKS = 120
 MAX_NEW_CHUNKS_PER_CLAIM = 6
+MAX_AI_CALLS_BEFORE_YIELD = 16
+MAX_SECONDS_BEFORE_YIELD = 150
 MIN_SPLIT_CHARACTERS = 600
 MAX_VALUE_SPLIT_DEPTH = 2
 MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
@@ -613,8 +616,17 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         translated = await _translate_verified_chunk_legacy(provider, chunk_id, chunk, trace)
         if not numeric_occurrences_match(chunk, translated):
             raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
+        signature = financial_row_signature(chunk)
+        if len(signature) >= 2 and financial_row_signature(translated) != signature:
+            raise FinancialRowPreservationError("Finansielle tabellrader kunne ikke verifiseres")
         return translated
-    except (ValuePreservationError, FinancialRowPreservationError, NumericOccurrenceError):
+    except (ValuePreservationError, FinancialRowPreservationError, NumericOccurrenceError, WorkersAIError) as exc:
+        # Retry a malformed or truncated response with smaller fragments, not
+        # a provider-wide quota, outage, access or configuration failure.
+        if isinstance(exc, WorkersAIError) and exc.category not in {
+            "truncated", "request_too_large", "invalid_response", "empty_response",
+        }:
+            raise
         if not _VALUE_RE.search(chunk):
             raise
         from bemobi_numeric_recovery import recover_numeric_text
@@ -808,8 +820,9 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
             return None
         # Existing verified text checkpoints can be reused, but recognized table
         # parts must also pass the newly introduced signed cell/row control.
-        if "part" in identity and plan_financial_rows(original) is not None:
-            if financial_row_signature(original) != financial_row_signature(translated):
+        signature = financial_row_signature(original)
+        if "part" in identity and len(signature) >= 2:
+            if signature != financial_row_signature(translated):
                 return None
         return translated
     except Exception:
@@ -820,6 +833,8 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     """Persist verified parts and do bounded new work; None means durable progress."""
     translations = []
     new = reused = 0
+    started = monotonic()
+    initial_calls = trace.get("ai_provider_calls", 0)
     for chunk_id, chunk in chunks:
         part_identity = {
             **identity, "part": chunk_id,
@@ -830,7 +845,12 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
         if translated is not None:
             reused += 1
         else:
-            if new >= MAX_NEW_CHUNKS_PER_CLAIM:
+            # Yield only at a durable boundary. A difficult chunk may exceed
+            # the soft threshold, but cannot prevent the next tick resuming.
+            if new >= MAX_NEW_CHUNKS_PER_CLAIM or (new and (
+                trace.get("ai_provider_calls", 0) - initial_calls >= MAX_AI_CALLS_BEFORE_YIELD
+                or monotonic() - started >= MAX_SECONDS_BEFORE_YIELD
+            )):
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
                 return None

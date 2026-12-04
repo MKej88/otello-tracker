@@ -14,14 +14,13 @@ from bemobi_document_translation import (
     extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
 )
 from bemobi_cvm_rad import filing_identity
-from bemobi_ir_translation_intake import official_identity, DOCUMENT_TYPE
+from bemobi_ir_translation_intake import official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_translation_mirror import read_translation_mirror
 
 # A finite migration of previously observed failures, not automatic retries of
 # failures created by the new translation algorithm.
 CUTOFF = "2026-12-04T19:24:00Z"
-MARKER = "$.translation_numeric_recovery_v1"
 GUARD = """
 sd.translation_status='FAILED' AND sd.translation_attempts>=3
 AND julianday(sd.translation_processed_at)<julianday(?)
@@ -34,10 +33,10 @@ AND (sd.translation_error LIKE '%verdikontroll feilet (% mangler)%'
  OR sd.translation_error LIKE '%Maksimalt antall behandlingsforsøk etter avbrutt kjøring%')
 AND ((sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
  AND sd.document_type='CVM_IPE_METADATA'
- AND json_extract(sd.metadata_json,'$.is_latest_version')=1)
+ AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.is_latest_version')=1 ELSE 0 END)
  OR (sd.source_id IN (SELECT id FROM sources WHERE code='BEMOBI_IR')
  AND sd.document_type='BEMOBI_IR_FILING_PDF'
- AND json_extract(sd.metadata_json,'$.discovered_via')='bemobi_official_ir_news'))
+ AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.discovered_via')='bemobi_official_ir_news' ELSE 0 END))
 """
 BUSY = """
 NOT EXISTS (SELECT 1 FROM source_documents active JOIN sources s ON s.id=active.source_id
@@ -114,7 +113,12 @@ async def requeue_one_verified_failure(repository, bucket, provider):
     # A single ordinary attempt per invocation, never 20 simultaneous claims.
     # Check all bounded candidates until one verified original is found, but
     # stop after at most three reads per invocation.
-    for row in candidates[:3]:
+    # Rotate the bounded candidate slice every half hour so a missing mirror
+    # cannot permanently starve a later document. CAS still admits one retry.
+    from datetime import datetime, timezone
+    offset = int(datetime.now(timezone.utc).timestamp() // 1800) % max(1, len(candidates))
+    ordered = candidates[offset:] + candidates[:offset]
+    for row in ordered[:3]:
         try:
             if not await verified_source(repository, bucket, row):
                 continue

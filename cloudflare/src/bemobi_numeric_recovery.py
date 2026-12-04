@@ -63,15 +63,22 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         batch = batches.popleft()
         calls += 1
         trace["numeric_recovery_calls"] = trace.get("numeric_recovery_calls", 0) + 1
-        raw = await provider.complete(
-            "Oversett bare tekstverdiene i dette JSON-objektet til norsk bokmål. "
+        try:
+            raw = await provider.complete(
+                "Oversett bare tekstverdiene i dette JSON-objektet til norsk bokmål. "
             "Behold samme nøkler og betydning. Tall og skilletegn utenfor "
             "fragmentene settes tilbake fra originalen automatisk. Ikke legg "
             "til tall, linjeskift, markører, anførselstegn rundt fragmentene "
             "eller annen tekst. Hver verdi må begynne og slutte med en bokstav. "
             "Returner nøyaktig ett gyldig JSON-objekt.",
-            json.dumps(batch, ensure_ascii=False),
-        )
+                json.dumps(batch, ensure_ascii=False),
+            )
+        except Exception as exc:
+            if getattr(exc, "category", None) not in {
+                "truncated", "request_too_large", "invalid_response", "empty_response",
+            }:
+                raise
+            raw = None
         values, reason, _ = _table_response(raw)
         valid = reason is None and set(values) == set(batch)
         if valid:

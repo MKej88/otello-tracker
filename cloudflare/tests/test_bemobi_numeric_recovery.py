@@ -103,3 +103,18 @@ def test_table_recovery_restores_rows_when_ordinary_translation_fails():
 
     result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", text, {}))
     assert result == "Inntekt  100  200\nKostnader  -300  400"
+
+
+def test_dense_table_without_structured_plan_still_requires_signed_row_layout():
+    text = "\n".join("Receita  100  200" for _ in range(65))
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            if payload.startswith("{"):
+                return json.dumps({k: "Inntekt" for k in json.loads(payload)})
+            if "ZXQVALUE" in payload:
+                return payload.replace("Receita", "Inntekt")
+            return payload.replace("Receita", "Inntekt").replace("\n", " ")
+
+    result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", text, {}))
+    assert financial_row_signature(result) == financial_row_signature(text)
