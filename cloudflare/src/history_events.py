@@ -141,6 +141,28 @@ def _positive_decimal(value: Any) -> Decimal | None:
         return None
 
 
+# Source-backed final statements (presentation reconciliation only). These do not
+# insert trades, rewrite the ledger, or change NAV. Publication dates are Oslo dates.
+_FINAL_STATEMENTS = (
+    ("2025-02-03", "2025-02-19", "2025-02-19", 866690, 866690, "6576548",
+     "https://live.euronext.com/en/products/equities/company-news/2025-02-19-otello-corporation-share-buyback-program-status", "COMPLETED"),
+    ("2025-06-16", "2025-08-23", "2025-08-19", 5047130, 5047130, "65114879",
+     "https://live.euronext.com/en/products/equities/company-news/2025-08-23-otello-corporation-share-buyback-program-status", "COMPLETED"),
+    ("2025-09-22", "2026-02-03", "2026-02-03", 3689541, 3689541, "63202901",
+     "https://newsweb.oslobors.no/message/664780", "COMPLETED"),
+    ("2026-02-09", "2026-06-06", "2026-06-02", 3689541, 1497463, "27519982",
+     "https://live.euronext.com/en/products/equities/company-news/2026-06-06-otello-corporation-share-buyback-program-status", "EXPIRED"),
+)
+
+
+def _final_statement(start, as_of):
+    for program_start, published, trade, cap, bought, amount, url, state in _FINAL_STATEMENTS:
+        if start == program_start and published <= as_of:
+            return dict(date=published, trade_date=trade, max_shares=cap, purchased_shares=bought,
+                        cash_spent_nok=amount, url=url, source="Oslo Børs / Euronext", kind=state)
+    return None
+
+
 def _program_history(programs, purchases, starts, stops, as_of_date):
     """One row per registered program, never sum overlapping cumulative reports."""
     result = []
@@ -155,8 +177,8 @@ def _program_history(programs, purchases, starts, stops, as_of_date):
         rows = [p for p in by_program.get(program["id"], [])
                 if _date(p.get("trade_date")) and start <= p["trade_date"] <= as_of_date
                 and (_publication_date(p.get("published_at")) or p["trade_date"]) <= as_of_date
-                and _positive_int(p.get("cumulative_program_shares")) and not _metadata(p).get("corrected_by_message_id")]
-        latest = max(rows, key=lambda p: (p["trade_date"], p["id"]), default=None)
+                and _positive_int(p.get("cumulative_program_shares")) and not _metadata(p).get("corrected_by_message_id") and _otec_source(p)[0]]
+        latest = max(rows, key=lambda p: (p["trade_date"], _publication_date(p.get("published_at")) or "", p["id"]), default=None)
         bought = _positive_int(latest.get("cumulative_program_shares")) if latest else None
         cap = (_positive_int(_metadata(latest).get("max_program_shares")) if latest else None) or _positive_int(program.get("max_shares"))
         amount = _positive_decimal(latest.get("cumulative_program_amount_nok")) if latest else None
@@ -164,20 +186,47 @@ def _program_history(programs, purchases, starts, stops, as_of_date):
         stop = stops.get(key)
         start_event = starts.get(start)
         source_url, source = _otec_source(latest or program)
+        last_trade = latest["trade_date"] if latest else None
+        final = _final_statement(start, as_of_date)
+        # A confirmed exhaustion statement must reconcile BOTH numerator and denominator.
+        # Never attach a partial cumulative cash amount to a confirmed final share count.
+        if final:
+            cap, bought = final["max_shares"], final["purchased_shares"]
+            amount = _positive_decimal(final["cash_spent_nok"])
+            avg = amount / bought if amount and bought else None
+            last_trade = final["trade_date"]
+            source_url, source = final["url"], final["source"]
+        elif stop and _positive_int(stop.get("max_shares")):
+            final_cap = stop["max_shares"]
+            final_rows = [p for p in rows if _positive_int(p.get("cumulative_program_shares")) == final_cap
+                          and (_publication_date(p.get("published_at")) or p["trade_date"]) <= stop["date"]]
+            final_row = max(final_rows, key=lambda p: (p["trade_date"], p["id"]), default=None)
+            cap = bought = final_cap
+            amount = _positive_decimal(final_row.get("cumulative_program_amount_nok")) if final_row else None
+            avg = amount / bought if amount else (_positive_decimal(final_row.get("cumulative_program_avg_price_nok")) if final_row else None)
+            last_trade = final_row["trade_date"] if final_row else None
+            source_url, source = stop["url"], stop["source"]
         deadline = _date(program.get("end_date"))
+        newer = any(start < (_date(p.get("start_date")) or "") <= as_of_date and _otec_source(p)[0] for p in programs)
         state = ("CONFIRMED_COMPLETE" if stop else
+                 "CONFIRMED_EXPIRED" if final and final["kind"] == "EXPIRED" else
                  "LIMIT_REACHED_UNCONFIRMED" if cap and bought == cap else
-                 "CLOSED_UNCONFIRMED" if program.get("status") in ("COMPLETED", "CANCELLED", "SUPERSEDED") or (deadline and deadline < as_of_date) else
+                 "CLOSED_UNCONFIRMED" if program.get("status") in ("COMPLETED", "CANCELLED", "SUPERSEDED") or (deadline and deadline < as_of_date) or newer else
                  "REGISTERED_ACTIVE" if program.get("status") == "ACTIVE" else "UNKNOWN")
+        # Do not round 99.998% up to an apparent full 100%.
+        progress = round(bought/cap*100, 4) if bought is not None and cap else None
+        if progress is not None and bought < cap and progress >= 100:
+            progress = 99.9999
         result.append(dict(
             id=key, start_date=start, completion_date=stop["date"] if stop else None,
-            last_trade_date=latest["trade_date"] if latest else None,
+            last_trade_date=last_trade,
             max_shares=cap, purchased_shares=bought,
-            progress_pct=round(bought/cap*100, 2) if bought is not None and cap else None,
+            progress_pct=progress,
             cash_spent_nok=str(amount) if amount else None,
             average_price_nok=str(round(avg, 4)) if avg else None,
             state=state, start_url=start_event["url"] if start_event else None,
             completion_url=stop["url"] if stop else None, source_url=source_url, source=source,
+            closure_date=final["date"] if final and final["kind"] == "EXPIRED" else stop["date"] if stop else None,
         ))
     return sorted(result, key=lambda p: (p["start_date"], p["id"]), reverse=True)
 
@@ -230,11 +279,22 @@ def build_history_events(programs: list[dict], reports: list[dict], *, as_of_dat
         key = str(matches[0]["id"]) if len(matches) == 1 else f"announcement-{day}-{cap}"
         stop_by_program.setdefault(key, dict(id=f"buyback-end-{key}", date=day, company="Otello",
                                              title=f"Tilbakekjøpsprogram fullført – {cap:,} aksjer".replace(",", " "),
-                                             category="Programslutt", source=source, url=url))
+                                             category="Programslutt", source=source, url=url, max_shares=cap))
 
     # Historical messages already parsed into the purchase ledger: only the latest
     # recorded cumulative total reaching the documented maximum proves exhaustion.
     # An explicit per-message cap is stronger than the program's current cap.
+    # Reviewed historical final notices fill missing old archive metadata, without
+    # treating the expiration of a mandate as exhaustion.
+    for program in programs:
+        start = _date(program.get("start_date"))
+        final = _final_statement(start, as_of_date)
+        if final and final["kind"] == "COMPLETED":
+            key = str(program["id"])
+            cap = final["max_shares"]
+            stop_by_program[key] = dict(id=f"buyback-end-{key}", date=final["date"], company="Otello",
+                                        title=f"Tilbakekjøpsprogram fullført – {cap:,} aksjer".replace(",", " "),
+                                        category="Programslutt", source=final["source"], url=final["url"], max_shares=cap)
     missing_program_ends = 0
     for program in programs:
         key = str(program["id"])
@@ -247,7 +307,7 @@ def build_history_events(programs: list[dict], reports: list[dict], *, as_of_dat
         for purchase in by_program.get(program["id"], []):
             trade = _date(purchase.get("trade_date"))
             publication = _publication_date(purchase.get("published_at"))
-            if trade and publication and start <= trade <= publication <= as_of_date:
+            if trade and publication and start <= trade <= publication <= as_of_date and not _metadata(purchase).get("corrected_by_message_id") and _otec_source(purchase)[0]:
                 eligible.append((trade, publication, purchase))
         eligible.sort(key=lambda item: (item[0], item[1], item[2]["id"]))
         if eligible:
@@ -264,7 +324,7 @@ def build_history_events(programs: list[dict], reports: list[dict], *, as_of_dat
                     url, source = _otec_source(purchase)
                 stop_by_program[key] = dict(id=f"buyback-end-{key}", date=publication, company="Otello",
                                             title=f"Tilbakekjøpsprogram fullført – {cap:,} av {cap:,} aksjer kjøpt".replace(",", " "),
-                                            category="Programslutt", source=source, url=url)
+                                            category="Programslutt", source=source, url=url, max_shares=cap)
                 continue
         missing_program_ends += 1
     # Deduplicate identical same-day evidence from a directly archived message and the ledger.
