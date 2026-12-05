@@ -247,6 +247,8 @@ def test_buyback_dashboard_is_shareholder_focused_and_volume_backed(
     assert result["program"]["cumulative_shares"] == 600_393
     assert result["program"]["remaining_shares"] == 1_591_653
     assert result["program"]["progress_pct"] == 27.4
+    assert len(result["program_progress"]) == 10
+    assert result["program_progress"][-1] == {"date": "2026-08-14", "shares": 600_393}
     assert result["program"]["average_purchase_price_nok"] == "17"
     assert result["program"]["vwap_nok"] == "17"
     assert result["latest_week"]["shares"] == 59_512

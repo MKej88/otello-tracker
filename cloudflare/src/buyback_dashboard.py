@@ -344,6 +344,14 @@ async def buyback_dashboard(
         volumes = {str(row["trading_date"]): int(row["volume_shares"]) for row in rows}
     history = _enrich_history(raw_history, volumes)
     latest_metrics = await _latest_week_metrics(repository, latest)
+    program_progress = await repository.all(
+        """SELECT b.trade_date AS date, b.cumulative_program_shares AS shares
+               FROM buybacks b JOIN buyback_programs p ON p.id=b.program_id
+               WHERE p.external_program_id=? AND b.trade_date<=?
+                 AND b.cumulative_program_shares IS NOT NULL
+               ORDER BY b.trade_date, b.id""",
+        (latest["external_program_id"], as_of),
+    ) if latest is not None else []
 
     latest_payload = dict(latest) if latest is not None else None
     _normalize_latest_numeric_fields(latest_payload)
@@ -392,6 +400,7 @@ async def buyback_dashboard(
         "as_of_date": as_of,
         "program": program_summary,
         "latest_week": latest_payload,
+        "program_progress": program_progress,
         "shares": shares,
         "nav_effect": _nav_effect(nav_snapshot, latest, shares),
         "forecast": forecast,

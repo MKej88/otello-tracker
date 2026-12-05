@@ -343,6 +343,14 @@ def buyback_dashboard(
             _market_volumes(connection, raw_history),
         )
         latest_metrics = _latest_week_metrics(connection, latest)
+        program_progress = [dict(row) for row in connection.execute(
+            """SELECT b.trade_date AS date, b.cumulative_program_shares AS shares
+               FROM buybacks b JOIN buyback_programs p ON p.id=b.program_id
+               WHERE p.external_program_id=? AND b.trade_date<=?
+                 AND b.cumulative_program_shares IS NOT NULL
+               ORDER BY b.trade_date, b.id""",
+            (latest["external_program_id"], as_of),
+        ).fetchall()] if latest is not None else []
 
     latest_payload = dict(latest) if latest is not None else None
     _normalize_latest_numeric_fields(latest_payload)
@@ -391,6 +399,7 @@ def buyback_dashboard(
         "as_of_date": as_of,
         "program": program_summary,
         "latest_week": latest_payload,
+        "program_progress": program_progress,
         "shares": shares,
         "nav_effect": _nav_effect(nav_snapshot, latest, shares),
         "forecast": forecast,
