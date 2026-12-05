@@ -237,7 +237,7 @@ async function checkRichMobileViews(session) {
     await waitFor(session, "Boolean(window.__otelloTestFixtureHits) && document.readyState === 'complete'", "lokalt datarikt testdokument");
     const richViews = [
       ["historikk", "Historisk NAV-rabatt", HISTORY_PATH, ".historyAxisCard svg", ".historyKpiGrid .historyKpi", 4],
-      ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackHero", ".buybackKpis .buybackKpi", 3],
+      ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackProgressChart svg", ".buybackHero .buybackHeroFacts > div", 6],
       ["brasil", "Brasil", BRAZIL_PATH, ".brazilChangeTable", ".brazilDriverGrid .brazilDriverCard", 3],
     ];
     const failures = [];
@@ -249,6 +249,16 @@ async function checkRichMobileViews(session) {
           Boolean(document.querySelector(${JSON.stringify(selector)})) &&
           document.querySelectorAll(${JSON.stringify(cards)}).length === ${count} &&
           window.__otelloTestFixtureHits?.[${JSON.stringify(path)}] > 0`, `datarik ${heading} ved ${width}px`);
+        if (slug === "tilbakekjop") {
+          await waitFor(session, `document.querySelectorAll('.buybackTempoGrid > div').length === 3 &&
+            document.querySelectorAll('.buybackPriceFacts > div').length === 2 &&
+            document.querySelectorAll('.buybackScenarioResults > div').length === 4 &&
+            Boolean(document.querySelector('.buybackScenarioLabel input[type="number"]')) &&
+            Boolean(document.querySelector('.buybackScenarioRange')) &&
+            Boolean(document.querySelector('.buybackProgressChart svg .buybackGraphActualDot')) &&
+            Boolean(document.querySelector('.buybackHero [role="progressbar"]'))`,
+            "datarik tilbakekjøpsgraf, pristak og NAV-kalkulator");
+        }
         if (slug === "brasil") {
           await session.evaluate("document.querySelectorAll('.brazilDetailBlock').forEach(el => el.open = true)");
           await waitFor(session, "document.querySelectorAll('.brazilDetailMetric').length === 5", "fem utfylte Brasil-indikatorer");
