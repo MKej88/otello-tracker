@@ -243,6 +243,13 @@ def system_buyback_forecast_archive() -> dict:
     return read_forecast_archive(settings.database_path)
 
 
+@app.get("/api/buybacks/historical-validation")
+def system_buyback_historical_validation() -> dict:
+    from app.buybacks.historical_validation import historical_validation
+
+    return historical_validation(settings.database_path)
+
+
 @app.get("/api/buybacks/forecast")
 def system_buyback_forecast(
     as_of_date: date | None = Query(default=None),

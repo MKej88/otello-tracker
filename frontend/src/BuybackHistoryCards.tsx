@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { BuybackHistoricalValidation } from "./BuybackHistoricalValidation";
 
 type Week = { period_end:string; actual_shares:number; walk_forward_prediction_shares:number };
 export type HistoricalProgram = {
@@ -39,12 +40,15 @@ function sourceLink(url:string|null,label:string) {
 }
 export function BuybackProgramHistory({data,failed}:{data:ProgramHistoryPayload|null;failed:boolean}) {
   const programs=data?.buyback_programs??[];
-  return <section className="card cardStandard buybackHistory buybackProgramHistory">
+  return <>
+  <section className="card cardStandard buybackHistory buybackProgramHistory">
     <div className="cardHeader"><div><span className="label">Kapitalallokering</span><h3>Historiske tilbakekjøpsprogrammer</h3></div><span className="pill muted">{programs.length} programmer</span></div>
     {failed&&<p className="accuracyNote">Oppdatering av programhistorikken feilet. {programs.length?"Viser sist hentede data.":""}</p>}
     {programs.length?<><p className="buybackTableHint">Sveip sidelengs for alle programopplysninger.</p><div className="buybackTableWrap" role="region" aria-label="Historiske tilbakekjøpsprogrammer – rullbar tabell" tabIndex={0}><table className="buybackTable buybackProgramTable"><thead><tr><th>Programstart</th><th>Bekreftet fullføring</th><th>Status</th><th>Kjøpt / maks</th><th>Fremdrift</th><th>Snittkurs</th><th>Kapital brukt</th><th>Kilder</th></tr></thead><tbody>
       {programs.map(p=><tr key={p.id}><td>{date(p.start_date)}</td><td>{date(p.completion_date)}</td><td className={p.state==="CONFIRMED_COMPLETE"?"tableGood":""}>{states[p.state]??"Uavklart"}</td><td>{fmt(p.purchased_shares)} / {fmt(p.max_shares)}</td><td>{p.progress_pct==null?"–":fmt(p.progress_pct,1)+" %"}</td><td>{p.average_price_nok==null?"–":fmt(p.average_price_nok,2)+" kr"}</td><td>{p.cash_spent_nok==null?"–":fmt(Number(p.cash_spent_nok)/1e6,2)+" mill. kr"}</td><td><div className="buybackHistoryLinks">{sourceLink(p.start_url,"Start")}{sourceLink(p.completion_url,"Fullføring")}{sourceLink(p.source_url,"Siste grunnlag")}</div></td></tr>)}
     </tbody></table></div></>:<p className="accuracyNote">{data?.ready?"Ingen registrerte programmer tilgjengelig.":failed?"Kunne ikke hente programhistorikk.":"Henter programhistorikk …"}</p>}
     <p className="accuracyNote">Én rad per registrert program. Kapital og snittkurs bygger på siste akkumulerte rapporterte beløp; manglende tall fylles ikke inn. Fullføring følger dokumentert melding eller oppnådd kjøpsgrense med kilde, ikke mandatets planlagte sluttdato. Historikken kan være ufullstendig.</p>
-  </section>;
+  </section>
+  <BuybackHistoricalValidation/>
+  </>;
 }

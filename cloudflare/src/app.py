@@ -38,6 +38,7 @@ CACHE_POLICIES = {
     "/api/dashboard/discount-history": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/dashboard/nav-periods": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/buybacks/forecast": ("public, max-age=300", "public, max-age=900, stale-while-revalidate=1800"),
+    "/api/buybacks/historical-validation": ("public, max-age=300", "public, max-age=900, stale-while-revalidate=1800"),
     "/api/buybacks/forecast-archive": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/buybacks/dashboard": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/buybacks/overview-status": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
@@ -357,6 +358,12 @@ async def get_buyback_forecast_archive(request: Request) -> dict:
     from buyback_forecast_archive import read_forecast_archive
 
     return await read_forecast_archive(_repository(request))
+
+
+@app.get("/api/buybacks/historical-validation")
+async def get_buyback_historical_validation(request: Request) -> dict:
+    from buyback_historical_validation import historical_validation
+    return await historical_validation(_repository(request))
 
 
 @app.get("/api/buybacks/forecast")
