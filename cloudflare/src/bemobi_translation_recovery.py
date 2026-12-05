@@ -36,7 +36,8 @@ AND CASE WHEN json_valid(sd.metadata_json) THEN
  ELSE 0 END
 AND (sd.translation_error LIKE '%verdikontroll feilet (% mangler)%'
  OR sd.translation_error LIKE '%Finansielle tabellrader kunne ikke verifiseres%'
- OR instr(lower(sd.translation_error),'maksimalt antall behandlingsforsøk etter avbrutt kjøring')>0)
+ OR instr(lower(sd.translation_error),'maksimalt antall behandlingsforsøk etter avbrutt kjøring')>0
+ OR instr(sd.translation_error,'value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres')=1)
 AND ((sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
  AND sd.document_type='CVM_IPE_METADATA'
  AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.is_latest_version')=1 ELSE 0 END)
@@ -66,7 +67,7 @@ SET translation_status='PENDING',translation_attempts=2,
  extraction_status='PENDING',summary_status='PENDING',
  metadata_json=json_set(metadata_json,'$.translation_numeric_recovery_v1',
  json_object('previous_attempts',translation_attempts,
- 'previous_processed_at',translation_processed_at,'queued_at',
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?, 'queued_at',
  strftime('%Y-%m-%dT%H:%M:%fZ','now')))
 WHERE """ + GUARD + " AND " + BUSY + """
 AND sd.id=? AND sd.url=? AND sd.external_id IS ?
@@ -135,7 +136,7 @@ async def verified_source(repository, bucket, row, *, fetcher=None):
     if _ordered_normalized_values(text) != _ordered_normalized_values(
             "\n\n".join(chunk for _, chunk in chunks)):
         return None
-    return text
+    return hashlib.sha256(raw).hexdigest()
 
 
 async def requeue_one_verified_failure(repository, bucket, provider):
@@ -156,13 +157,14 @@ async def requeue_one_verified_failure(repository, bucket, provider):
     ordered = candidates[offset:] + candidates[:offset]
     for row in ordered[:3]:
         try:
-            if not await verified_source(repository, bucket, row):
+            verified_digest = await verified_source(repository, bucket, row)
+            if not isinstance(verified_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', verified_digest):
                 continue
         except Exception:
             continue
         try:
             result = await repository.run(UPDATE_SQL, (
-                TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
+                verified_digest, TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
                 row["translation_attempts"], row["translation_processed_at"],
                 row["translation_error"], row["metadata_json"], row["content_sha256"],
                 row.get("translated_pdf_key"),
