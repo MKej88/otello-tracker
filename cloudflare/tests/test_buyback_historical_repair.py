@@ -33,7 +33,7 @@ def message(i):
                            title="Share buyback program status",
                            body="Unrecognized historical prose",
                            corrected_by_message_id=0,
-                           published_at="2023-01-23T12:00:00Z",
+                           published_at="2024-06-23T12:00:00Z",
                            public_url=f"https://newsweb.oslobors.no/message/{i}")
 
 
@@ -45,12 +45,12 @@ class HistoricalRepairTests(unittest.IsolatedAsyncioTestCase):
              patch.object(repair,"fetch_message",AsyncMock(side_effect=lambda i,**kw: items[i])) as fetch:
             first = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert first["written"] == 10
-            assert first["next_from"] == "2023-01-01"
+            assert first["next_from"] == "2024-06-20"
             same = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert same["reason"] == "already_attempted_today"
             second = await repair.repair_historical_buyback_data(repository,target_date="2026-12-06")
             assert second["written"] == 2
-            assert second["next_from"] == "2023-02-01"
+            assert second["next_from"] == "2024-07-01"
             assert fetch.await_count == 12
             assert discover.await_count == 2
             assert len(repository.documents) == 12
@@ -60,14 +60,14 @@ class HistoricalRepairTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(repair,"discover_otec_messages",AsyncMock(side_effect=RuntimeError("offline"))):
             result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert result["status"] == "partial"
-            assert repository.state["next_from"] == "2023-01-01"
+            assert repository.state["next_from"] == "2024-06-20"
         with patch.object(repair,"discover_otec_messages",AsyncMock(return_value=[])):
             result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-06")
-            assert result["next_from"] == "2023-02-01"
+            assert result["next_from"] == "2024-07-01"
 
     async def test_completed_scan_does_not_make_network_calls(self):
         repository = Repository()
-        repository.state = {"next_from":"2023-02-01","end":"2023-01-31","through":"2023-01-31"}
+        repository.state = {"next_from":"2024-07-01","end":"2024-06-30","through":"2024-06-30"}
         with patch.object(repair,"discover_otec_messages",AsyncMock()) as discover:
             result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert result["reason"] == "historical_scan_complete"

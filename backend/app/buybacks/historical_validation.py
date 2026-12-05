@@ -11,32 +11,32 @@ from zoneinfo import ZoneInfo
 from app.buybacks.forecast_model import METHOD_VERSION, point_estimate
 from app.marketdata.oslo_calendar import oslo_bors_trading_days
 
-START = date(2023, 1, 1)
+START = date(2024, 6, 20)
 OSLO = ZoneInfo("Europe/Oslo")
 PROGRAMS = """
 SELECT p.id, p.external_program_id, p.start_date, p.max_shares,
        sd.url, sd.published_at, sd.metadata_json
 FROM buyback_programs p JOIN source_documents sd ON sd.id=p.source_document_id
-WHERE p.start_date >= '2023-01-01' ORDER BY p.start_date, p.id
+WHERE p.start_date >= '2024-06-20' ORDER BY p.start_date, p.id
 """
 PURCHASES = """
 SELECT b.id,b.program_id,b.period_start,b.trade_date,b.shares,b.cumulative_program_shares,
        sd.url,sd.published_at,sd.metadata_json
 FROM buybacks b JOIN source_documents sd ON sd.id=b.source_document_id
 JOIN buyback_programs p ON p.id=b.program_id
-WHERE p.start_date >= '2023-01-01' AND b.trade_date<=?
+WHERE p.start_date >= '2024-06-20' AND b.trade_date<=?
 ORDER BY b.trade_date,b.id
 """
 CAPS = """
 SELECT c.program_id,c.effective_at,c.max_price_nok,sd.url,sd.published_at,sd.metadata_json
 FROM buyback_program_cap_history c JOIN source_documents sd ON sd.id=c.source_document_id
 JOIN buyback_programs p ON p.id=c.program_id
-WHERE p.start_date >= '2023-01-01' ORDER BY c.effective_at,c.id
+WHERE p.start_date >= '2024-06-20' ORDER BY c.effective_at,c.id
 """
 ACTIVITY = """
 SELECT m.trading_date,m.volume_shares,m.last_price_nok,m.quality
 FROM market_activity m JOIN instruments i ON i.id=m.instrument_id
-WHERE i.symbol='OTEC' AND m.trading_date >= '2022-11-01' AND m.trading_date<=?
+WHERE i.symbol='OTEC' AND m.trading_date >= '2024-06-20' AND m.trading_date<=?
 ORDER BY m.trading_date, CASE WHEN m.quality='HISTORICAL_EXPORT' THEN 1 ELSE 0 END,m.id
 """
 
@@ -108,6 +108,7 @@ EVIDENCE = """
 SELECT sd.id,sd.url,sd.published_at,sd.metadata_json
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
 WHERE s.code='NEWSWEB' AND sd.external_id LIKE 'otec-buyback-history:%'
+AND substr(sd.published_at,1,10)>='2024-06-20'
 ORDER BY sd.published_at,sd.id
 """
 REPAIR_STATE = "SELECT value FROM runtime_state WHERE key='otec_buyback_historical_repair_v1'"
@@ -211,7 +212,7 @@ def replay(programs,purchases,caps,activity,*,as_of,extra_terms=None):
     market={}
     for a in activity:
         d=day(a.get("trading_date"))
-        if d and d<=as_of and number(a.get("volume_shares")):
+        if d and START<=d<=as_of and number(a.get("volume_shares")):
             market[d]=a
     by_program=defaultdict(list)
     caps_by_program=defaultdict(list)
@@ -250,6 +251,11 @@ def replay(programs,purchases,caps,activity,*,as_of,extra_terms=None):
             frozen=monday-timedelta(days=3)
             trading=oslo_bors_trading_days(monday,friday)
             if friday>as_of or not trading:
+                continue
+            # The first supported forecast requires twenty sessions within the source coverage.
+            # Pre-coverage weeks are outside scope, not missing observations.
+            expected=oslo_bors_trading_days(frozen-timedelta(days=60),frozen)[-20:]
+            if len(expected)!=20 or expected[0]<START:
                 continue
             valid=[r for r in reports if official(r) and publication(r.get("published_at")) and trading[-1]<=publication(r["published_at"])<=as_of
                    and day(r["period_start"])<=trading[0] and trading[-1]<=day(r["trade_date"])<=friday
@@ -303,8 +309,7 @@ def replay(programs,purchases,caps,activity,*,as_of,extra_terms=None):
                 continue
             cap=number(cap_rows[-1]["max_price_nok"])
             # All twenty expected sessions, not just any twenty older observations.
-            expected=oslo_bors_trading_days(frozen-timedelta(days=60),frozen)[-20:]
-            if len(expected)!=20 or any(d not in market for d in expected):
+            if any(d not in market for d in expected):
                 skip("MISSING_ADV20",monday.year)
                 continue
             lookback=[market[d] for d in expected]
@@ -329,7 +334,7 @@ def replay(programs,purchases,caps,activity,*,as_of,extra_terms=None):
         all_rows.extend(result)
         program_stats.append(dict(program_id=str(p["id"]),program_start=start.isoformat(),**metrics(result),excluded=sum(reasons.values()),reasons=dict(reasons)))
     all_rows.sort(key=lambda r:(r["week_start"],r["program_id"]))
-    years=[dict(year=y,**metrics([r for r in all_rows if r["week_start"].startswith(str(y))]),excluded=sum(annual_skips[str(y)].values()),reasons=dict(annual_skips[str(y)])) for y in range(2023,as_of.year+1)]
+    years=[dict(year=y,**metrics([r for r in all_rows if r["week_start"].startswith(str(y))]),excluded=sum(annual_skips[str(y)].values()),reasons=dict(annual_skips[str(y)])) for y in range(START.year,as_of.year+1)]
     return dict(ready=True,kind="RECONSTRUCTED",methodology_version=METHOD_VERSION,requested_from=START.isoformat(),
                 first_scored_week=all_rows[0]["week_start"] if all_rows else None,last_scored_week=all_rows[-1]["week_end"] if all_rows else None,
                 market_from=min(market).isoformat() if market else None,market_to=max(market).isoformat() if market else None,

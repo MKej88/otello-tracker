@@ -20,10 +20,22 @@ def test_historical_replay_is_separate_and_does_not_use_future_cap_or_volume():
     assert result==worker_replay(p,r,c,a,as_of="2025-10-14")
     assert result["total"]["weeks"]==1
     assert result["total"]["predicted_shares"]==12500
-    assert result["years"][0]["year"]==2023
+    assert result["years"][0]["year"]==2024
     assert result["years"][0]["wmape_pct"] is None
     assert replay(p,r,[{**c[0],"published_at":"2025-10-07"}],a,as_of="2025-10-14")["reasons"]["MISSING_HISTORICAL_PRICE_CAP"]==1
     assert replay(p,r,c,a[:-1],as_of="2025-10-14")["reasons"]["MISSING_ADV20"]==1
     assert replay(p,r,c,[{**x,"last_price_nok":"21"} for x in a],as_of="2025-10-14")["total"]["predicted_shares"]==0
     assert replay([{**p[0],"metadata_json":"{}"}],r,c,a,as_of="2025-10-14")["reasons"]["MISSING_HISTORICAL_SHARE_LIMIT"]==1
     assert replay(p,[{**r[0],"trade_date":"2025-10-09"}],c,a,as_of="2025-10-14")["reasons"]["NO_UNAMBIGUOUS_FULL_WEEK"]==1
+
+
+def test_replay_omits_programs_and_market_before_verified_coverage():
+    p,r,c,a=fixture()
+    early_program={**p[0],"id":2,"start_date":"2023-06-20"}
+    early_report={**r[0],"program_id":2,"trade_date":"2023-06-30","period_start":"2023-06-26","published_at":"2023-07-03"}
+    result=replay([early_program,*p],[early_report,*r],c,[{"trading_date":"2023-06-20","volume_shares":10000,"last_price_nok":"8"},*a],as_of="2025-10-14")
+    assert result["requested_from"]=="2024-06-20"
+    assert all(y["year"]>=2024 for y in result["years"])
+    assert len(result["programs"])==1
+    assert result["market_from"]>="2024-06-20"
+    assert result["total"]["weeks"]==1

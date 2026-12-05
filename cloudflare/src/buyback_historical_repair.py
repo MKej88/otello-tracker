@@ -15,7 +15,7 @@ from buyback_program_terms import is_program_update_title, _reference_date, pars
 from history_events import classify_buyback_lifecycle
 
 KEY = "otec_buyback_historical_repair_v1"
-FIRST = "2023-01-01"
+FIRST = "2024-06-20"
 MAX_MESSAGES = 10
 PREFIX = "otec-buyback-history:"
 _SHARE_CAP = re.compile(r"maximum number of shares that can be purchased under this buyback program is ([\d, ]+)", re.I)
@@ -91,7 +91,8 @@ async def repair_historical_buyback_data(repository,*,target_date,fetcher=None):
     state=json.loads(row["value"]) if row else {"next_from":FIRST,"through":None,"messages":0,"review":0}
     end=state.get("end") or (date.fromisoformat(target_date)-timedelta(days=21)).isoformat()
     state["end"]=end
-    start=state["next_from"]
+    start=max(FIRST,state["next_from"])
+    state["next_from"]=start
     if start>end:
         return {"status":"skipped","reason":"historical_scan_complete",**state}
     if state.get("attempt_date")==target_date:
