@@ -12,6 +12,7 @@ import json
 from bemobi_document_translation import (
     DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
     extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
+    recovery_error_kind,
 )
 from bemobi_cvm_rad import filing_identity
 from bemobi_ir_translation_intake import official_identity
@@ -110,7 +111,11 @@ async def verified_source(repository, bucket, row, *, fetcher=None):
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
-    candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
+    try:
+        candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
+    except Exception as exc:
+        return {"status": "unavailable", "stage": "select",
+                "error_kind": recovery_error_kind(exc)}
     # A single ordinary attempt per invocation, never 20 simultaneous claims.
     # Check all bounded candidates until one verified original is found, but
     # stop after at most three reads per invocation.
@@ -125,11 +130,15 @@ async def requeue_one_verified_failure(repository, bucket, provider):
                 continue
         except Exception:
             continue
-        result = await repository.run(UPDATE_SQL, (
-            TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
-            row["translation_attempts"], row["translation_processed_at"],
-            row["translation_error"], row["metadata_json"], row["content_sha256"],
-        ))
+        try:
+            result = await repository.run(UPDATE_SQL, (
+                TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
+                row["translation_attempts"], row["translation_processed_at"],
+                row["translation_error"], row["metadata_json"], row["content_sha256"],
+            ))
+        except Exception as exc:
+            return {"status": "unavailable", "stage": "update",
+                    "error_kind": recovery_error_kind(exc)}
         if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
             return {"status": "requeued", "document_id": row["id"]}
     return {"status": "no_verified_candidate"} if candidates else None

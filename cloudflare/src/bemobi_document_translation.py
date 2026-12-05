@@ -1362,6 +1362,37 @@ async def probe_workers_ai(provider: WorkersAIProvider) -> dict[str, Any]:
                 "error": _ai_error_info(exc)}
 
 
+RECOVERY_ERROR_KINDS = frozenset({
+    "missing_column", "missing_table", "sql_syntax", "sql_binding",
+    "invalid_json", "not_authorized", "constraint", "database_limit",
+    "module_import", "timeout", "http_error", "runtime_error", "other",
+})
+
+
+def recovery_error_kind(exc):
+    """Classify a failure without emitting SQL, exception text or credentials."""
+    message = str(exc).casefold()
+    if isinstance(exc, ImportError):
+        return "module_import"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    for tokens, kind in (
+        (("no such column", "has no column named", "unknown column"), "missing_column"),
+        (("no such table",), "missing_table"),
+        (("syntax error", "incomplete input", "near "), "sql_syntax"),
+        (("binding", "bind parameter", "bind or column index", "parameter count", "wrong number of"), "sql_binding"),
+        (("malformed json", "invalid json"), "invalid_json"),
+        (("not authorized", "permission denied", "authorization denied"), "not_authorized"),
+        (("constraint failed", "constraint violation"), "constraint"),
+        (("too many sql variables", "too many subqueries", "too many rows", "query limit", "statement too long", "too complex"), "database_limit"),
+    ):
+        if any(token in message for token in tokens):
+            return kind
+    if type(exc).__name__ == "HTTPError":
+        return "http_error"
+    return "runtime_error" if isinstance(exc, RuntimeError) else "other"
+
+
 async def run_translation_queue(repository: Any, bucket: Any, provider: TranslationProvider | None,
                                 *, limit: int = 3) -> dict[str, Any]:
     if provider is None or bucket is None:
@@ -1389,13 +1420,17 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Never compete with due ordinary work, an active retry or failed AI.
     if (isinstance(provider, WorkersAIProvider) and not result["failed"]
             and not result["selected"] and (probe is None or probe["status"] == "ok")):
+        stage = "import"
         try:
             from bemobi_translation_recovery import requeue_one_verified_failure
+            stage = "campaign"
             recovery = await requeue_one_verified_failure(repository, bucket, provider)
-            if recovery is not None:
+            if recovery is not None and recovery.get("status") == "requeued":
+                stage = "queue_health"
                 queue = await translation_queue_health(repository)
-        except Exception:
-            recovery = {"status": "unavailable"}
+        except Exception as exc:
+            recovery = {"status": "unavailable", "stage": stage,
+                        "error_kind": recovery_error_kind(exc)}
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,

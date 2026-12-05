@@ -504,8 +504,12 @@ def load_queue_originals(folder):
 
 # Reuse the real Worker eligibility predicate rather than inventing a second
 # recovery policy. SQL extracts only fixed labels/counts, never raw metadata.
-from bemobi_translation_recovery import GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE
-from bemobi_document_translation import TRANSLATION_ATTEMPT_POLICY
+from bemobi_translation_recovery import (
+    GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
+)
+from bemobi_document_translation import (
+    TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
+)
 
 CAMPAIGN_ELIGIBILITY_SQL = """
 SELECT sd.id AS document_id,
@@ -536,16 +540,55 @@ SELECT id AS run_id,started_at,
  json_extract(safe_metadata,'$.steps.bemobi_translation.completed') AS completed,
  json_extract(safe_metadata,'$.steps.bemobi_translation.ai_probe.status') AS probe,
  json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.status') AS campaign,
- json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.document_id') AS document_id
+ json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.document_id') AS document_id,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.stage') AS campaign_stage,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.error_kind') AS campaign_error_kind
 FROM recent ORDER BY id DESC
 """
 
 
+def _campaign_read_error(exc):
+    # D1 HTTP error bodies may contain SQL/source data. Inspect a bounded
+    # body only to classify fixed error kinds, never emit it or persist it.
+    kind = recovery_error_kind(exc)
+    status = getattr(exc, "code", None)
+    if type(exc).__name__ == "HTTPError":
+        try:
+            payload = json.loads(exc.read(16384))
+            errors = payload.get("errors", [])
+            for error in errors[:8] if isinstance(errors, list) else []:
+                if isinstance(error, dict) and isinstance(error.get("message"), str):
+                    specific = recovery_error_kind(RuntimeError(error["message"]))
+                    if specific != "runtime_error":
+                        kind = specific
+                        break
+        except Exception:
+            pass
+    result = {"error_kind": kind}
+    if type(status) is int and 400 <= status <= 599:
+        result["http"] = status
+    return result
+
+
 def collect_campaign_evidence(query):
+    # Reproduce the exact Worker SELECT using the read-only credential.
+    # Independently evaluate the busy predicate so one failing query cannot
+    # hide the other results. Only candidate IDs leave this process.
+    try:
+        candidates = query(CAMPAIGN_SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))["results"]
+        ids = [r["id"] for r in candidates if type(r.get("id")) is int and r["id"] > 0]
+        print(json.dumps({"campaign_exact_select":{"count":len(candidates),"document_ids":ids[:20]}}))
+    except Exception as exc:
+        print(json.dumps({"campaign_exact_select":{"status":"unavailable",**_campaign_read_error(exc)}}))
+    try:
+        idle = query(CAMPAIGN_IDLE_SQL, ())["results"]
+        print(json.dumps({"campaign_idle":{"idle":bool(idle[0]["idle"]) if len(idle)==1 and idle[0].get("idle") in (0,1) else None}}))
+    except Exception as exc:
+        print(json.dumps({"campaign_idle":{"status":"unavailable",**_campaign_read_error(exc)}}))
+        idle = []
     try:
         rows = query(CAMPAIGN_ELIGIBILITY_SQL,
                      (TRANSLATION_ATTEMPT_POLICY, TRANSLATION_ATTEMPT_POLICY))["results"]
-        idle = query(CAMPAIGN_IDLE_SQL, ())["results"]
         safe = []
         for row in rows[:100]:
             if (type(row.get("document_id")) is not int or row["document_id"] <= 0
@@ -564,8 +607,9 @@ def collect_campaign_evidence(query):
             "by_policy": dict(Counter(row["attempt_policy"] for row in safe)),
             "marked_count": sum(row["campaign_marked"] for row in safe),
             "documents": safe}},sort_keys=True))
-    except Exception:
-        print(json.dumps({"campaign_eligibility":"unavailable"}))
+    except Exception as exc:
+        print(json.dumps({"campaign_eligibility":"unavailable",
+                          **_campaign_read_error(exc)}))
     try:
         rows = query(CAMPAIGN_RUNS_SQL, ())["results"]
         summary = Counter()
@@ -584,6 +628,10 @@ def collect_campaign_evidence(query):
             item["campaign"] = campaign if campaign in ("requeued","no_verified_candidate","unavailable") else "not_reported"
             probe = row.get("probe")
             item["probe"] = probe if probe in ("ok","error","not_run") else "not_reported"
+            if row.get("campaign_stage") in ("import","campaign","select","update","queue_health"):
+                item["stage"] = row["campaign_stage"]
+            if row.get("campaign_error_kind") in RECOVERY_ERROR_KINDS:
+                item["error_kind"] = row["campaign_error_kind"]
             summary[item["campaign"]] += 1
             print(json.dumps({"campaign_run":item},sort_keys=True))
         print(json.dumps({"campaign_run_summary":dict(summary),"window_hours":24,
