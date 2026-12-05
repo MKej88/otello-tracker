@@ -250,3 +250,19 @@
   .buybackBacktestChart svg text { font-size:19px; }
   .buybackBacktestChart .buybackMinorTick { display:none; }
 }
+
+/* Program history must remain within the grid, including the no-active-program view.
+   Keep the wide table scrollable inside its own wrapper and allow long Norwegian
+   headings to break instead of imposing their intrinsic width on the page. */
+.buybackPage { grid-template-columns:minmax(0,1fr); }
+.buybackProgramHistory { width:100%; max-width:100%; box-sizing:border-box; min-width:0; }
+.buybackProgramHistory .cardHeader { flex-wrap:wrap; gap:8px; min-width:0; }
+.buybackProgramHistory .cardHeader > div { flex:1 1 220px; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.buybackProgramHistory .cardHeader h3 { overflow-wrap:anywhere; }
+.buybackProgramHistory .cardHeader .pill { flex:0 0 auto; max-width:100%; box-sizing:border-box; }
+.buybackProgramHistory .buybackTableWrap { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; overflow-x:auto; }
+.buybackProgramHistory .accuracyNote { overflow-wrap:anywhere; }
+@media (max-width:480px) {
+  .buybackProgramHistory .cardHeader { align-items:flex-start; }
+  .buybackProgramHistory .cardHeader > div { flex-basis:100%; }
+}
