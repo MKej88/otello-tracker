@@ -387,6 +387,7 @@ async def ingest_weekly_buyback(
     max_price = _parse_max_program_price(message.body)
     metadata = {
         "parser": "otec-buyback-status-v2-program-cap",
+        "max_program_shares": parsed.max_program_shares,
         **_message_metadata(message),
         "max_price_nok": decimal_text(max_price) if max_price is not None else None,
     }
