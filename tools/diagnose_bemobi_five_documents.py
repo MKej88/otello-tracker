@@ -502,6 +502,96 @@ def load_queue_originals(folder):
     return rows
 
 
+# Reuse the real Worker eligibility predicate rather than inventing a second
+# recovery policy. SQL extracts only fixed labels/counts, never raw metadata.
+from bemobi_translation_recovery import GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE
+from bemobi_document_translation import TRANSLATION_ATTEMPT_POLICY
+
+CAMPAIGN_ELIGIBILITY_SQL = """
+SELECT sd.id AS document_id,
+ CASE WHEN """ + CAMPAIGN_GUARD + """ THEN 1 ELSE 0 END AS eligible,
+ CASE WHEN json_valid(sd.metadata_json) THEN
+   CASE WHEN json_extract(sd.metadata_json,'$.translation_attempt_policy')=? THEN 'current'
+        WHEN json_extract(sd.metadata_json,'$.translation_attempt_policy') IS NULL THEN 'unrecorded'
+        ELSE 'older_or_other' END ELSE 'invalid_metadata' END AS attempt_policy,
+ CASE WHEN json_valid(sd.metadata_json) THEN
+   CASE WHEN json_extract(sd.metadata_json,'$.translation_numeric_recovery_v1') IS NULL
+        THEN 0 ELSE 1 END ELSE 0 END AS campaign_marked
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code IN ('CVM','BEMOBI_IR') AND sd.translation_status='FAILED'
+ORDER BY sd.id LIMIT 101
+"""
+CAMPAIGN_IDLE_SQL = "SELECT CASE WHEN " + CAMPAIGN_IDLE + " THEN 1 ELSE 0 END AS idle"
+CAMPAIGN_RUNS_SQL = """
+WITH recent AS (
+ SELECT id,started_at,
+ CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END AS safe_metadata
+ FROM job_runs WHERE job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+ AND started_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')
+ ORDER BY id DESC LIMIT 64
+)
+SELECT id AS run_id,started_at,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.selected') AS selected,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.failed') AS failed,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.completed') AS completed,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.ai_probe.status') AS probe,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.status') AS campaign,
+ json_extract(safe_metadata,'$.steps.bemobi_translation.numeric_recovery_campaign.document_id') AS document_id
+FROM recent ORDER BY id DESC
+"""
+
+
+def collect_campaign_evidence(query):
+    try:
+        rows = query(CAMPAIGN_ELIGIBILITY_SQL,
+                     (TRANSLATION_ATTEMPT_POLICY, TRANSLATION_ATTEMPT_POLICY))["results"]
+        idle = query(CAMPAIGN_IDLE_SQL, ())["results"]
+        safe = []
+        for row in rows[:100]:
+            if (type(row.get("document_id")) is not int or row["document_id"] <= 0
+                    or row.get("eligible") not in (0, 1)
+                    or row.get("campaign_marked") not in (0, 1)
+                    or row.get("attempt_policy") not in
+                    ("current", "unrecorded", "older_or_other", "invalid_metadata")):
+                raise ValueError("Invalid campaign classification")
+            safe.append({key: row[key] for key in
+                         ("document_id", "eligible", "attempt_policy", "campaign_marked")})
+        print(json.dumps({"campaign_eligibility": {
+            "complete": len(rows)<=100,
+            "idle": bool(idle[0]["idle"]) if len(idle)==1 and idle[0].get("idle") in (0,1) else None,
+            "eligible_count": sum(row["eligible"] for row in safe),
+            "failed_count": len(safe),
+            "by_policy": dict(Counter(row["attempt_policy"] for row in safe)),
+            "marked_count": sum(row["campaign_marked"] for row in safe),
+            "documents": safe}},sort_keys=True))
+    except Exception:
+        print(json.dumps({"campaign_eligibility":"unavailable"}))
+    try:
+        rows = query(CAMPAIGN_RUNS_SQL, ())["results"]
+        summary = Counter()
+        for row in rows[:64]:
+            if type(row.get("run_id")) is not int or row["run_id"]<=0:
+                continue
+            item = {"run_id":row["run_id"]}
+            started = row.get("started_at")
+            if isinstance(started,str) and re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z",started):
+                item["started_at"] = started
+            for key in ("selected","failed","completed","document_id"):
+                if type(row.get(key)) is int and 0<=row[key]<=1_000_000:
+                    item[key] = row[key]
+            campaign = row.get("campaign")
+            item["campaign"] = campaign if campaign in ("requeued","no_verified_candidate","unavailable") else "not_reported"
+            probe = row.get("probe")
+            item["probe"] = probe if probe in ("ok","error","not_run") else "not_reported"
+            summary[item["campaign"]] += 1
+            print(json.dumps({"campaign_run":item},sort_keys=True))
+        print(json.dumps({"campaign_run_summary":dict(summary),"window_hours":24,
+                          "limit":64},sort_keys=True))
+    except Exception:
+        print(json.dumps({"campaign_runs":"unavailable"}))
+
+
 def collect(folder):
     query = d1_client("CLOUDFLARE_READ_TOKEN")
     folder.mkdir(parents=True, exist_ok=True)
@@ -552,6 +642,7 @@ def collect(folder):
     collect_immutable_replay(query)
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
     collect_failure_queue(folder,query)
+    collect_campaign_evidence(query)
 
 
 def r2_download_env(environ):
