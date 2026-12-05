@@ -1,0 +1,238 @@
+"""Conservative retrospective replay of the current model, not archived forecasts."""
+from __future__ import annotations
+
+import json
+import math
+import statistics
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+try:
+    from .buyback_model import METHOD_VERSION, point_estimate
+except ImportError:
+    from buyback_model import METHOD_VERSION, point_estimate
+from src.oslo_calendar import oslo_bors_trading_days
+
+START = date(2023, 1, 1)
+OSLO = ZoneInfo("Europe/Oslo")
+PROGRAMS = """
+SELECT p.id, p.external_program_id, p.start_date, p.max_shares,
+       sd.url, sd.published_at, sd.metadata_json
+FROM buyback_programs p JOIN source_documents sd ON sd.id=p.source_document_id
+WHERE p.start_date >= '2023-01-01' ORDER BY p.start_date, p.id
+"""
+PURCHASES = """
+SELECT b.id,b.program_id,b.period_start,b.trade_date,b.shares,b.cumulative_program_shares,
+       sd.url,sd.published_at,sd.metadata_json
+FROM buybacks b JOIN source_documents sd ON sd.id=b.source_document_id
+JOIN buyback_programs p ON p.id=b.program_id
+WHERE p.start_date >= '2023-01-01' AND b.trade_date<=?
+ORDER BY b.trade_date,b.id
+"""
+CAPS = """
+SELECT c.program_id,c.effective_at,c.max_price_nok,sd.url,sd.published_at,sd.metadata_json
+FROM buyback_program_cap_history c JOIN source_documents sd ON sd.id=c.source_document_id
+JOIN buyback_programs p ON p.id=c.program_id
+WHERE p.start_date >= '2023-01-01' ORDER BY c.effective_at,c.id
+"""
+ACTIVITY = """
+SELECT m.trading_date,m.volume_shares,m.last_price_nok,m.quality
+FROM market_activity m JOIN instruments i ON i.id=m.instrument_id
+WHERE i.symbol='OTEC' AND m.trading_date >= '2022-11-01' AND m.trading_date<=?
+ORDER BY m.trading_date, CASE WHEN m.quality='HISTORICAL_EXPORT' THEN 1 ELSE 0 END,m.id
+"""
+
+
+def day(value):
+    try:
+        return date.fromisoformat(str(value))
+    except (TypeError,ValueError):
+        return None
+
+
+def publication(value):
+    try:
+        stamp=datetime.fromisoformat(str(value).replace("Z","+00:00"))
+        return stamp.astimezone(OSLO).date() if stamp.tzinfo else stamp.date()
+    except (TypeError,ValueError):
+        return None
+
+
+def meta(row):
+    try:
+        result=json.loads(row.get("metadata_json") or "{}")
+        return result if isinstance(result,dict) else {}
+    except (TypeError,ValueError):
+        return {}
+
+
+def official(row):
+    from urllib.parse import urlsplit
+    metadata=meta(row)
+    if metadata.get("corrected_by_message_id"):
+        return False
+    for url in (row.get("url"),metadata.get("canonical_euronext_url")):
+        try:
+            p=urlsplit(url or "")
+            if p.scheme=="https" and not p.username and not p.password and any((p.hostname or "")==d or (p.hostname or "").endswith("."+d) for d in ("oslobors.no","euronext.com","otellocorp.com")):
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def number(value):
+    try:
+        n=float(value)
+        return n if math.isfinite(n) and n>0 else None
+    except (ValueError,TypeError):
+        return None
+
+
+def integer(value):
+    n=number(value)
+    return int(n) if n is not None and n.is_integer() else None
+
+
+def metrics(rows):
+    actual=sum(r["actual_shares"] for r in rows)
+    errors=[abs(r["prediction_shares"]-r["actual_shares"]) for r in rows]
+    apes=[e/r["actual_shares"] for r,e in zip(rows,errors) if r["actual_shares"]>0]
+    return dict(weeks=len(rows),actual_shares=actual,predicted_shares=sum(r["prediction_shares"] for r in rows),
+                wmape_pct=round(sum(errors)/actual*100,2) if actual else None,
+                mae_shares=round(statistics.mean(errors),1) if errors else None,
+                median_ape_pct=round(statistics.median(apes)*100,2) if apes else None,
+                within_20_pct=round(sum(e<=.20 for e in apes)/len(apes)*100,1) if apes else None,
+                bias_pct=round(sum(r["prediction_shares"]-r["actual_shares"] for r in rows)/actual*100,2) if actual else None)
+
+
+def replay(programs,purchases,caps,activity,*,as_of):
+    as_of=day(as_of)
+    if as_of is None:
+        raise ValueError("Invalid as_of")
+    market={}
+    for a in activity:
+        d=day(a.get("trading_date"))
+        if d and d<=as_of and number(a.get("volume_shares")):
+            market[d]=a
+    by_program=defaultdict(list)
+    caps_by_program=defaultdict(list)
+    for r in purchases:
+        by_program[r["program_id"]].append(r)
+    for c in caps:
+        caps_by_program[c["program_id"]].append(c)
+    all_rows=[]
+    skipped=Counter()
+    annual_skips=defaultdict(Counter)
+    program_stats=[]
+    for p in programs:
+        start=day(p.get("start_date"))
+        if not start or start<START or start>as_of:
+            continue
+        history=[]
+        result=[]
+        reasons=Counter()
+        grouped=defaultdict(list)
+        def skip(reason,year):
+            skipped[reason]+=1
+            annual_skips[str(year)][reason]+=1
+            reasons[reason]+=1
+        for r in by_program[p["id"]]:
+            end=day(r.get("trade_date"))
+            if not end or end>as_of:
+                continue
+            begin=day(r.get("period_start"))
+            if not begin:
+                skip("MISSING_PERIOD",end.year)
+                continue
+            monday=begin-timedelta(days=begin.weekday())
+            grouped[monday].append(r)
+        for monday, reports in sorted(grouped.items()):
+            friday=monday+timedelta(days=4)
+            frozen=monday-timedelta(days=3)
+            trading=oslo_bors_trading_days(monday,friday)
+            if friday>as_of or not trading:
+                continue
+            valid=[r for r in reports if official(r) and publication(r.get("published_at")) and trading[-1]<=publication(r["published_at"])<=as_of
+                   and day(r["period_start"])<=trading[0] and trading[-1]<=day(r["trade_date"])<=friday
+                   and monday<=day(r["period_start"]) and integer(r.get("shares")) and integer(r.get("cumulative_program_shares"))]
+            identities={(r["shares"],r["cumulative_program_shares"]) for r in valid}
+            if len(identities)!=1:
+                skip("NO_UNAMBIGUOUS_FULL_WEEK",monday.year)
+                continue
+            actual=valid[-1]
+            if start>trading[0]:
+                skip("PARTIAL_PROGRAM_WEEK",monday.year)
+                continue
+            # Only information published by the previous Friday is available to the replay.
+            known=[r for r in by_program[p["id"]] if official(r) and publication(r.get("published_at")) and publication(r["published_at"])<=frozen
+                   and day(r.get("trade_date")) and day(r["trade_date"])<=frozen and integer(r.get("cumulative_program_shares"))]
+            known.sort(key=lambda r:(r["trade_date"],r["id"]))
+            prior=known[-1] if known else None
+            # Prefer a maximum explicitly retained in a then-published source. Never use today's maximum as fallback.
+            max_evidence=[]
+            for r in [p,*known]:
+                pub=publication(r.get("published_at"))
+                m=meta(r)
+                maximum=integer(m.get("max_program_shares")) or integer(m.get("max_shares"))
+                if official(r) and pub and pub<=frozen and maximum:
+                    max_evidence.append((pub,maximum))
+            if not max_evidence:
+                skip("MISSING_HISTORICAL_SHARE_LIMIT",monday.year)
+                continue
+            max_evidence.sort()
+            maximum=max_evidence[-1][1]
+            # No assumption of zero prior purchases after the first program week.
+            if prior is None and start<monday:
+                skip("MISSING_PRIOR_CUMULATIVE",monday.year)
+                continue
+            cumulative=integer(prior.get("cumulative_program_shares")) if prior else 0
+            remaining=maximum-cumulative
+            if remaining<=0:
+                skip("NO_KNOWN_REMAINING_CAPACITY",monday.year)
+                continue
+            cap_rows=[c for c in caps_by_program[p["id"]] if official(c) and publication(c.get("published_at")) and publication(c["published_at"])<=frozen
+                      and publication(c.get("effective_at")) and publication(c["effective_at"])<=frozen and number(c.get("max_price_nok"))]
+            if not cap_rows:
+                skip("MISSING_HISTORICAL_PRICE_CAP",monday.year)
+                continue
+            cap=number(cap_rows[-1]["max_price_nok"])
+            # All twenty expected sessions, not just any twenty older observations.
+            expected=oslo_bors_trading_days(frozen-timedelta(days=60),frozen)[-20:]
+            if len(expected)!=20 or any(d not in market for d in expected):
+                skip("MISSING_ADV20",monday.year)
+                continue
+            lookback=[market[d] for d in expected]
+            close=number(lookback[-1].get("last_price_nok"))
+            if close is None:
+                skip("MISSING_PRIOR_CLOSE",monday.year)
+                continue
+            available=[h for h in history if h["published_date"]<=frozen.isoformat()]
+            point=point_estimate(lookback,len(trading),remaining,available)
+            raw=point["walk_forward_prediction_shares"]
+            prediction=round(raw if close<=cap else 0)
+            a=int(actual["shares"])
+            cap_proxy=point["forecast_capacity_estimate_shares"]
+            # Training uses the unblocked point-estimate utilization, just as today's production model does.
+            history.append(dict(point,published_date=publication(actual["published_at"]).isoformat(),
+                                actual_shares=a,forecast_utilization=a/cap_proxy if cap_proxy else 0,
+                                utilization=a/point["week_start_capacity_estimate_shares"] if point["week_start_capacity_estimate_shares"] else 0,
+                                absolute_error_shares=abs(raw-a)))
+            result.append(dict(program_id=str(p["id"]),program_start=start.isoformat(),week_start=monday.isoformat(),
+                               week_end=friday.isoformat(),actual_shares=a,prediction_shares=prediction,
+                               price_cap_nok=cap,prior_close_nok=close,remaining_shares=remaining))
+        all_rows.extend(result)
+        program_stats.append(dict(program_id=str(p["id"]),program_start=start.isoformat(),**metrics(result),excluded=sum(reasons.values()),reasons=dict(reasons)))
+    all_rows.sort(key=lambda r:(r["week_start"],r["program_id"]))
+    years=[dict(year=y,**metrics([r for r in all_rows if r["week_start"].startswith(str(y))]),excluded=sum(annual_skips[str(y)].values()),reasons=dict(annual_skips[str(y)])) for y in range(2023,as_of.year+1)]
+    return dict(ready=True,kind="RECONSTRUCTED",methodology_version=METHOD_VERSION,requested_from=START.isoformat(),
+                first_scored_week=all_rows[0]["week_start"] if all_rows else None,last_scored_week=all_rows[-1]["week_end"] if all_rows else None,
+                market_from=min(market).isoformat() if market else None,market_to=max(market).isoformat() if market else None,
+                total=metrics(all_rows),excluded=sum(skipped.values()),reasons=dict(skipped),years=years,programs=program_stats)
+
+async def historical_validation(repository):
+    import asyncio
+    today=datetime.now(OSLO).date().isoformat()
+    programs,purchases,caps,activity=await asyncio.gather(repository.all(PROGRAMS),repository.all(PURCHASES,(today,)),repository.all(CAPS),repository.all(ACTIVITY,(today,)))
+    return replay(programs,purchases,caps,activity,as_of=today)
