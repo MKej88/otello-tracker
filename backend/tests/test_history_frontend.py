@@ -7,7 +7,7 @@ STYLES = ROOT / "frontend" / "src" / "history-context.css"
 MAIN = ROOT / "frontend" / "src" / "main.tsx"
 
 
-def test_history_adds_context_without_adding_another_value_series() -> None:
+def test_history_preserves_context_and_adds_separate_value_chart() -> None:
     page = PAGE.read_text(encoding="utf-8")
     styles = STYLES.read_text(encoding="utf-8")
     main = MAIN.read_text(encoding="utf-8")
@@ -34,5 +34,13 @@ def test_history_adds_context_without_adding_another_value_series() -> None:
 
     assert '<span className="label">Gjennomsnitt</span>' not in page
     assert "hovered.nav_per_share" in page
-    assert "estimatedNavLine" not in page
+    assert "estimatedNavLine" in page
+    assert 'mode="value"' in page
+    assert 'mode="discount"' in page
+    assert "historyTime" in page
+    assert "closestHistoryIndex" in page
+    assert "historySegments" in page
+    assert "/api/dashboard/nav-periods" in page
+    assert "historicalScenario" in page
+    assert "Siste historiske persentil" in page
     assert 'import "./history-context.css"' in main

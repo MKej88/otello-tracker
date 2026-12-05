@@ -121,6 +121,16 @@ def _apply_period_patent_split(
     return result
 
 
+def _restore_daily_chart_points(result: dict[str, Any]) -> dict[str, Any]:
+    """Expose the same validated daily points as the production Worker."""
+    points = result.get("_statistics_points")
+    if result.get("ready") and isinstance(points, list) and points:
+        result["points"] = points
+        result["chart_point_count"] = len(points)
+        result["point_count"] = len(points)
+    return result
+
+
 def estimated_nav_history(
     database_path: str | None = None,
     *,
@@ -132,6 +142,7 @@ def estimated_nav_history(
         days=days,
         year_to_date=year_to_date,
     )
+    result = _restore_daily_chart_points(result)
     change = result.get("change") or {}
     if not result.get("ready") or not change.get("ready"):
         return result

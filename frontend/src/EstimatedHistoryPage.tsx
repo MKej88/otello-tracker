@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./investorPeriods";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { percentileAssessment } from "./percentileAssessment";
@@ -6,8 +6,8 @@ import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatNumber } from "./uiFormat";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
+import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, type HistoryPoint as Point, type HistoryMetric } from "./historyAnalysisModel";
 
-type Point = { date: string; nav_per_share?: number | null; otec_price?: number | null; discount_pct?: number | null };
 type Statistics = {
   count: number;
   current_discount_pct?: number | null;
@@ -23,7 +23,8 @@ type Statistics = {
 };
 type EstimatedHistory = { ready: boolean; from?: string; to?: string; observation_count?: number; chart_point_count?: number; points?: Point[]; statistics?: Statistics; note?: string };
 type Payload = { estimated?: EstimatedHistory };
-type EconomicNav = { ready: boolean; discount_pct?: number | null; calculated_at?: string | null };
+type EconomicNav = { ready: boolean; nav_per_share?: number | null; discount_pct?: number | null; calculated_at?: string | null; as_of_date?: string | null };
+type PeriodBundle = { periods?: Record<string, EstimatedHistory>; source_date?: string; missing_periods?: string[] };
 const AUTO_REFRESH_MS = 2 * 60 * 1000;
 
 function finiteNumber(value?: number | null): value is number {
@@ -53,178 +54,116 @@ function PeriodButtons({ selected, onChange }: { selected: InvestorPeriod; onCha
   );
 }
 
-function DiscountChart({ points, stats }: { points: Point[]; stats: Statistics }) {
+function HistoryChart({ points, stats, mode, fullDaily }: { points: Point[]; stats: Statistics; mode: "value" | "discount"; fullDaily: boolean }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
-  const instructionsId = useId();
-  const selectionId = useId();
-  const usable = points.filter(
-    (point) => finiteNumber(point.discount_pct),
-  );
-  if (usable.length < 2) return <div className="dataNotice">Venter på nok NAV-observasjoner til grafen.</div>;
+  const instructionsId = useId(), selectionId = useId();
+  const usable = useMemo(() => orderedHistory(points), [points]);
+  const isValue = mode === "value";
+  const metrics: { key: HistoryMetric; className: string }[] = isValue
+    ? [{ key: "nav_per_share", className: "estimatedNavLine" }, { key: "otec_price", className: "estimatedPriceLine" }]
+    : [{ key: "discount_pct", className: "estimatedDiscountLine" }];
+  const referenceValues = isValue ? [] : [stats.p10_discount_pct, stats.median_discount_pct, stats.p90_discount_pct].filter(finiteNumber);
+  const values = [...usable.flatMap(p => metrics.map(m => p[m.key]).filter(finiteNumber)), ...referenceValues];
+  if (usable.length < 2 || !values.length) return <div className="dataNotice">Venter på nok NAV-observasjoner til grafen.</div>;
 
-  const values = usable.map((point) => Number(point.discount_pct));
-  const referenceValues = [stats.p10_discount_pct, stats.median_discount_pct, stats.p90_discount_pct]
-    .filter(finiteNumber);
-  const scaleValues = [...values, ...referenceValues];
-  const priceValues = usable
-    .map((point) => point.otec_price)
-    .filter(finiteNumber);
-  let min = Math.min(...scaleValues);
-  let max = Math.max(...scaleValues);
-  const padding = Math.max(1, (max - min) * 0.12);
-  min = Math.floor((min - padding) / 5) * 5;
-  max = Math.ceil((max + padding) / 5) * 5;
-  if (min === max) max = min + 5;
-
-  const left = 78;
-  const right = 910;
-  const top = 20;
-  const bottom = 285;
-  const x = (index: number) => left + index / (usable.length - 1) * (right - left);
-  const y = (result: number) => bottom - (result - min) / (max - min) * (bottom - top);
-  const polyline = usable.map((point, index) => `${x(index).toFixed(1)},${y(Number(point.discount_pct)).toFixed(1)}`).join(" ");
-  const priceMin = priceValues.length > 0 ? Math.floor(Math.min(...priceValues) / 5) * 5 : 0;
-  let priceMax = priceValues.length > 0 ? Math.ceil(Math.max(...priceValues) / 5) * 5 : 5;
-  if (priceMin === priceMax) priceMax = priceMin + 5;
-  const priceY = (price: number) =>
-    bottom - ((price - priceMin) / (priceMax - priceMin)) * (bottom - top);
-  const pricePolyline = usable
-    .map((point, index) =>
-      finiteNumber(point.otec_price)
-        ? `${x(index).toFixed(1)},${priceY(point.otec_price).toFixed(1)}`
-        : null,
-    )
-    .filter((coordinate): coordinate is string => coordinate != null)
-    .join(" ");
-  const yTicks = Array.from({ length: 6 }, (_, index) => min + (max - min) * index / 5);
-  const priceTicks = Array.from(
-    { length: 6 },
-    (_, index) => priceMin + ((priceMax - priceMin) * index) / 5,
-  );
-  const xTickIndexes = Array.from(new Set([0, Math.round((usable.length - 1) * 0.25), Math.round((usable.length - 1) * 0.5), Math.round((usable.length - 1) * 0.75), usable.length - 1]));
-  const zeroInRange = min <= 0 && max >= 0;
-  const hasPercentileBand = finiteNumber(stats.p10_discount_pct) && finiteNumber(stats.p90_discount_pct);
-  const keyboardIndex = selectedIndex == null
-    ? null
-    : Math.min(selectedIndex, usable.length - 1);
-  const activeIndex = hoverIndex ?? (hasKeyboardFocus ? keyboardIndex : null);
-  const activePoint = activeIndex == null ? null : usable[activeIndex];
-  const hovered = activePoint;
-  const activeX = activeIndex == null ? null : x(activeIndex);
-  const tooltipLeft = activeX == null ? 50 : Math.max(12, Math.min(88, activeX / 10));
+  const firstTime = historyTime(usable[0].date), lastTime = historyTime(usable.at(-1)!.date);
+  const rawMin = Math.min(...values), rawMax = Math.max(...values);
+  const padding = Math.max(isValue ? 0.5 : 1, (rawMax - rawMin) * 0.12);
+  const rough = (rawMax - rawMin + 2 * padding) / 5;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const step = ([1, 2, 2.5, 5, 10].find(n => n * mag >= rough) ?? 10) * mag;
+  const min = Math.floor((rawMin - padding) / step) * step, max = Math.ceil((rawMax + padding) / step) * step;
+  const width = 800, left = 58, right = 756, top = 19, bottom = 238;
+  const x = (date: string) => left + (historyTime(date) - firstTime) / (lastTime - firstTime) * (right - left);
+  const y = (n: number) => bottom - (n - min) / (max - min) * (bottom - top);
+  const ticks = Array.from({length: Math.round((max-min)/step)+1}, (_,i) => min+i*step);
+  const xTickIndexes = Array.from(new Set([0,0.25,0.5,0.75,1].map(r => closestHistoryIndex(usable,firstTime+(lastTime-firstTime)*r))));
+  const hasPercentileBand = !isValue && finiteNumber(stats.p10_discount_pct) && finiteNumber(stats.p90_discount_pct);
+  const keyboardIndex = selectedIndex == null ? null : Math.min(selectedIndex, usable.length - 1);
+  const index = hoverIndex == null ? (hasKeyboardFocus ? keyboardIndex : null) : Math.min(hoverIndex,usable.length-1);
+  const hovered = index == null ? null : usable[index];
+  const activeX = hovered == null ? null : x(hovered.date);
+  const label = isValue ? "Historisk NAV og aksjekurs" : "Historisk rabatt til NAV";
+  const gapCount = fullDaily ? usable.filter((p,i) => i > 0 && historyTime(p.date)-historyTime(usable[i-1].date)>7*86_400_000).length : 0;
 
   const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (bounds.width <= 0) return;
-    const viewX = ((event.clientX - bounds.left) / bounds.width) * 1000;
-    const ratio = Math.max(0, Math.min(1, (viewX - left) / (right - left)));
-    setHoverIndex(Math.round(ratio * (usable.length - 1)));
+    const ratio = Math.max(0, Math.min(1, ((event.clientX - bounds.left) / bounds.width * width - left) / (right - left)));
+    setHoverIndex(closestHistoryIndex(usable, firstTime + ratio * (lastTime-firstTime)));
   };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const direction = event.key === "ArrowLeft" ? -1 : 1;
-    setSelectedIndex((current) => {
-      const start = Math.min(current ?? usable.length - 1, usable.length - 1);
-      return Math.max(0, Math.min(usable.length - 1, start + direction));
-    });
+    setSelectedIndex(current => Math.max(0,Math.min(usable.length-1,(current ?? usable.length-1)+(event.key==="ArrowLeft"?-1:1))));
   };
-
   const keyboardSelection = keyboardIndex == null ? null : usable[keyboardIndex];
+  return <div className="axisChart historyChartInteraction historyAnalysisChart" tabIndex={0} role="group" aria-label={label}
+    aria-describedby={`${instructionsId} ${selectionId}`}
+    onFocus={() => {setHasKeyboardFocus(true);setSelectedIndex(current=>current??usable.length-1);}}
+    onBlur={()=>setHasKeyboardFocus(false)} onKeyDown={handleKeyDown}>
+    <span id={instructionsId} className="visuallyHidden">Bruk venstre og høyre piltast for å velge et punkt i tidsserien.</span>
+    <span id={selectionId} className="visuallyHidden" aria-live="polite">{keyboardSelection && hasKeyboardFocus
+      ? `${formatDate(keyboardSelection.date)}. NAV ${formatNumber(keyboardSelection.nav_per_share,2)} kroner. Aksjekurs ${formatNumber(keyboardSelection.otec_price,2)} kroner. Rabatt ${formatNumber(keyboardSelection.discount_pct,1)} prosent.` : ""}</span>
+    <svg viewBox="0 0 800 280" role="img" aria-label={label} onPointerMove={handlePointerMove} onPointerLeave={()=>setHoverIndex(null)}>
+      {hasPercentileBand && <rect className="historyPercentileBand" x={left} y={Math.min(y(stats.p10_discount_pct!),y(stats.p90_discount_pct!))}
+        width={right-left} height={Math.abs(y(stats.p10_discount_pct!)-y(stats.p90_discount_pct!))}/>}
+      {ticks.map(tick=><g key={tick}><line className="axisGrid" x1={left} x2={right} y1={y(tick)} y2={y(tick)}/><text className="axisLabel" x={left-8} y={y(tick)+4} textAnchor="end">{formatNumber(tick,step<1?2:step%1?1:0)} {isValue?"kr":"%"}</text></g>)}
+      {!isValue && min<=0 && max>=0 && <line className="axisZero" x1={left} x2={right} y1={y(0)} y2={y(0)}/>}
+      {!isValue && finiteNumber(stats.median_discount_pct) && <line className="historyMedianLine" x1={left} x2={right} y1={y(stats.median_discount_pct)} y2={y(stats.median_discount_pct)}/>}
+      {metrics.flatMap(metric=>historySegments(usable,metric.key,fullDaily).map(segment=>segment.length===1
+        ? <circle key={metric.key+segment[0].date} className={metric.className+" historySinglePoint"} cx={x(segment[0].date)} cy={y(segment[0][metric.key]!)} r="2.5"/>
+        : <polyline key={metric.key+segment[0].date} className={metric.className} points={segment.map(p=>`${x(p.date).toFixed(1)},${y(p[metric.key]!).toFixed(1)}`).join(" ")}/>))}
+      {xTickIndexes.map((i,j)=><g key={i} className={j>0&&j<xTickIndexes.length-1&&j%2===1?"historyExtraTick":undefined}><line className="axisTick" x1={x(usable[i].date)} x2={x(usable[i].date)} y1={bottom} y2={bottom+6}/><text className="axisLabel" x={x(usable[i].date)} y={bottom+24} textAnchor="middle">{chartDate(usable[i].date)}</text></g>)}
+      {hovered && activeX != null && <g aria-hidden="true"><line className="historyHoverGuide" x1={activeX} x2={activeX} y1={top} y2={bottom}/>{metrics.map(metric=>finiteNumber(hovered[metric.key])?<circle key={metric.key} className={metric.key==="otec_price"?"historyHoverPricePoint":"historyHoverPoint"} cx={activeX} cy={y(hovered[metric.key]!)} r="4"/>:null)}</g>}
+    </svg>
+    {hovered && <div className="historyChartTooltip" style={{"--history-tooltip-left":`${Math.max(16,Math.min(84,(activeX??400)/width*100))}%`} as CSSProperties} aria-hidden="true">
+      <strong>{formatDate(hovered.date)}</strong><span><em>NAV</em><b>{formatNumber(hovered.nav_per_share,2)} kr</b></span>
+      <span><em>OTEC</em><b>{formatNumber(hovered.otec_price,2)} kr</b></span><span><em>Rabatt</em><b>{formatNumber(hovered.discount_pct,1)} %</b></span>
+    </div>}
+    <div className="axisChartLegend" aria-hidden="true">{isValue?<><span className="navLegendItem">NAV per aksje</span><span className="priceLegendItem">OTEC-kurs</span></>:<><span className="discountLegendItem">Rabatt / premie</span>{hasPercentileBand&&<span className="percentileBandLegendItem">10.–90. persentil</span>}{finiteNumber(stats.median_discount_pct)&&<span className="medianLegendItem">Median</span>}</>}</div>
+    <p className="chartSummary">Siste historiske observasjon {formatDate(usable.at(-1)?.date)} · NAV {formatNumber(usable.at(-1)?.nav_per_share,2)} kr · OTEC {formatNumber(usable.at(-1)?.otec_price,2)} kr · rabatt {formatNumber(usable.at(-1)?.discount_pct,1)} %.</p>
+    {gapCount>0&&<p className="methodNote">{gapCount} opphold på mer enn 7 kalenderdager vises som brudd i linjene; ikke interpolert.</p>}
+  </div>;
+}
 
-  return (
-    <div
-      className="axisChart historyChartInteraction"
-      tabIndex={0}
-      role="group"
-      aria-label="Historisk rabatt til NAV"
-      aria-describedby={`${instructionsId} ${selectionId}`}
-      onFocus={() => {
-        setHasKeyboardFocus(true);
-        setSelectedIndex((current) => current ?? usable.length - 1);
-      }}
-      onBlur={() => setHasKeyboardFocus(false)}
-      onKeyDown={handleKeyDown}
-    >
-      <span id={instructionsId} className="visuallyHidden">
-        Bruk venstre og høyre piltast for å velge et punkt i tidsserien.
-      </span>
-      <span id={selectionId} className="visuallyHidden" aria-live="polite">
-        {keyboardSelection && hasKeyboardFocus
-          ? `${formatDate(keyboardSelection.date)}. NAV ${formatNumber(keyboardSelection.nav_per_share, 2)} kroner. Aksjekurs ${formatNumber(keyboardSelection.otec_price, 2)} kroner. Rabatt eller premie ${formatNumber(keyboardSelection.discount_pct, 1)} prosent.`
-          : ""}
-      </span>
-      <svg
-        viewBox="0 0 1000 330"
-        role="img"
-        aria-label="Historisk rabatt til NAV"
-        onPointerMove={handlePointerMove}
-        onPointerLeave={() => setHoverIndex(null)}
-      >
-        {hasPercentileBand && (
-          <rect
-            className="historyPercentileBand"
-            x={left}
-            y={Math.min(y(stats.p10_discount_pct!), y(stats.p90_discount_pct!))}
-            width={right - left}
-            height={Math.abs(y(stats.p10_discount_pct!) - y(stats.p90_discount_pct!))}
-          />
-        )}
-        {yTicks.map((tick) => {
-          const py = y(tick);
-          return <g key={tick}><line className="axisGrid" x1={left} x2={right} y1={py} y2={py} /><text className="axisLabel" x={left - 12} y={py + 5} textAnchor="end">{formatNumber(tick, 0)} %</text></g>;
-        })}
-        {zeroInRange && <line className="axisZero" x1={left} x2={right} y1={y(0)} y2={y(0)} />}
-        {finiteNumber(stats.median_discount_pct) && (
-          <line className="historyMedianLine" x1={left} x2={right} y1={y(stats.median_discount_pct)} y2={y(stats.median_discount_pct)} />
-        )}
-        <polyline className="estimatedDiscountLine" points={polyline} />
-        {pricePolyline && <polyline className="estimatedPriceLine" points={pricePolyline} />}
-        {priceTicks.map((tick) => {
-          const py = priceY(tick);
-          return <text key={tick} className="axisLabel axisPriceLabel" x={right + 12} y={py + 5}>{formatNumber(tick, 0)} kr</text>;
-        })}
-        {xTickIndexes.map((index) => {
-          const px = x(index);
-          return <g key={index}><line className="axisTick" x1={px} x2={px} y1={bottom} y2={bottom + 7} /><text className="axisLabel" x={px} y={bottom + 26} textAnchor="middle">{chartDate(usable[index]?.date)}</text></g>;
-        })}
-        {activePoint && activeX != null && (
-          <g aria-hidden="true">
-            <line className="historyHoverGuide" x1={activeX} x2={activeX} y1={top} y2={bottom} />
-            <circle className="historyHoverPoint" cx={activeX} cy={y(Number(activePoint.discount_pct))} r="5" />
-            {finiteNumber(activePoint.otec_price) && (
-              <circle className="historyHoverPricePoint" cx={activeX} cy={priceY(activePoint.otec_price)} r="4" />
-            )}
-          </g>
-        )}
-        <text className="axisTitle" transform="rotate(-90 18 150)" x="18" y="150" textAnchor="middle">Rabatt / premie</text>
-        <text className="axisTitle axisPriceTitle" transform="rotate(90 982 150)" x="982" y="150" textAnchor="middle">OTEC-kurs</text>
-        <text className="axisTitle" x={(left + right) / 2} y="326" textAnchor="middle">Dato</text>
-      </svg>
-      {hovered && (
-        <div className="historyChartTooltip" style={{ left: `${tooltipLeft}%` }} aria-hidden="true">
-          <strong>{formatDate(hovered.date)}</strong>
-          <span><em>NAV</em><b>{formatNumber(hovered.nav_per_share, 2)} kr</b></span>
-          <span><em>OTEC</em><b>{formatNumber(hovered.otec_price, 2)} kr</b></span>
-          <span><em>Rabatt</em><b>{formatNumber(hovered.discount_pct, 1)} %</b></span>
-        </div>
-      )}
-      <div className="axisChartLegend" aria-hidden="true">
-        <span className="discountLegendItem">Rabatt / premie</span>
-        <span className="priceLegendItem">OTEC-kurs</span>
-        {hasPercentileBand && <span className="percentileBandLegendItem">10.–90. persentil</span>}
-        {finiteNumber(stats.median_discount_pct) && <span className="medianLegendItem">Median</span>}
-      </div>
-      <p className="chartSummary">
-        Fra {formatDate(usable[0]?.date)} til {formatDate(usable.at(-1)?.date)}.
-        Siste historiske observasjon {formatDate(usable.at(-1)?.date)}: rabatt {formatNumber(usable.at(-1)?.discount_pct, 1)} % og
-        OTEC-kurs {formatNumber(usable.at(-1)?.otec_price, 2)} kr.
-      </p>
+function signedPercent(n?: number | null) {
+  if (!finiteNumber(n)) return "–";
+  return `${n>=0.05?"+":n<=-0.05?"−":""}${formatNumber(Math.abs(n),1)} %`;
+}
+
+function PeriodComparison({periods, bundle, cache, failed}: {periods: InvestorPeriod[]; bundle: PeriodBundle | null; cache: Record<string, EstimatedHistory>; failed: boolean}) {
+  return <section className="card historyAxisCard historyAnalysisCard">
+    <div className="cardHeader"><div><span className="label">AVKASTNING OG VERDSETTELSE</span><h2>Utvikling fordelt på perioder</h2></div></div>
+    <div className="historyAnalysisTableWrap" tabIndex={0} role="region" aria-label="Historisk periodeutvikling">
+      <table className="historyAnalysisTable"><thead><tr><th scope="col">Periode / faktisk datointervall</th><th scope="col">NAV</th><th scope="col">OTEC</th><th scope="col">Rabatt</th></tr></thead>
+      <tbody>{periods.map(period=>{
+        const item=cache[period.key]?.ready?cache[period.key]:bundle?.periods?.[period.key];
+        const result=item?.ready?historyPerformance(item.points??[]):null;
+        return <tr key={period.key}><th scope="row">{period.label}<small>{result?`${formatDate(result.start.date)} – ${formatDate(result.end.date)}`:"Mangler periodegrunnlag"}</small></th>
+        <td className={finiteNumber(result?.nav)?result.nav>=0?"positive":"negative":""}>{signedPercent(result?.nav)}</td>
+        <td className={finiteNumber(result?.price)?result.price>=0?"positive":"negative":""}>{signedPercent(result?.price)}</td>
+        <td>{signedPp(result?.discount)}</td></tr>;
+      })}</tbody></table>
     </div>
-  );
+    <p className="methodNote">Endring mellom første og siste tilgjengelige observasjon per periode. OTEC viser kursendring, ikke totalavkastning med utbytte. Rabattendring i prosentpoeng.</p>
+    {!bundle&&<p className="methodNote">{failed?"Periodepakken kunne ikke hentes. Velg periodene enkeltvis for å fylle ut tabellen.":"Henter forhåndsberegnede perioder …"}</p>}
+  </section>;
+}
+
+function HistoricalScenarios({stats, nav, price, basis}: {stats: Statistics; nav?: number | null; price?: number | null; basis: string}) {
+  const levels=[{label:"Full NAV",discount:0},{label:"10. persentil",discount:stats.p10_discount_pct},{label:"Medianrabatt",discount:stats.median_discount_pct},{label:"90. persentil",discount:stats.p90_discount_pct},{label:"Største historiske rabatt",discount:stats.maximum_discount_pct}];
+  return <section className="card historyAxisCard historyAnalysisCard">
+    <div className="cardHeader"><div><span className="label">SCENARIER</span><h2>Kurs ved historiske rabattnivåer</h2></div></div>
+    <p className="methodNote">NAV {formatNumber(nav,2)} kr · OTEC {formatNumber(price,2)} kr · {basis}</p>
+    <div className="historyAnalysisTableWrap" role="region" aria-label="Teoretisk kurs ved rabattnivåer" tabIndex={0}>
+      <table className="historyAnalysisTable"><thead><tr><th scope="col">Nivå</th><th scope="col">Rabatt</th><th scope="col">Teoretisk kurs</th><th scope="col">Avvik fra kurs</th></tr></thead><tbody>
+      {levels.map(level=>{const s=historicalScenario(nav,level.discount,price);return <tr key={level.label}><th scope="row">{level.label}</th><td>{finiteNumber(level.discount)?`${formatNumber(level.discount,1)} %`:"–"}</td><td>{s.theoretical==null?"–":`${formatNumber(s.theoretical,2)} kr`}</td><td className={s.change==null?"":s.change>=0?"positive":"negative"}>{signedPercent(s.change)}</td></tr>;})}
+      </tbody></table>
+    </div><p className="methodNote">Illustrative, teoretiske verdier med uendret NAV og rabattnivåene i valgt historikkperiode. Ikke kursmål.</p>
+  </section>;
 }
 
 export default function EstimatedHistoryPage() {
@@ -233,7 +172,9 @@ export default function EstimatedHistoryPage() {
   const [cache, setCache] = useState<Record<string, EstimatedHistory>>({});
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const data = cache[period.key];
+  const [bundle, setBundle] = useState<PeriodBundle | null>(null);
+  const [bundleFailed, setBundleFailed] = useState(false);
+  const data = cache[period.key] ?? bundle?.periods?.[period.key];
   const { data: economicNav } = usePollingResource<EconomicNav>(
     "/api/dashboard/economic",
     AUTO_REFRESH_MS,
@@ -261,9 +202,25 @@ export default function EstimatedHistoryPage() {
     return () => { active = false; };
   }, [period.key, period.days]);
 
+  useEffect(() => {
+    let active = true;
+    // One bounded cache bundle, never six expensive independent live requests.
+    void fetchPreloadedJson<PeriodBundle>("/api/dashboard/nav-periods").then(payload => {
+      if (active) { setBundle(payload); setBundleFailed(false); }
+    }).catch(() => { if (active) setBundleFailed(true); });
+    return () => { active = false; };
+  }, []);
+
   const stats = data?.statistics;
   const points = data?.points ?? [];
-  const currentDiscount = finiteNumber(economicNav?.discount_pct) ? economicNav.discount_pct : null;
+  const currentDiscount = economicNav?.ready && finiteNumber(economicNav.discount_pct) ? economicNav.discount_pct : null;
+  const fullDaily = data?.observation_count != null && points.length === data.observation_count;
+  const performance = historyPerformance(points);
+  const historical = performance?.end ?? orderedHistory(points).at(-1);
+  const useLive = economicNav?.ready === true && finiteNumber(economicNav.nav_per_share) && economicNav.nav_per_share > 0;
+  const scenarioNav = useLive ? economicNav.nav_per_share : historical?.nav_per_share;
+  const scenarioPrice = useLive ? historicalScenario(scenarioNav, currentDiscount).theoretical : historical?.otec_price;
+  const scenarioBasis = useLive ? `Løpende NAV per ${formatDate(economicNav.as_of_date ?? economicNav.calculated_at)}` : `Historisk grunnlag per ${formatDate(historical?.date)}`;
   const medianDiscount = finiteNumber(stats?.median_discount_pct) ? stats.median_discount_pct : null;
   const discountSpread = currentDiscount != null && medianDiscount != null
     ? currentDiscount - medianDiscount
@@ -285,7 +242,7 @@ export default function EstimatedHistoryPage() {
       <section className="card historyV2Header">
         <div>
           <span className="label">HISTORIKK</span>
-          <h2>Rabatt til NAV</h2>
+          <h2>NAV, aksjekurs og historisk verdsettelse</h2>
           <p>Basert på historiske NAV-beregninger, markedsdata og valutakurser. Kun datoer med godt nok datagrunnlag brukes.</p>
         </div>
         <PeriodButtons selected={period} onChange={setPeriod} />
@@ -298,16 +255,26 @@ export default function EstimatedHistoryPage() {
       {data?.ready && stats && (
         <>
           <section className="historyKpiGrid">
-            <article className="card historyKpi"><span className="label">Dagens rabatt</span><strong>{formatNumber(currentDiscount)} %</strong><small>Live · {formatDate(economicNav?.calculated_at)}</small></article>
+            <article className="card historyKpi"><span className="label">Dagens rabatt</span><strong>{formatNumber(currentDiscount)} %</strong><small>{currentDiscount == null ? "Løpende rabatt mangler" : `Live · ${formatDate(economicNav?.calculated_at)}`}</small></article>
             <article className="card historyKpi"><span className="label">Median</span><strong>{formatNumber(stats.median_discount_pct)} %</strong><small>{(data.observation_count ?? stats.count).toLocaleString("nb-NO")} dagsobservasjoner</small></article>
             <article className="card historyKpi"><span className="label">Avvik fra median</span><strong>{signedPp(discountSpread)}</strong><small>{discountSpreadText}</small></article>
-            <article className="card historyKpi"><span className="label">Dagens persentil</span><strong>{hasValidPercentile ? `${formatNumber(stats.current_percentile, 0)}. persentil` : "–"}</strong><small className="historyPercentileAssessment"><b>{percentile.label}</b><span>{percentile.explanation}</span></small></article>
+            <article className="card historyKpi"><span className="label">Siste historiske persentil</span><strong>{hasValidPercentile ? `${formatNumber(stats.current_percentile, 0)}. persentil` : "–"}</strong><small className="historyPercentileAssessment"><b>{percentile.label}</b><span>{percentile.explanation} Per {formatDate(data.to)}, ikke intradag.</span></small></article>
           </section>
 
-          <section className="card historyAxisCard">
-            <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt / premie over tid</h2></div><span className="pill">{loading ? "OPPDATERER" : period.label}</span></div>
-            <DiscountChart points={points} stats={stats} />
+          <section className="card historyAxisCard historyAnalysisCard">
+            <div className="cardHeader"><div><span className="label">SUBSTANSVERDI OG MARKED</span><h2>NAV og aksjekurs over tid</h2></div><span className="pill">{loading ? "OPPDATERER" : period.label}</span></div>
+            <div className="historySelectedKpis">
+              <div><span>NAV per aksje</span><strong>{formatNumber(historical?.nav_per_share,2)} kr</strong><small className={finiteNumber(performance?.nav)?performance.nav>=0?"positive":"negative":""}>{signedPercent(performance?.nav)} i perioden</small></div>
+              <div><span>OTEC-kurs</span><strong>{formatNumber(historical?.otec_price,2)} kr</strong><small className={finiteNumber(performance?.price)?performance.price>=0?"positive":"negative":""}>{signedPercent(performance?.price)} i perioden</small></div>
+            </div>
+            <HistoryChart key={period.key+"-value"} points={points} stats={stats} mode="value" fullDaily={fullDaily}/>
           </section>
+          <section className="card historyAxisCard historyAnalysisCard">
+            <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt til NAV / premie over tid</h2></div><span className="pill">{period.label}</span></div>
+            <HistoryChart key={period.key+"-discount"} points={points} stats={stats} mode="discount" fullDaily={fullDaily}/>
+            <p className="methodNote">{points.length.toLocaleString("nb-NO")} grafpunkter av {(data.observation_count ?? stats.count).toLocaleString("nb-NO")} dagsobservasjoner. Faktisk tidsakse. {!fullDaily?"Grafen bruker et utvalg av tilgjengelige observasjoner.":""}</p>
+          </section>
+          <HistoricalScenarios stats={stats} nav={scenarioNav} price={scenarioPrice} basis={scenarioBasis}/>
 
           <section className="historyDetailGrid">
             <article className="card"><div className="cardHeader"><div><span className="label">Fordeling</span><h2>Historiske nivåer</h2></div></div><div className="placeholderRows"><div><span>10. persentil</span><strong>{formatNumber(stats.p10_discount_pct)} %</strong></div><div><span>Median</span><strong>{formatNumber(stats.median_discount_pct)} %</strong></div><div><span>90. persentil</span><strong>{formatNumber(stats.p90_discount_pct)} %</strong></div></div></article>
@@ -316,6 +283,7 @@ export default function EstimatedHistoryPage() {
           {data.note && <p className="methodNote">{data.note}</p>}
         </>
       )}
+      <PeriodComparison periods={periods} bundle={bundle} cache={cache} failed={bundleFailed}/>
     </div>
   );
 }
