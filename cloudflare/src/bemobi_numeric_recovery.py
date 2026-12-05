@@ -13,9 +13,9 @@ from collections import deque
 from bemobi_financial_rows import _table_response
 
 MAX_SOURCE_CHARS = 4000
-MAX_UNIQUE_FRAGMENTS = 96
+MAX_UNIQUE_FRAGMENTS = 256
 BATCH_FIELDS = 16
-MAX_CALLS = 8
+MAX_CALLS = 24
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 
 
@@ -57,6 +57,18 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
     output = {}
     calls = 0
+
+    def clean(value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        if (not value or len(value) > 4000 or any(ch.isdigit() for ch in value)
+                or re.search(_LINE_BREAKS, value) or "ZXQVALUE" in value.upper()
+                or "QXZ" in value.upper() or not value[0].isalpha()
+                or not value[-1].isalpha()):
+            return None
+        return value
+
     while batches:
         if calls >= MAX_CALLS:
             return reject("call_budget")
@@ -80,31 +92,48 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 raise
             raw = None
         values, reason, _ = _table_response(raw)
-        valid = reason is None and set(values) == set(batch)
-        if valid:
-            cleaned = {}
+        pending = batch
+        if reason is None and set(values) == set(batch):
+            pending = {}
             for key, value in values.items():
-                if not isinstance(value, str):
-                    valid = False
-                    break
-                value = value.strip()
-                if (not value or len(value) > 4000 or any(c.isdigit() for c in value)
-                        or re.search(_LINE_BREAKS, value) or "ZXQVALUE" in value.upper()
-                        or "QXZ" in value.upper() or not value[0].isalpha()
-                        or not value[-1].isalpha()):
-                    valid = False
-                    break
-                cleaned[key] = value
-        if not valid:
-            # Split only the rejected batch; completed work is retained.
-            if len(batch) < 2 or calls + len(batches) + 2 > MAX_CALLS:
-                return reject("invalid_batch")
-            entries = list(batch.items())
-            middle = len(entries) // 2
-            batches.appendleft(dict(entries[middle:]))
-            batches.appendleft(dict(entries[:middle]))
+                cleaned = clean(value)
+                if cleaned is None:
+                    pending[key] = batch[key]
+                else:
+                    output[key] = cleaned
+        if not pending:
             continue
-        output.update(cleaned)
+        if len(pending) == 1:
+            if calls + len(batches) + 1 > MAX_CALLS:
+                return reject("invalid_batch")
+            key, fragment = next(iter(pending.items()))
+            calls += 1
+            trace["numeric_recovery_calls"] += 1
+            try:
+                raw = await provider.complete(
+                    "Oversett bare dette ene tekstfragmentet til norsk bokmål. "
+                    "Returner kun oversettelsen på én linje, uten tall, "
+                    "markører, anførselstegn eller innledende/avsluttende "
+                    "skilletegn. Behold betydningen og bruk bokstaver i begge ender.",
+                    fragment,
+                )
+            except Exception as exc:
+                if getattr(exc, "category", None) not in {
+                    "truncated", "request_too_large", "invalid_response", "empty_response",
+                }:
+                    raise
+                raw = None
+            cleaned = clean(raw)
+            if cleaned is None:
+                return reject("invalid_batch")
+            output[key] = cleaned
+            continue
+        if calls + len(batches) + 2 > MAX_CALLS:
+            return reject("invalid_batch")
+        entries = list(pending.items())
+        middle = len(entries) // 2
+        batches.appendleft(dict(entries[middle:]))
+        batches.appendleft(dict(entries[:middle]))
     if set(output) != set(fields):
         return reject("incomplete")
     for index, prefix, suffix, key in slots:
