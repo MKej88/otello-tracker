@@ -100,3 +100,31 @@
     row-gap: 8px;
   }
 }
+
+/* Keep the two charts and analysis tables readable on ultrawide monitors. */
+.historyV2 .historyAnalysisCard { width:100%; max-width:1000px; box-sizing:border-box; justify-self:center; min-width:0; }
+.historyV2 .historyAnalysisChart svg { min-height:0; display:block; }
+.historyAnalysisChart .estimatedNavLine { fill:none; stroke:var(--ot-accent); stroke-width:2.5; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+.historyAnalysisChart .estimatedDiscountLine { stroke:var(--ot-accent); stroke-width:2.5; }
+.historyAnalysisChart .historySinglePoint { fill:var(--ot-surface); }
+.axisChartLegend .navLegendItem::before { background:var(--ot-accent); }
+.historySelectedKpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0 0; }
+.historySelectedKpis > div { display:grid; gap:4px; padding:12px; border:1px solid var(--ot-border-soft); border-radius:10px; }
+.historySelectedKpis span,.historySelectedKpis small { font-size:var(--ot-type-meta); color:var(--ot-text-secondary); }
+.historySelectedKpis strong { font-size:var(--ot-type-key-value); font-variant-numeric:tabular-nums; }
+.historyAnalysisTableWrap { overflow-x:auto; min-width:0; margin-top:14px; }
+.historyAnalysisTable { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+.historyAnalysisTable th,.historyAnalysisTable td { padding:10px 8px; border-bottom:1px solid var(--ot-border-soft); text-align:right; white-space:nowrap; }
+.historyAnalysisTable th:first-child { text-align:left; white-space:normal; }
+.historyAnalysisTable thead th { color:var(--ot-text-muted); font-weight:650; font-size:var(--ot-type-meta); }
+.historyAnalysisTable tbody th { font-weight:600; }
+.historyAnalysisTable small { display:block; color:var(--ot-text-muted); font-weight:400; font-size:11px; margin-top:3px; }
+@media(max-width:650px) {
+  .historyAnalysisChart .historyExtraTick { display:none; }
+  .historyAnalysisChart .axisLabel { font-size:18px; }
+  .historyAnalysisTable th,.historyAnalysisTable td { padding:9px 5px; font-size:12px; }
+  .historyAnalysisTable { min-width:360px; }
+  .historySelectedKpis { gap:8px; }
+  .historySelectedKpis strong { font-size:20px; }
+  .historyAnalysisChart .historyChartTooltip { top:2px; left:50% !important; }
+}
