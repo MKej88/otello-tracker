@@ -62,3 +62,12 @@ def test_history_dashboard_groups_analysis_cards_in_responsive_rows() -> None:
     assert "justify-self:center" not in styles
     assert "max-width:1000px" not in styles
     assert "@container (max-width:480px)" in styles
+
+
+def test_history_overlays_use_daily_lookback_and_optional_official_news() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    styles = STYLES.read_text(encoding="utf-8")
+    for token in ("rollingHistoryBasis", "rollingDiscountMedian", "median90=", "median365=", "historicalNewsEvents", "groupHistoryEvents", "/api/news-events?limit=100", "Vis offisielle meldinger", "publiseringsdato"):
+        assert token in page
+    for token in (".historyRolling90", ".historyRolling365", ".historyEventMarker", ".historyChartControls"):
+        assert token in styles
