@@ -488,7 +488,7 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
       CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
         translation_status TEXT,translation_attempts INTEGER,translation_processed_at TEXT,
         translation_error TEXT,published_at TEXT,metadata_json TEXT,
-        url TEXT,external_id TEXT,content_sha256 TEXT);
+        url TEXT,external_id TEXT,content_sha256 TEXT,translated_pdf_key TEXT);
       CREATE TABLE job_runs(id INTEGER,job_name TEXT,started_at TEXT,metadata_json TEXT);
     """)
     for doc,meta in [(230,{"is_latest_version":1,"translation_attempt_policy":diag.TRANSLATION_ATTEMPT_POLICY}),
@@ -496,7 +496,7 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
                      (254,{"is_latest_version":1,"translation_numeric_recovery_v1":{"private":"secret"}})]:
         db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','FAILED',3,"
                    "strftime('%Y-%m-%dT%H:%M:%fZ','now'),'verdikontroll feilet (1 mangler)',date('now'),?,"
-                   "'https://example.invalid/private','private',NULL)",
+                   "'https://example.invalid/private','private',NULL,NULL)",
                    (doc,json.dumps(meta)))
     for run,campaign in [(1,{"status":"no_verified_candidate","secret":"private"}),
                          (2,{"status":"requeued","document_id":250}),
@@ -521,3 +521,28 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
         "no_verified_candidate":1,"requeued":1,"not_reported":1}
     assert "secret" not in out and "private" not in out
     db.close()
+
+
+def test_ready_pdf_readback_checks_body_numbers_and_original_digest():
+    import hashlib
+    from bemobi_document_translation import render_norwegian_pdf, translated_object_key
+    from diagnose_bemobi_five_documents import verify_ready_pdf
+    # A source PDF with only its body, not the generated translation header.
+    from pypdf import PdfReader, PdfWriter
+    import io
+    # Use the simple renderer for the fixture and treat all of its text as the source.
+    original = render_norwegian_pdf("Original", "2026-11-12", "A companhia tem 100 ações e 100 ações.")
+    from bemobi_document_translation import extract_pdf_text
+    source = extract_pdf_text(original)
+    body = source.replace("A companhia tem", "Selskapet har").replace("ações", "aksjer")
+    row={"document_id":292,"key":translated_object_key(hashlib.sha256(original).hexdigest()),
+         "title":"Norsk tittel","summary":"Selskapet har 100 aksjer og 100 aksjer.","summary_ready":True,
+         "delivery":"2026-11-12"}
+    translated=render_norwegian_pdf(row["title"],row["delivery"],body)
+    result=verify_ready_pdf(row,original,translated)
+    assert result["status"]=="structural_and_numeric_verified"
+    assert result["numeric_occurrences_match"] is True
+    bad=render_norwegian_pdf(row["title"],row["delivery"],body.replace("100", "999",1))
+    assert verify_ready_pdf(row,original,bad)["numeric_occurrences_match"] is False
+    assert verify_ready_pdf({**row,"key":translated_object_key("b"*64)},original,translated)["source_identity"] is False
+    assert verify_ready_pdf(row,original,b"not PDF")["pdf_opened"] is False

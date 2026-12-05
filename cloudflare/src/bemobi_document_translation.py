@@ -33,7 +33,7 @@ MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024
 MAX_SUMMARY_RESPONSE_CHARS = 16_384
 TRANSLATOR_VERSION = "bemobi-nb-v2"
 # Separate from checkpoint identity: keep verified legacy checkpoints reusable.
-TRANSLATION_ATTEMPT_POLICY = "numeric-recovery-v1"
+TRANSLATION_ATTEMPT_POLICY = "numeric-recovery-v2"
 DEFAULT_WORKERS_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 STALE_PROCESSING_HOURS = 6
 MAX_TRANSLATION_ATTEMPTS = 3
@@ -1075,7 +1075,7 @@ async def process_pending_translations(
 ) -> dict[str, Any]:
     rows = await repository.all(
         f"""SELECT sd.id, sd.url, sd.title, sd.published_at, sd.content_sha256,
-                  sd.translation_attempts, s.code AS source_code
+                  sd.translation_attempts, sd.metadata_json, s.code AS source_code
            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
            WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}
            ORDER BY CASE WHEN sd.translation_status IN ('FAILED','PROCESSING')
@@ -1121,20 +1121,57 @@ async def process_pending_translations(
 
                 downloader = fetch
             stage = "download"
-            payload = await _download_original(str(row["url"]), bucket, downloader, trace=trace,
-                                               delivery=str(row.get("published_at") or "") or None,
-                                               document_id=document_id)
+            try:
+                metadata = json.loads(row.get("metadata_json") or "{}")
+            except (TypeError, ValueError):
+                metadata = {}
+            if not isinstance(metadata, dict):
+                metadata = {}
+            campaign = metadata.get("translation_numeric_recovery_v1")
+            expected_pdf = campaign.get("verified_pdf_sha256") if isinstance(campaign, dict) else None
+            # Reuse the exact verified mirror for CVM campaign documents.
+            # A later upstream response may not have identical transport bytes.
+            if expected_pdf and row.get("source_code") == "CVM":
+                from bemobi_translation_mirror import read_translation_mirror
+                payload = await read_translation_mirror(
+                    bucket, str(row["url"]), delivery=str(row.get("published_at") or "") or None)
+            else:
+                payload = await _download_original(str(row["url"]), bucket, downloader, trace=trace,
+                                                   delivery=str(row.get("published_at") or "") or None,
+                                                   document_id=document_id)
             stage = "deduplication"
             content_hash = hashlib.sha256(payload).hexdigest()
+            if expected_pdf and content_hash != expected_pdf:
+                raise ValueError("PDF avviker fra verifisert kampanjekilde")
+            # Metadata-row digest is an ingestion identity, not a PDF hash.
+            # Keep it intact; translated_pdf_key retains the actual PDF digest.
+            stored_hash = content_hash
+            if (row.get("source_code") == "CVM"
+                    and metadata.get("hash_scope") == "CVM_IPE_METADATA_ROW"
+                    and isinstance(row.get("content_sha256"), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", row["content_sha256"])):
+                stored_hash = row["content_sha256"]
+            pdf_key = translated_object_key(content_hash)
             duplicate = await repository.first(
                 """SELECT original_language, extraction_status, summary_status,
                           norwegian_title, norwegian_summary, translated_pdf_key,
                           translator_model, translator_version, translation_character_count
                    FROM source_documents
-                   WHERE content_sha256=? AND translation_status='READY' AND id<>?
+                   WHERE translated_pdf_key=? AND translation_status='READY' AND id<>?
+                     AND summary_status='READY' AND norwegian_summary IS NOT NULL
                    LIMIT 1""",
-                (content_hash, document_id),
+                (pdf_key, document_id),
             )
+            if duplicate:
+                # Never propagate a missing or structurally unreadable READY object.
+                try:
+                    from bemobi_cvm_mirror import _read
+                    existing_pdf = await _read(bucket, pdf_key, MAX_PDF_BYTES)
+                    reader = PdfReader(io.BytesIO(existing_pdf), strict=True)
+                    if reader.is_encrypted or not reader.pages or not str(duplicate.get("norwegian_summary") or "").strip():
+                        duplicate = None
+                except Exception:
+                    duplicate = None
             if duplicate:
                 await repository.run(
                     """UPDATE source_documents SET content_sha256=?, original_language=?,
@@ -1144,7 +1181,7 @@ async def process_pending_translations(
                        translation_error=NULL,
                        translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?""",
                     (
-                        content_hash,
+                        stored_hash,
                         duplicate.get("original_language"),
                         duplicate.get("extraction_status"),
                         duplicate.get("summary_status"),
@@ -1230,7 +1267,7 @@ async def process_pending_translations(
                 observed, text, bucket=bucket, identity=identity, trace=trace,
             )
             stage = "archive"
-            key = translated_object_key(content_hash)
+            key = pdf_key
             pdf = render_norwegian_pdf(
                 title, str(row.get("published_at") or ""), full_translation
             )
@@ -1243,7 +1280,7 @@ async def process_pending_translations(
                    translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                    translator_model=?, translator_version=?, translation_character_count=? WHERE id=?""",
                 (
-                    content_hash,
+                    stored_hash,
                     language,
                     title,
                     norwegian_summary,

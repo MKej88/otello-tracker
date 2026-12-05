@@ -61,6 +61,8 @@ def test_invalid_fragment_never_publishes(bad):
 
         async def complete(self, instruction, payload):
             self.calls += 1
+            if not payload.startswith("{"):
+                return bad
             return json.dumps({key: bad for key in json.loads(payload)})
 
     provider = Provider()
@@ -118,3 +120,20 @@ def test_dense_table_without_structured_plan_still_requires_signed_row_layout():
 
     result = asyncio.run(translate_verified_chunk(Provider(), "chunk-0001", text, {}))
     assert financial_row_signature(result) == financial_row_signature(text)
+
+
+def test_dense_unique_fragments_and_strict_single_field_fallback():
+    text = "\n".join("Receita " + chr(65+i//26) + chr(65+i%26) + " 100" for i in range(110))
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return payload.replace("Receita", "Inntekt")
+            values=json.loads(payload)
+            return json.dumps({key:("Inntekt 999" if value=="Receita AA"
+                                    else value.replace("Receita","Inntekt")) for key,value in values.items()})
+    trace={}
+    result=recover(Provider(),text,trace)
+    assert result==text.replace("Receita","Inntekt")
+    assert trace["numeric_recovery_calls"]<=MAX_CALLS
+    assert numeric_occurrences_match(text,result)
