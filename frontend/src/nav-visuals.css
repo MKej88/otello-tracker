@@ -31,3 +31,18 @@
   .navVisualBlock { padding:10px; }
   .navVisualRow { grid-template-columns:minmax(85px,1fr) minmax(45px,1fr) minmax(62px,auto); gap:6px; font-size:12px; }
 }
+
+.navWaterfallCard { min-width:0; }
+.navWaterfallScroll { min-width:0; overflow-x:auto; padding-bottom:4px; }
+.navWaterfallScroll:focus-visible { outline:2px solid var(--ot-accent); outline-offset:2px; }
+.navWaterfallSvg { display:block; min-width:100%; max-width:none; height:auto; }
+.navWaterfallGrid { stroke:var(--ot-border-soft); stroke-width:1; stroke-dasharray:3 4; }
+.navWaterfallConnector { stroke:var(--ot-text-muted); stroke-width:1; stroke-dasharray:4 3; }
+.navWaterfallAxis,.navWaterfallLabel { fill:var(--ot-text-secondary); font-size:11px; }
+.navWaterfallValue { fill:var(--ot-text); font-size:12px; font-weight:700; }
+.navWaterfallValue.gain { fill:var(--ot-positive); }
+.navWaterfallValue.loss { fill:var(--ot-negative); }
+.navWaterfallTiny { stroke-width:1; }
+.navWaterfallTiny.asset { stroke:var(--ot-accent); }
+.navWaterfallTiny.gain { stroke:var(--ot-positive); }
+.navWaterfallTiny.loss { stroke:var(--ot-negative); }
