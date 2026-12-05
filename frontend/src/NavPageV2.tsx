@@ -511,10 +511,9 @@ export default function NavPageV2() {
   );
   // Keep price, discount and NAV on the same snapshot, even when live data is incomplete.
   const headlineLive = live?.ready === true && live.nav_per_share != null && Number.isFinite(live.nav_per_share);
-  const headline = headlineLive ? live : current;
-  const displayedNavPerShare = headline?.nav_per_share;
-  const displayedSharesOutstanding = headline?.shares_outstanding;
-  const displayedDiscountPct = headline?.discount_pct;
+  const displayedNavPerShare = headlineLive ? live.nav_per_share : current?.nav_per_share;
+  const displayedSharesOutstanding = headlineLive ? live.shares_outstanding : current?.shares_outstanding;
+  const displayedDiscountPct = headlineLive ? live.discount_pct : current?.discount_pct;
   const annualStats = annual?.ready ? annual.statistics : undefined;
   const valuation = navValuation(displayedNavPerShare, displayedDiscountPct, annualStats?.median_discount_pct);
   const headlineDate = headlineLive ? live?.as_of_date : current?.date;
