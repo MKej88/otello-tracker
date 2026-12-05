@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from bemobi_document_translation import (
     DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
@@ -51,7 +52,7 @@ NOT EXISTS (SELECT 1 FROM source_documents active JOIN sources s ON s.id=active.
 """
 SELECT_SQL = """
 SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
- sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,sd.translated_pdf_key,
  (SELECT code FROM sources WHERE id=sd.source_id) AS source_code
 FROM source_documents sd WHERE """ + GUARD + " AND " + BUSY + """
 ORDER BY CASE WHEN sd.translation_error LIKE '%Finansielle tabellrader%' THEN 1
@@ -71,8 +72,34 @@ WHERE """ + GUARD + " AND " + BUSY + """
 AND sd.id=? AND sd.url=? AND sd.external_id IS ?
 AND sd.published_at=? AND sd.translation_attempts=?
 AND sd.translation_processed_at=? AND sd.translation_error=?
-AND sd.metadata_json=? AND sd.content_sha256 IS ?
+AND sd.metadata_json=? AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
 """
+
+
+def verified_pdf_hash(row, raw):
+    """Only call after exact official-source/manifest verification.
+
+    CVM intake explicitly records the metadata-row digest. A manifest-verified
+    PDF has a different digest. A known translated PDF key must still match;
+    unclassified and actual PDF hashes retain the original strict check.
+    """
+    digest = hashlib.sha256(raw).hexdigest()
+    key = row.get("translated_pdf_key")
+    if key and key != f"translated/bemobi/{digest}/bemobi-norsk.pdf":
+        return False
+    expected = row.get("content_sha256")
+    if not expected or expected == digest:
+        return True
+    try:
+        metadata = json.loads(row.get("metadata_json") or "{}")
+    except (TypeError, ValueError):
+        return False
+    return (isinstance(metadata, dict)
+            and row.get("source_code") == "CVM"
+            and bool(filing_identity(row.get("url")))
+            and metadata.get("hash_scope") == "CVM_IPE_METADATA_ROW"
+            and isinstance(expected, str)
+            and re.fullmatch(r"[0-9a-f]{64}", expected) is not None)
 
 
 async def verified_source(repository, bucket, row, *, fetcher=None):
@@ -99,7 +126,7 @@ async def verified_source(repository, bucket, row, *, fetcher=None):
             fetcher = fetch
         raw = await _download_original(url, bucket, fetcher, delivery=delivery,
                                        document_id=row["id"])
-    if row.get("content_sha256") and hashlib.sha256(raw).hexdigest() != row["content_sha256"]:
+    if not verified_pdf_hash(row, raw):
         return None
     text = extract_pdf_text(raw)
     chunks = stable_chunks(text)
@@ -138,6 +165,7 @@ async def requeue_one_verified_failure(repository, bucket, provider):
                 TRANSLATION_ATTEMPT_POLICY, row["id"], row["url"], row["external_id"], row["published_at"],
                 row["translation_attempts"], row["translation_processed_at"],
                 row["translation_error"], row["metadata_json"], row["content_sha256"],
+                row.get("translated_pdf_key"),
             ))
         except Exception as exc:
             return {"status": "unavailable", "stage": "update",
