@@ -38,6 +38,7 @@ CACHE_POLICIES = {
     "/api/dashboard/discount-history": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/dashboard/nav-periods": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/buybacks/forecast": ("public, max-age=300", "public, max-age=900, stale-while-revalidate=1800"),
+    "/api/buybacks/forecast-archive": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/buybacks/dashboard": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/buybacks/overview-status": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/bemobi/dashboard": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
@@ -349,6 +350,13 @@ async def get_bemobi_after_oslo(request: Request) -> dict:
     from bemobi_after_oslo import bemobi_after_oslo
 
     return await bemobi_after_oslo(_repository(request))
+
+
+@app.get("/api/buybacks/forecast-archive")
+async def get_buyback_forecast_archive(request: Request) -> dict:
+    from buyback_forecast_archive import read_forecast_archive
+
+    return await read_forecast_archive(_repository(request))
 
 
 @app.get("/api/buybacks/forecast")

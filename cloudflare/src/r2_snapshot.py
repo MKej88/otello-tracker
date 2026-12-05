@@ -33,6 +33,7 @@ _SNAPSHOT_TABLES: tuple[tuple[str, str], ...] = (
     ("cash_daily_estimates", "estimate_date"),
     ("buyback_programs", "id"),
     ("buybacks", "id"),
+    ("buyback_forecast_archive", "week_start"),
     ("buyback_daily_transactions", "id"),
     ("otello_share_counts", "id"),
     ("other_net_assets_reported_anchors", "id"),

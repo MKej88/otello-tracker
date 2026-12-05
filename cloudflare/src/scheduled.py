@@ -14,6 +14,7 @@ try:
     from .brazil_snapshot import refresh_brazil_snapshot
     from .dashboard_hot_snapshot import refresh_dashboard_hot_snapshot
     from .investor_snapshots import refresh_investor_snapshots
+    from .buyback_forecast_archive import capture_weekly_forecast
     from .fx_freshness import repair_norges_bank_fx_if_stale
     from .exchangerate_dev_fx import refresh_exchangerate_dev_brl_nok
     from .after_oslo_fx import recover_fx_close_reference
@@ -41,6 +42,7 @@ except ImportError:
     from brazil_snapshot import refresh_brazil_snapshot
     from dashboard_hot_snapshot import refresh_dashboard_hot_snapshot
     from investor_snapshots import refresh_investor_snapshots
+    from buyback_forecast_archive import capture_weekly_forecast
     from fx_freshness import repair_norges_bank_fx_if_stale
     from exchangerate_dev_fx import refresh_exchangerate_dev_brl_nok
     from after_oslo_fx import recover_fx_close_reference
@@ -418,6 +420,14 @@ async def run_fast_refresh(
     await _safe_async_step(
         "newsweb_check_record",
         lambda: record_newsweb_fast_check(repository, newsweb),
+        steps=steps,
+        errors=errors,
+        timings_ms=timings_ms,
+    )
+
+    await _safe_async_step(
+        "buyback_forecast_archive",
+        lambda: capture_weekly_forecast(repository, scheduled_at=scheduled_at),
         steps=steps,
         errors=errors,
         timings_ms=timings_ms,

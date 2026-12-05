@@ -28,6 +28,7 @@ CORE_TABLES = (
     "other_net_assets_daily_estimates",
     "buyback_programs",
     "buybacks",
+    "buyback_forecast_archive",
     "buyback_daily_transactions",
     "corporate_actions",
     "nav_snapshots",

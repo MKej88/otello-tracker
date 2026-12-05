@@ -236,6 +236,13 @@ def system_buybacks() -> dict:
     return buyback_status(settings.database_path)
 
 
+@app.get("/api/buybacks/forecast-archive")
+def system_buyback_forecast_archive() -> dict:
+    from app.buybacks.forecast_archive import read_forecast_archive
+
+    return read_forecast_archive(settings.database_path)
+
+
 @app.get("/api/buybacks/forecast")
 def system_buyback_forecast(
     as_of_date: date | None = Query(default=None),
