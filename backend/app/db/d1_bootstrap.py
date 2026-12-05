@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 FORMAT_VERSION = "d1-bootstrap-v1"
-LATEST_SQLITE_MIGRATION = "0044"
+LATEST_SQLITE_MIGRATION = "0045"
 
 REFERENCE_TABLES = (
     "sources",
@@ -34,6 +34,7 @@ DATA_TABLES = (
     "other_net_assets_daily_estimates",
     "buyback_programs",
     "buybacks",
+    "buyback_forecast_archive",
     "corporate_actions",
     "cash_movements",
     "buyback_daily_transactions",

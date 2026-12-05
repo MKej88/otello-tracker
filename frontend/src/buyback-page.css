@@ -267,6 +267,9 @@
   .buybackProgramHistory .cardHeader > div { flex-basis:100%; }
 }
 
+.buybackForecastArchive .buybackTable td:nth-child(3) { overflow-wrap:anywhere; }
+.buybackForecastArchive .buybackHeroFacts { grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+
 .buybackValidationBars { display:grid; gap:8px; margin:16px 0; }
 .buybackValidationBars > div { display:grid; grid-template-columns:44px minmax(0,1fr) minmax(65px,auto); gap:8px; align-items:center; font-size:var(--ot-type-meta); }
 .buybackValidationTrack { height:10px; background:var(--ot-surface-raised); border-radius:5px; }
