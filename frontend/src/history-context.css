@@ -144,3 +144,28 @@
   .historySelectedKpis strong { font-size:20px; }
   .historyAnalysisChart .historyChartTooltip { top:2px; left:50%; }
 }
+
+.historyChartControls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-height:30px; margin-top:10px; color:var(--ot-text-secondary); font-size:var(--ot-type-meta); }
+.historyChartControls label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.historyChartControls input { accent-color:var(--ot-accent); }
+.historyRolling90,.historyRolling365 { fill:none; stroke-width:2; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+.historyRolling90 { stroke:var(--ot-chart-secondary); }
+.historyRolling365 { stroke:var(--ot-warning); stroke-dasharray:5 3; }
+.historyRollingPoint { fill:var(--ot-surface); }
+.axisChartLegend .historyRolling90Legend::before { background:var(--ot-chart-secondary); }
+.axisChartLegend .historyRolling365Legend::before { background:transparent; border-top:2px dashed var(--ot-warning); height:0; }
+.historyEventMarker { cursor:pointer; }
+.historyEventGuide { stroke:var(--ot-warning); opacity:.35; stroke-width:1; stroke-dasharray:3 4; pointer-events:none; vector-effect:non-scaling-stroke; }
+.historyEventHit { fill:transparent; }
+.historyEventDot { fill:var(--ot-warning); stroke:var(--ot-surface); stroke-width:1.5; }
+.historyEventMarker:focus-visible .historyEventDot,.historyEventMarker:hover .historyEventDot { stroke:var(--ot-text); stroke-width:2; }
+.historyEventCount { fill:var(--ot-surface); font-size:10px; font-weight:700; pointer-events:none; }
+.historyEventDetails { min-width:0; }
+.historyEventButtons { display:flex; flex-wrap:wrap; gap:5px; margin:10px 0; max-height:96px; overflow:auto; }
+.historyEventButtons button,.historyEventSelection button { border:1px solid var(--ot-border-soft); background:var(--ot-control-soft); color:var(--ot-text-secondary); border-radius:6px; padding:5px 7px; font:inherit; font-size:11px; cursor:pointer; }
+.historyEventButtons button.active { background:var(--ot-accent-soft); border-color:var(--ot-accent-border); color:var(--ot-text); }
+.historyEventSelection { display:grid; gap:10px; margin-top:12px; padding:10px; border:1px solid var(--ot-border-soft); border-radius:10px; }
+.historyEventSelection article { display:grid; gap:4px; border-top:1px solid var(--ot-border-soft); padding-top:8px; font-size:13px; overflow-wrap:anywhere; }
+.historyEventSelection small { color:var(--ot-text-muted); }
+.historyEventSelection a { color:var(--ot-accent-strong); }
+.historyEventSelection button { justify-self:start; }
