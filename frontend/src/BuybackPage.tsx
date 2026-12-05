@@ -11,6 +11,7 @@ import "./buyback-page.css";
 
 type Program = {
   external_id?: string;
+  external_program_id?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   max_shares?: number | null;
@@ -293,7 +294,7 @@ export default function BuybackPage() {
   const quote = quotes?.symbols?.OTEC;
   const lastPrice = quote?.ready && quote.currency==="NOK" ? finiteNumber(quote.last) : null;
   const gate = priceGate(lastPrice,currentCap);
-  const matchingProgram = !!latest?.external_program_id && latest.external_program_id===program?.external_id;
+  const matchingProgram = !!latest?.external_program_id && latest.external_program_id===(program?.external_id??program?.external_program_id);
   const navBasisMatches = economic?.ready===true && !economicFailed && economic.shares_outstanding!=null && shares?.outstanding_shares!=null && economic.shares_outstanding===shares.outstanding_shares;
   const remaining = finiteNumber(program?.remaining_shares);
   const maximum = finiteNumber(program?.max_shares);
