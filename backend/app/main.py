@@ -239,6 +239,7 @@ def system_buybacks() -> dict:
 @app.get("/api/buybacks/historical-validation")
 def system_buyback_historical_validation() -> dict:
     from app.buybacks.historical_validation import historical_validation
+
     return historical_validation(settings.database_path)
 
 
