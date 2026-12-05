@@ -256,6 +256,8 @@ async function checkRichMobileViews(session) {
             Boolean(document.querySelector('.buybackScenarioLabel input[type="number"]')) &&
             Boolean(document.querySelector('.buybackScenarioRange')) &&
             Boolean(document.querySelector('.buybackProgressChart svg .buybackGraphActualDot')) &&
+            Boolean(document.querySelector('.buybackBacktestChart svg')) &&
+            Boolean(document.querySelector('.buybackProgramHistory')) &&
             Boolean(document.querySelector('.buybackHero [role="progressbar"]'))`,
             "datarik tilbakekjøpsgraf, pristak og NAV-kalkulator");
         }

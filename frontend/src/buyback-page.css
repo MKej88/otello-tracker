@@ -236,3 +236,17 @@
   .buybackProgressChart svg text { font-size:19px; }
   .buybackProgressChart .buybackMinorTick { display:none; }
 }
+
+.buybackBacktestChart { min-width:0; container-type:inline-size; max-width:100%; }
+.buybackBacktestChart svg { width:100%; display:block; margin-top:12px; max-height:310px; }
+.buybackBacktestChart svg text { font-size:14px; fill:var(--ot-text-secondary); }
+.buybackActualBar { fill:var(--ot-positive); }
+.buybackModelBar { fill:var(--ot-accent-strong); }
+.buybackProgramTable { min-width:1050px; }
+.buybackHistoryLinks { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+.buybackHistoryLinks a { color:var(--ot-accent-strong); }
+.buybackProgramTable td:nth-child(3) { max-width:200px; white-space:normal; }
+@container (max-width:440px) {
+  .buybackBacktestChart svg text { font-size:19px; }
+  .buybackBacktestChart .buybackMinorTick { display:none; }
+}

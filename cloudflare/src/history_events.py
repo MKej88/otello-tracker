@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from decimal import Decimal, InvalidOperation
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 PROGRAM_QUERY = """
-SELECT p.id, p.start_date, p.max_shares, sd.url, sd.metadata_json, s.name AS source_name
+SELECT p.id, p.start_date, p.end_date, p.status, p.max_shares, sd.url, sd.metadata_json, s.name AS source_name
 FROM buyback_programs p
 JOIN source_documents sd ON sd.id=p.source_document_id
 JOIN sources s ON s.id=sd.source_id
@@ -26,6 +27,7 @@ ORDER BY sd.published_at, sd.id
 """
 PURCHASE_QUERY = """
 SELECT b.id, b.program_id, b.trade_date, b.cumulative_program_shares,
+       b.cumulative_program_amount_nok, b.cumulative_program_avg_price_nok,
        sd.published_at, sd.url, sd.metadata_json, s.name AS source_name
 FROM buybacks b JOIN source_documents sd ON sd.id=b.source_document_id
 JOIN sources s ON s.id=sd.source_id
@@ -131,6 +133,55 @@ def _otec_source(row: dict) -> tuple[str | None, str]:
     return url, "Euronext / Oslo Børs"
 
 
+def _positive_decimal(value: Any) -> Decimal | None:
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() and result > 0 else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _program_history(programs, purchases, starts, stops, as_of_date):
+    """One row per registered program, never sum overlapping cumulative reports."""
+    result = []
+    by_program = {}
+    for purchase in purchases:
+        by_program.setdefault(purchase.get("program_id"), []).append(purchase)
+    for program in programs:
+        start = _date(program.get("start_date"))
+        if not start or start > as_of_date:
+            continue
+        key = str(program["id"])
+        rows = [p for p in by_program.get(program["id"], [])
+                if _date(p.get("trade_date")) and start <= p["trade_date"] <= as_of_date
+                and (_publication_date(p.get("published_at")) or p["trade_date"]) <= as_of_date
+                and _positive_int(p.get("cumulative_program_shares")) and not _metadata(p).get("corrected_by_message_id")]
+        latest = max(rows, key=lambda p: (p["trade_date"], p["id"]), default=None)
+        bought = _positive_int(latest.get("cumulative_program_shares")) if latest else None
+        cap = (_positive_int(_metadata(latest).get("max_program_shares")) if latest else None) or _positive_int(program.get("max_shares"))
+        amount = _positive_decimal(latest.get("cumulative_program_amount_nok")) if latest else None
+        avg = amount / bought if amount and bought else (_positive_decimal(latest.get("cumulative_program_avg_price_nok")) if latest else None)
+        stop = stops.get(key)
+        start_event = starts.get(start)
+        source_url, source = _otec_source(latest or program)
+        deadline = _date(program.get("end_date"))
+        state = ("CONFIRMED_COMPLETE" if stop else
+                 "LIMIT_REACHED_UNCONFIRMED" if cap and bought == cap else
+                 "CLOSED_UNCONFIRMED" if program.get("status") in ("COMPLETED", "CANCELLED", "SUPERSEDED") or (deadline and deadline < as_of_date) else
+                 "REGISTERED_ACTIVE" if program.get("status") == "ACTIVE" else "UNKNOWN")
+        result.append(dict(
+            id=key, start_date=start, completion_date=stop["date"] if stop else None,
+            last_trade_date=latest["trade_date"] if latest else None,
+            max_shares=cap, purchased_shares=bought,
+            progress_pct=round(bought/cap*100, 2) if bought is not None and cap else None,
+            cash_spent_nok=str(amount) if amount else None,
+            average_price_nok=str(round(avg, 4)) if avg else None,
+            state=state, start_url=start_event["url"] if start_event else None,
+            completion_url=stop["url"] if stop else None, source_url=source_url, source=source,
+        ))
+    return sorted(result, key=lambda p: (p["start_date"], p["id"]), reverse=True)
+
+
 def build_history_events(programs: list[dict], reports: list[dict], *, as_of_date: str,
                          announcements: list[dict] | None = None, purchases: list[dict] | None = None) -> dict:
     events: list[dict] = []
@@ -234,7 +285,8 @@ def build_history_events(programs: list[dict], reports: list[dict], *, as_of_dat
                            title=f"Bemobi kvartalsrapport {period}", category="Kvartalsrapport",
                            source=str(row.get("source_name") or "Bemobi/CVM"), url=url))
     events.sort(key=lambda event: (event["date"], event["id"]))
-    return {"ready": True, "events": events, "missing_program_ends": missing_program_ends}
+    return {"ready": True, "events": events, "missing_program_ends": missing_program_ends,
+            "buyback_programs": _program_history(programs, purchases or [], starts, stop_by_program, as_of_date)}
 
 
 async def history_events(repository) -> dict:

@@ -7,6 +7,7 @@ import { usePollingResource } from "./usePollingResource";
 import type { MarketQuotePayload } from "./marketQuoteModel";
 import { simulateBuyback, priceGate, verifiedProgress, completionTempos, type BuybackProgressPoint } from "./buybackAnalysisModel";
 import { BuybackProgressChart } from "./BuybackProgressChart";
+import { BuybackBacktestChart, BuybackProgramHistory, type ProgramHistoryPayload } from "./BuybackHistoryCards";
 import "./buyback-page.css";
 
 type Program = {
@@ -254,6 +255,7 @@ export default function BuybackPage() {
   const [data, setData] = useState<Dashboard | null>(null);
   const [failed, setFailed] = useState(false);
   const [scenarioInput, setScenarioInput] = useState<string | null>(null);
+  const {data: programHistory, refreshFailed: programHistoryFailed} = usePollingResource<ProgramHistoryPayload>("/api/dashboard/history-events", 10 * 60 * 1000, true);
   const {data: economic, refreshFailed: economicFailed} = usePollingResource<EconomicNav>("/api/dashboard/economic",AUTO_REFRESH_MS,true);
   const {data: quotes, refreshFailed: quotesFailed} = usePollingResource<MarketQuotePayload>("/api/market/quotes",AUTO_REFRESH_MS,true);
   usePageUpdate(data?.as_of_date, "daily");
@@ -344,9 +346,12 @@ export default function BuybackPage() {
 
   if (!data?.ready) {
     return (
-      <div className="buybackNotice">
-        <strong>Tilbakekjøpssiden mangler et aktivt datagrunnlag.</strong>
-        <span>Status: {statusLabel(data?.status)}</span>
+      <div className="buybackPage">
+        <div className="buybackNotice">
+          <strong>Tilbakekjøpssiden mangler et aktivt datagrunnlag.</strong>
+          <span>Status: {statusLabel(data?.status)}</span>
+        </div>
+        <BuybackProgramHistory data={programHistory} failed={programHistoryFailed}/>
       </div>
     );
   }
@@ -522,6 +527,7 @@ export default function BuybackPage() {
           <div><span>Innen ±10 %</span><strong className="numeric">{value(metrics?.within_10_pct, 0)} %</strong></div>
           <div><span>Innen ±20 %</span><strong className="numeric">{value(metrics?.within_20_pct, 0)} %</strong></div>
         </div>
+        <BuybackBacktestChart weeks={weeks}/>
         <p className="accuracyNote">
           Historisk modelltest beregnet på nytt med dagens datagrunnlag. Hver uke bruker tidligere volum og kjøpsuker,
           samt planlagte børsdager. Tallene er ikke arkiverte, opprinnelige prognoser.
@@ -576,6 +582,7 @@ export default function BuybackPage() {
         )}
         <div className="buybackMethodNote">{data.methodology_note}</div>
       </section>
+      <BuybackProgramHistory data={programHistory} failed={programHistoryFailed}/>
     </div>
   );
 }
