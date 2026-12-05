@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./investorPeriods";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { percentileAssessment } from "./percentileAssessment";
@@ -119,7 +119,7 @@ function HistoryChart({ points, stats, mode, fullDaily }: { points: Point[]; sta
       {xTickIndexes.map((i,j)=><g key={i} className={j>0&&j<xTickIndexes.length-1&&j%2===1?"historyExtraTick":undefined}><line className="axisTick" x1={x(usable[i].date)} x2={x(usable[i].date)} y1={bottom} y2={bottom+6}/><text className="axisLabel" x={x(usable[i].date)} y={bottom+24} textAnchor="middle">{chartDate(usable[i].date)}</text></g>)}
       {hovered && activeX != null && <g aria-hidden="true"><line className="historyHoverGuide" x1={activeX} x2={activeX} y1={top} y2={bottom}/>{metrics.map(metric=>finiteNumber(hovered[metric.key])?<circle key={metric.key} className={metric.key==="otec_price"?"historyHoverPricePoint":"historyHoverPoint"} cx={activeX} cy={y(hovered[metric.key]!)} r="4"/>:null)}</g>}
     </svg>
-    {hovered && <div className="historyChartTooltip" style={{left:`${Math.max(16,Math.min(84,(activeX??400)/width*100))}%`}} aria-hidden="true">
+    {hovered && <div className="historyChartTooltip" style={{"--history-tooltip-left":`${Math.max(16,Math.min(84,(activeX??400)/width*100))}%`} as CSSProperties} aria-hidden="true">
       <strong>{formatDate(hovered.date)}</strong><span><em>NAV</em><b>{formatNumber(hovered.nav_per_share,2)} kr</b></span>
       <span><em>OTEC</em><b>{formatNumber(hovered.otec_price,2)} kr</b></span><span><em>Rabatt</em><b>{formatNumber(hovered.discount_pct,1)} %</b></span>
     </div>}
@@ -270,7 +270,7 @@ export default function EstimatedHistoryPage() {
             <HistoryChart key={period.key+"-value"} points={points} stats={stats} mode="value" fullDaily={fullDaily}/>
           </section>
           <section className="card historyAxisCard historyAnalysisCard">
-            <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt / premie over tid</h2></div><span className="pill">{period.label}</span></div>
+            <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt til NAV / premie over tid</h2></div><span className="pill">{period.label}</span></div>
             <HistoryChart key={period.key+"-discount"} points={points} stats={stats} mode="discount" fullDaily={fullDaily}/>
             <p className="methodNote">{points.length.toLocaleString("nb-NO")} grafpunkter av {(data.observation_count ?? stats.count).toLocaleString("nb-NO")} dagsobservasjoner. Faktisk tidsakse. {!fullDaily?"Grafen bruker et utvalg av tilgjengelige observasjoner.":""}</p>
           </section>

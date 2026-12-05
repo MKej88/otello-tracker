@@ -41,6 +41,7 @@
 
 .historyChartTooltip {
   position: absolute;
+  left: var(--history-tooltip-left, 50%);
   top: 18px;
   z-index: 2;
   min-width: 190px;
@@ -126,5 +127,5 @@
   .historyAnalysisTable { min-width:360px; }
   .historySelectedKpis { gap:8px; }
   .historySelectedKpis strong { font-size:20px; }
-  .historyAnalysisChart .historyChartTooltip { top:2px; left:50% !important; }
+  .historyAnalysisChart .historyChartTooltip { top:2px; left:50%; }
 }
