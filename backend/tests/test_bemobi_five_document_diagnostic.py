@@ -487,14 +487,16 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
       INSERT INTO sources VALUES(1,'CVM');
       CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
         translation_status TEXT,translation_attempts INTEGER,translation_processed_at TEXT,
-        translation_error TEXT,published_at TEXT,metadata_json TEXT);
+        translation_error TEXT,published_at TEXT,metadata_json TEXT,
+        url TEXT,external_id TEXT,content_sha256 TEXT);
       CREATE TABLE job_runs(id INTEGER,job_name TEXT,started_at TEXT,metadata_json TEXT);
     """)
     for doc,meta in [(230,{"is_latest_version":1,"translation_attempt_policy":diag.TRANSLATION_ATTEMPT_POLICY}),
                      (250,{"is_latest_version":1}),
                      (254,{"is_latest_version":1,"translation_numeric_recovery_v1":{"private":"secret"}})]:
         db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','FAILED',3,"
-                   "strftime('%Y-%m-%dT%H:%M:%fZ','now'),'verdikontroll feilet (1 mangler)',date('now'),?)",
+                   "strftime('%Y-%m-%dT%H:%M:%fZ','now'),'verdikontroll feilet (1 mangler)',date('now'),?,"
+                   "'https://example.invalid/private','private',NULL)",
                    (doc,json.dumps(meta)))
     for run,campaign in [(1,{"status":"no_verified_candidate","secret":"private"}),
                          (2,{"status":"requeued","document_id":250}),
@@ -509,7 +511,9 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
     diag.collect_campaign_evidence(query)
     out=capsys.readouterr().out
     records=[json.loads(line) for line in out.splitlines()]
-    eligibility=records[0]["campaign_eligibility"]
+    eligibility=next(r["campaign_eligibility"] for r in records if "campaign_eligibility" in r)
+    assert records[0]["campaign_exact_select"]=={"count":1,"document_ids":[250]}
+    assert records[1]["campaign_idle"]=={"idle":True}
     assert eligibility["eligible_count"]==1
     assert eligibility["idle"] is True and eligibility["marked_count"]==1
     assert [x["document_id"] for x in eligibility["documents"] if x["eligible"]]==[250]
