@@ -32,6 +32,8 @@ from bemobi_document_translation import (
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
+    _checkpoint_identity, _checkpoint_key, MAX_CHECKPOINT_BYTES, TRANSLATOR_VERSION,
+    DEFAULT_WORKERS_AI_MODEL, render_norwegian_pdf,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
@@ -647,6 +649,7 @@ def collect_campaign_evidence(query):
 READY_AUDIT_SQL = """
 SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
  sd.summary_status,sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key,
+ sd.translator_model,sd.translator_version,
  substr(sd.published_at,1,10) AS delivery
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
 WHERE sd.id IN (?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
@@ -681,7 +684,9 @@ def collect_ready_audit(folder, query):
                          "key":row["translated_pdf_key"],
                          "title":title if isinstance(title,str) and len(title)<=500 else "",
                          "summary":summary if isinstance(summary,str) and len(summary)<=5000 else "",
-                         "summary_ready":row.get("summary_status")=="READY"})
+                         "summary_ready":row.get("summary_status")=="READY",
+                         "checkpoint_supported":row.get("translator_model")==DEFAULT_WORKERS_AI_MODEL
+                         and row.get("translator_version")==TRANSLATOR_VERSION})
         (folder/"ready-audit.json").write_text(json.dumps(safe),encoding="utf-8")
         print(json.dumps({"ready_pdf_audit_selected":len(safe),"expected":len(READY_AUDIT_IDS)}))
     except Exception:
@@ -705,7 +710,56 @@ def load_ready_audit(folder):
     return {r["document_id"]:r for r in rows}
 
 
-def verify_ready_pdf(row, original, pdf):
+def ready_checkpoint_identity(row, source):
+    # The translated object key identifies the bytes originally translated.
+    # The independently verified current original supplies the source-text
+    # digest. A changed transport PDF can only match a checkpoint if its
+    # extracted text is exactly identical.
+    if (row.get("checkpoint_supported") is not True
+            or not is_safe_translated_key(row["key"])):
+        return None
+    digest=row["key"].split("/")[2]
+    return _checkpoint_identity(digest,source,DEFAULT_WORKERS_AI_MODEL)
+
+
+def checkpoint_attribution(row, source, body, pdf, checkpoint):
+    identity=ready_checkpoint_identity(row,source)
+    if identity is None:
+        return {"checkpoint_status":"unsupported"}
+    if checkpoint is None:
+        return {"checkpoint_status":"unavailable"}
+    try:
+        record=json.loads(checkpoint)
+        translated=record["translation"]
+        if (record["identity"]!=identity or not isinstance(translated,str)
+                or not translated.strip()
+                or hashlib.sha256(translated.encode()).hexdigest()!=record["translation_sha256"]):
+            raise ValueError("Checkpoint-integritet avviker")
+    except (TypeError, ValueError, KeyError, UnicodeError):
+        return {"checkpoint_status":"identity_or_integrity_mismatch"}
+    source_ok=numeric_occurrences_match(source,translated)
+    rendered_ok=numeric_occurrences_match(translated,body)
+    # For a legacy READY file, distinguish a reproducible renderer result from
+    # a stale/different object or an older incorrect translation checkpoint.
+    regenerated=render_norwegian_pdf(row["title"],row["delivery"],translated)
+    same_pdf=regenerated==pdf
+    result={"checkpoint_status":"verified_identity_and_digest",
+            "checkpoint_source_text_identity":True,
+            "checkpoint_numeric_match":source_ok,
+            "pdf_matches_checkpoint_numbers":rendered_ok,
+            "pdf_matches_checkpoint_render":same_pdf}
+    if not source_ok:
+        result["numeric_discrepancy_stage"]="checkpoint_translation"
+    elif not rendered_ok and same_pdf:
+        result["numeric_discrepancy_stage"]="pdf_renderer"
+    elif not rendered_ok:
+        result["numeric_discrepancy_stage"]="pdf_object_or_render"
+    else:
+        result["numeric_discrepancy_stage"]="none"
+    return result
+
+
+def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
     """Read the actual archived PDF, not just the database READY flag.
 
     The key binds the output to the exact original PDF digest. Strip only
@@ -735,6 +789,11 @@ def verify_ready_pdf(row, original, pdf):
         result["summary_language"]=detect_language(row["summary"]) if row["summary"].strip() else "unknown"
         result["all_values_preserved"]=bool(body) and not validate_preserved_values(source,body)
         result["numeric_occurrences_match"]=bool(body) and numeric_occurrences_match(source,body)
+        source_counts=Counter(_ordered_normalized_values(source))
+        body_counts=Counter(_ordered_normalized_values(body))
+        result["missing_numeric_occurrences"]=sum((source_counts-body_counts).values())
+        result["extra_numeric_occurrences"]=sum((body_counts-source_counts).values())
+        result.update(checkpoint_attribution(row,source,body,pdf,checkpoint))
         # Summary is selective and may round or reformat numbers; report a
         # strict source-value subset check separately, do not assume semantics.
         result["summary_values_subset"]=bool(row["summary"].strip()) and not validate_preserved_values(row["summary"],source)
@@ -754,7 +813,15 @@ def audit_ready_original(folder, rows, document_id, original):
     try:
         with (folder/str(document_id)/"translated-readback.pdf").open("rb") as handle:
             pdf=bounded_read(handle,MAX_PDF)
-        result=verify_ready_pdf(row,original,pdf)
+        checkpoint=None
+        path=folder/str(document_id)/"translation-checkpoint.json"
+        if path.is_file():
+            try:
+                with path.open("rb") as handle:
+                    checkpoint=bounded_read(handle,MAX_CHECKPOINT_BYTES)
+            except Exception:
+                pass
+        result=verify_ready_pdf(row,original,pdf,checkpoint=checkpoint)
     except Exception:
         result={"document_id":document_id,"status":"readback_unavailable"}
     print(json.dumps({"ready_pdf_audit":result},sort_keys=True))
@@ -883,6 +950,25 @@ def read_r2(folder):
             print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"downloaded"}}))
         except Exception:
             print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"unavailable"}}))
+    # Only GET a single deterministically derived private checkpoint for each
+    # audited CVM document with a verified original, never list arbitrary keys.
+    deadline=time.monotonic()+90
+    for doc,row in load_ready_audit(folder).items():
+        if doc in IR_IDS:
+            continue
+        local=folder/str(doc)
+        if not (local/"verified").is_file():
+            continue
+        try:
+            with (local/"original.pdf").open("rb") as handle:
+                original=bounded_read(handle,MAX_PDF)
+            identity=ready_checkpoint_identity(row,extract_pdf_text(original))
+            if identity is None:
+                continue
+            extra_download(_checkpoint_key(identity),local/"translation-checkpoint.json")
+            print(json.dumps({"ready_checkpoint_get":{"document_id":doc,"status":"downloaded"}}))
+        except Exception:
+            print(json.dumps({"ready_checkpoint_get":{"document_id":doc,"status":"unavailable"}}))
 
 
 def load_rows(folder):

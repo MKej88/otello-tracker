@@ -546,3 +546,30 @@ def test_ready_pdf_readback_checks_body_numbers_and_original_digest():
     assert verify_ready_pdf(row,original,bad)["numeric_occurrences_match"] is False
     assert verify_ready_pdf({**row,"key":translated_object_key("b"*64)},original,translated)["source_identity"] is False
     assert verify_ready_pdf(row,original,b"not PDF")["pdf_opened"] is False
+
+
+def test_checkpoint_attribution_distinguishes_translation_and_rendering():
+    import hashlib
+    import json
+    from bemobi_document_translation import render_norwegian_pdf, translated_object_key
+    from diagnose_bemobi_five_documents import ready_checkpoint_identity, checkpoint_attribution
+    source="Receita 100 100 200"
+    row={"key":translated_object_key("a"*64),"checkpoint_supported":True,
+         "title":"Norsk tittel","delivery":"2026-11-12"}
+    translated="Inntekter 100 100 200"
+    def record(value):
+        return json.dumps({"identity":ready_checkpoint_identity(row,source),
+                          "translation":value,
+                          "translation_sha256":hashlib.sha256(value.encode()).hexdigest()}).encode()
+    pdf=render_norwegian_pdf(row["title"],row["delivery"],translated)
+    good=checkpoint_attribution(row,source,translated,pdf,record(translated))
+    assert good["numeric_discrepancy_stage"]=="none"
+    assert good["pdf_matches_checkpoint_render"]
+    renderer=checkpoint_attribution(row,source,"Inntekter 100 200",pdf,record(translated))
+    assert renderer["numeric_discrepancy_stage"]=="pdf_renderer"
+    old="Inntekter 100 200"
+    bad=checkpoint_attribution(row,source,old,render_norwegian_pdf(row["title"],row["delivery"],old),record(old))
+    assert bad["numeric_discrepancy_stage"]=="checkpoint_translation"
+    assert bad["checkpoint_numeric_match"] is False
+    assert checkpoint_attribution(row,source,translated,pdf,b"broken")["checkpoint_status"]=="identity_or_integrity_mismatch"
+    assert checkpoint_attribution(row,source,translated,pdf,None)["checkpoint_status"]=="unavailable"
