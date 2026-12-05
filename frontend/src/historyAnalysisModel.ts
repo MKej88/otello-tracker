@@ -112,7 +112,7 @@ export function keyHistoryEvents(events: HistoryEvent[]): HistoryEvent[] {
   const unique = new Map<string,HistoryEvent>();
   for (const event of events) {
     if (!Number.isFinite(historyTime(event.date))) continue;
-    const valid = event.company === "Otello" && ["Programstart","Oppgitt programslutt"].includes(event.category)
+    const valid = event.company === "Otello" && ["Programstart","Programslutt"].includes(event.category)
       || event.company === "Bemobi" && event.category === "Kvartalsrapport";
     if (!valid) continue;
     let url: string | null = null;
