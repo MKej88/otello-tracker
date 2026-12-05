@@ -22,15 +22,15 @@ class Repository:
           url TEXT,external_id TEXT,published_at TEXT,document_type TEXT,
           translation_status TEXT,translation_attempts INTEGER,
           translation_processed_at TEXT,translation_error TEXT,
-          metadata_json TEXT,content_sha256 TEXT,extraction_status TEXT,summary_status TEXT);
+          metadata_json TEXT,content_sha256 TEXT,extraction_status TEXT,summary_status TEXT,translated_pdf_key TEXT);
         """)
 
     def add(self, doc, *, status="FAILED", attempts=3, latest=True, processed="2026-12-03T00:00:00Z",
             policy=None, error="value_validation:ValuePreservationError: verdikontroll feilet (1 mangler)"):
         today = datetime.now(timezone.utc).date().isoformat()
-        self.db.execute("INSERT INTO source_documents VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        self.db.execute("INSERT INTO source_documents VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (doc,1,"https://example.com/filing","external"+str(doc),today,"CVM_IPE_METADATA",
-             status,attempts,processed,error,json.dumps({"is_latest_version":latest, "translation_attempt_policy":policy}),None,None,None))
+             status,attempts,processed,error,json.dumps({"is_latest_version":latest, "translation_attempt_policy":policy}),None,None,None,None))
 
     async def all(self, query, args):
         return [dict(row) for row in self.db.execute(query,args)]
@@ -119,3 +119,18 @@ def test_recovery_sql_respects_d1_pattern_byte_limit_and_full_interruption_messa
         assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["previous_attempts"]==4
         assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE translation_status='FAILED'").fetchone()[0]==2
     asyncio.run(scenario())
+
+
+def test_cvm_metadata_digest_is_not_pdf_digest_but_other_scopes_remain_strict():
+    import hashlib
+    from bemobi_translation_recovery import verified_pdf_hash
+    raw = b"verified PDF content"
+    digest = hashlib.sha256(raw).hexdigest()
+    row = {"source_code":"CVM","url":"https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&Tela=ext&descTipo=IPE&numProtocolo=12&numSequencia=34&numVersao=2",
+           "content_sha256":"a"*64,"metadata_json":json.dumps({"hash_scope":"CVM_IPE_METADATA_ROW"})}
+    assert verified_pdf_hash(row,raw)
+    assert not verified_pdf_hash({**row,"source_code":"BEMOBI_IR"},raw)
+    assert not verified_pdf_hash({**row,"metadata_json":"{}"},raw)
+    assert not verified_pdf_hash({**row,"translated_pdf_key":"translated/bemobi/"+"b"*64+"/bemobi-norsk.pdf"},raw)
+    assert verified_pdf_hash({**row,"translated_pdf_key":f"translated/bemobi/{digest}/bemobi-norsk.pdf"},raw)
+    assert not verified_pdf_hash({**row,"url":"https://example.com/unverified"},raw)
