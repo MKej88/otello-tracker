@@ -113,10 +113,24 @@ def test_data_quality_critical_inputs_cover_current_nav_drivers() -> None:
 def test_history_chart_has_a_text_summary() -> None:
     history = read_frontend("EstimatedHistoryPage.tsx")
 
-    assert 'role="img"' in history
+    # A static SVG is an image; interactive markers must not be hidden
+    # from assistive technology by the image role's presentational descendants.
+    assert 'role={eventGroups.length ? "group" : "img"}' in history
+    assert 'aria-label={label}' in history
     assert 'className="chartSummary"' in history
     assert "Siste historiske observasjon" in history
     assert "OTEC-kurs" in history
+
+
+def test_history_event_markers_have_accessible_controls() -> None:
+    history = read_frontend("EstimatedHistoryPage.tsx")
+
+    assert 'className="historyEventMarker" role="button" tabIndex={0}' in history
+    assert 'onClick={()=>onEventSelect?.(group)}' in history
+    assert 'event.key==="Enter"||event.key===" "' in history
+    assert 'aria-label="Velg meldingsgruppe"' in history
+    assert 'aria-pressed={activeGroup?.date===group.date}' in history
+    assert 'className="historyEventSelection" aria-live="polite"' in history
 
 
 def test_cash_movement_explanations_are_permanently_visible_in_calculation_column() -> None:
