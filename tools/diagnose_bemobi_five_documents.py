@@ -31,10 +31,12 @@ from bemobi_document_translation import (
     AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
+    numeric_occurrences_match, is_safe_translated_key, translated_object_key,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
 IR_IDS = frozenset({8702, 8703})
+READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702)
 
 
 def expected_source(document_id):
@@ -85,7 +87,7 @@ def ir_record(row, query):
     return {"document_id": row["document_id"], "record": record, "external_id": identity}
 
 
-def diagnose_ir(item, opener):
+def diagnose_ir(item, opener, *, verify=None):
     record = item["record"]
     if (item["document_id"] not in IR_IDS or not official_identity(record)
             or official_identity(record) != item["external_id"]):
@@ -105,6 +107,8 @@ def diagnose_ir(item, opener):
             if reader.is_encrypted or not reader.pages:
                 raise ValueError("PDF kan ikke leses")
             metrics = source_metrics(extract_pdf_text(raw))
+            if verify is not None:
+                verify(raw)
             return {"original": "verified_ir_snapshot_pdf", "route": "original" if candidate == url else "official_alternative",
                     "pdf_sha256": hashlib.sha256(raw).hexdigest(), "pages": len(reader.pages), **metrics}
         except Exception:
@@ -640,6 +644,122 @@ def collect_campaign_evidence(query):
         print(json.dumps({"campaign_runs":"unavailable"}))
 
 
+READY_AUDIT_SQL = """
+SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
+ sd.summary_status,sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key,
+ substr(sd.published_at,1,10) AS delivery
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE sd.id IN (?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
+ORDER BY sd.id
+"""
+
+
+def collect_ready_audit(folder, query):
+    try:
+        rows = query(READY_AUDIT_SQL, READY_AUDIT_IDS)["results"]
+        if (len(rows)>len(READY_AUDIT_IDS)
+                or any(r.get("document_id") not in READY_AUDIT_IDS
+                       or r.get("source") != expected_source(r["document_id"])
+                       for r in rows)
+                or len({r["document_id"] for r in rows})!=len(rows)):
+            raise ValueError("Uventet PDF-kontrollutvalg")
+        safe = []
+        for row in rows:
+            doc = row["document_id"]
+            if (row.get("status")!="READY"
+                    or not isinstance(row.get("translated_pdf_key"),str)
+                    or not is_safe_translated_key(row["translated_pdf_key"])):
+                print(json.dumps({"ready_pdf_audit":{"document_id":doc,
+                                  "status":"not_ready_or_invalid_key"}}))
+                continue
+            # Only the fixed allowlisted R2 key and bounded summary fields
+            # remain in the local temporary runner directory, never in logs.
+            title = row.get("norwegian_title")
+            summary = row.get("norwegian_summary")
+            safe.append({"document_id":doc,"source":row["source"],
+                         "delivery":row.get("delivery"),
+                         "key":row["translated_pdf_key"],
+                         "title":title if isinstance(title,str) and len(title)<=500 else "",
+                         "summary":summary if isinstance(summary,str) and len(summary)<=5000 else "",
+                         "summary_ready":row.get("summary_status")=="READY"})
+        (folder/"ready-audit.json").write_text(json.dumps(safe),encoding="utf-8")
+        print(json.dumps({"ready_pdf_audit_selected":len(safe),"expected":len(READY_AUDIT_IDS)}))
+    except Exception:
+        print(json.dumps({"ready_pdf_audit":"metadata_unavailable"}))
+
+
+def load_ready_audit(folder):
+    path=folder/"ready-audit.json"
+    if not path.is_file():
+        return {}
+    rows=json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(rows,list) or len(rows)>len(READY_AUDIT_IDS)
+            or any(not isinstance(r,dict) or r.get("document_id") not in READY_AUDIT_IDS
+                   or r.get("source")!=expected_source(r["document_id"])
+                   or not isinstance(r.get("key"),str) or not is_safe_translated_key(r["key"])
+                   or not isinstance(r.get("title"),str) or len(r["title"])>500
+                   or not isinstance(r.get("summary"),str) or len(r["summary"])>5000
+                   for r in rows)
+            or len({r["document_id"] for r in rows})!=len(rows)):
+        raise ValueError("Ugyldig PDF-kontrollutvalg")
+    return {r["document_id"]:r for r in rows}
+
+
+def verify_ready_pdf(row, original, pdf):
+    """Read the actual archived PDF, not just the database READY flag.
+
+    The key binds the output to the exact original PDF digest. Strip only
+    the generated header before comparing the full body against the source.
+    Report machine checks; this is not a semantic audit of every sentence.
+    """
+    result={"document_id":row["document_id"],"status":"not_verified",
+            "source_identity":row["key"]==translated_object_key(hashlib.sha256(original).hexdigest()),
+            "summary_present":bool(row["summary"].strip() and row["title"].strip() and row["summary_ready"])}
+    try:
+        reader=PdfReader(io.BytesIO(pdf),strict=True)
+        if reader.is_encrypted or not reader.pages:
+            raise ValueError("Uleselig PDF")
+        pages=[page.extract_text() or "" for page in reader.pages]
+        text="\n\n".join(pages)
+        marker="autoritative kilden."
+        header,sep,body=text.partition(marker)
+        result["pdf_opened"]=True
+        result["pages"]=len(pages)
+        result["header_verified"]=bool(sep and "UOFFISIELL NORSK OVERSETTELSE" in header
+            and "Bemobi Mobile Tech S.A." in header
+            and isinstance(row.get("delivery"),str) and row["delivery"] in header)
+        source=extract_pdf_text(original)
+        body=body.strip()
+        result["nonempty_body"]=bool(body)
+        result["body_language"]=detect_language(body) if body else "unknown"
+        result["summary_language"]=detect_language(row["summary"]) if row["summary"].strip() else "unknown"
+        result["all_values_preserved"]=bool(body) and not validate_preserved_values(source,body)
+        result["numeric_occurrences_match"]=bool(body) and numeric_occurrences_match(source,body)
+        # Summary is selective and may round or reformat numbers; report a
+        # strict source-value subset check separately, do not assume semantics.
+        result["summary_values_subset"]=bool(row["summary"].strip()) and not validate_preserved_values(row["summary"],source)
+        if (result["source_identity"] and result["summary_present"] and result["header_verified"]
+                and result["nonempty_body"] and result["all_values_preserved"]
+                and result["numeric_occurrences_match"]):
+            result["status"]="structural_and_numeric_verified"
+    except Exception:
+        result["pdf_opened"]=False
+    return result
+
+
+def audit_ready_original(folder, rows, document_id, original):
+    row=rows.get(document_id)
+    if row is None:
+        return
+    try:
+        with (folder/str(document_id)/"translated-readback.pdf").open("rb") as handle:
+            pdf=bounded_read(handle,MAX_PDF)
+        result=verify_ready_pdf(row,original,pdf)
+    except Exception:
+        result={"document_id":document_id,"status":"readback_unavailable"}
+    print(json.dumps({"ready_pdf_audit":result},sort_keys=True))
+
+
 def collect(folder):
     query = d1_client("CLOUDFLARE_READ_TOKEN")
     folder.mkdir(parents=True, exist_ok=True)
@@ -691,6 +811,7 @@ def collect(folder):
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
     collect_failure_queue(folder,query)
     collect_campaign_evidence(query)
+    collect_ready_audit(folder,query)
 
 
 def r2_download_env(environ):
@@ -750,6 +871,18 @@ def read_r2(folder):
             print(json.dumps({"document_id":row["document_id"],"queue_original":"not_checked_budget"}))
             continue
         verify_row(row,extra_download)
+    # Independent bounded GET budget for actual translated PDFs. No writes.
+    deadline=time.monotonic()+150
+    for doc,row in load_ready_audit(folder).items():
+        try:
+            if time.monotonic()>=deadline:
+                raise TimeoutError("PDF-lesebudsjett brukt opp")
+            local=folder/str(doc)
+            local.mkdir(exist_ok=True)
+            extra_download(row["key"],local/"translated-readback.pdf")
+            print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"downloaded"}}))
+        except Exception:
+            print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"unavailable"}}))
 
 
 def load_rows(folder):
@@ -979,6 +1112,7 @@ def compare_pdf_sources(left, right, *, render=True):
 
 
 def diagnose(folder):
+    ready_rows=load_ready_audit(folder)
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     listings = {}
     for row in load_rows(folder):
@@ -1010,6 +1144,7 @@ def diagnose(folder):
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))
             if document_id in REPLAY_PARTS:
                 prepare_replay(folder, document_id, source)
+            audit_ready_original(folder,ready_rows,document_id,raw)
         except MirrorFailure as exc:
             print(json.dumps({"document_id": document_id, "original": "not_verified_or_unreadable",
                               "reason": exc.code}))
@@ -1035,7 +1170,8 @@ def diagnose(folder):
             raise ValueError("Uventede IR-dokumenter")
         for item in ir_rows:
             try:
-                metrics = diagnose_ir(item, opener)
+                metrics = diagnose_ir(item, opener, verify=lambda raw: audit_ready_original(
+                    folder,ready_rows,item["document_id"],raw))
             except Exception:
                 metrics = {"original": "ir_pdf_not_verified"}
             print(json.dumps({"document_id": item["document_id"], **metrics}, sort_keys=True))
