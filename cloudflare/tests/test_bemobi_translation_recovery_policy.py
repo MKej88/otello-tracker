@@ -46,7 +46,7 @@ def test_recovery_once_and_no_parallel_retry():
         repo.add(1)
         repo.add(2)
         provider = WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
-        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="c"*64)):
             first = await requeue_one_verified_failure(repo,None,provider)
             assert first["status"]=="requeued"
             assert await requeue_one_verified_failure(repo,None,provider) is None
@@ -54,6 +54,7 @@ def test_recovery_once_and_no_parallel_retry():
             row=repo.db.execute("SELECT * FROM source_documents WHERE id=?",(doc,)).fetchone()
             assert row["translation_status"]=="PENDING" and row["translation_attempts"]==2
             assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["previous_attempts"]==3
+            assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["verified_pdf_sha256"]=="c"*64
             repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
                             "translation_processed_at='2026-12-03T00:00:00Z',translation_error="
                             "'verdikontroll feilet (1 mangler)' WHERE id=?",(doc,))
@@ -88,7 +89,7 @@ def test_campaign_select_update_errors_report_only_safe_stage_and_category():
         repo = Repository()
         repo.add(1)
         repo.run = AsyncMock(side_effect=RuntimeError("not authorized: private SQL"))
-        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="c"*64)):
             result = await requeue_one_verified_failure(repo,None,provider)
         assert result == {"status":"unavailable","stage":"update","error_kind":"not_authorized"}
         assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0]=="FAILED"
@@ -111,7 +112,7 @@ def test_recovery_sql_respects_d1_pattern_byte_limit_and_full_interruption_messa
         provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
         rows = await repo.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
         assert [row["id"] for row in rows] == [296]
-        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="c"*64)):
             assert await requeue_one_verified_failure(repo,None,provider)=={
                 "status":"requeued","document_id":296}
         row = repo.db.execute("SELECT * FROM source_documents WHERE id=296").fetchone()
@@ -134,3 +135,15 @@ def test_cvm_metadata_digest_is_not_pdf_digest_but_other_scopes_remain_strict():
     assert not verified_pdf_hash({**row,"translated_pdf_key":"translated/bemobi/"+"b"*64+"/bemobi-norsk.pdf"},raw)
     assert verified_pdf_hash({**row,"translated_pdf_key":f"translated/bemobi/{digest}/bemobi-norsk.pdf"},raw)
     assert not verified_pdf_hash({**row,"url":"https://example.com/unverified"},raw)
+
+
+def test_prior_occurrence_failure_eligible_only_once_under_new_policy():
+    from bemobi_translation_recovery import SELECT_SQL
+    async def scenario():
+        repo=Repository()
+        error="value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        repo.add(230,policy="numeric-recovery-v1",error=error)
+        repo.add(231,policy=TRANSLATION_ATTEMPT_POLICY,error=error)
+        rows=await repo.all(SELECT_SQL,(TRANSLATION_ATTEMPT_POLICY,))
+        assert [r["id"] for r in rows]==[230]
+    asyncio.run(scenario())
