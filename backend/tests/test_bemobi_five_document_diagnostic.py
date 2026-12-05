@@ -473,3 +473,47 @@ def test_source_metrics_report_repair_before_translation():
     assert metrics["values_lost_by_chunking"] == 0
     assert metrics["ordered_source_values_preserved"]
     assert metrics["chunk_repair_used"]
+
+
+def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
+    import json
+    import sqlite3
+    import diagnose_bemobi_five_documents as diag
+
+    db=sqlite3.connect(":memory:")
+    db.row_factory=sqlite3.Row
+    db.executescript("""
+      CREATE TABLE sources(id INTEGER,code TEXT);
+      INSERT INTO sources VALUES(1,'CVM');
+      CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
+        translation_status TEXT,translation_attempts INTEGER,translation_processed_at TEXT,
+        translation_error TEXT,published_at TEXT,metadata_json TEXT);
+      CREATE TABLE job_runs(id INTEGER,job_name TEXT,started_at TEXT,metadata_json TEXT);
+    """)
+    for doc,meta in [(230,{"is_latest_version":1,"translation_attempt_policy":diag.TRANSLATION_ATTEMPT_POLICY}),
+                     (250,{"is_latest_version":1}),
+                     (254,{"is_latest_version":1,"translation_numeric_recovery_v1":{"private":"secret"}})]:
+        db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','FAILED',3,"
+                   "strftime('%Y-%m-%dT%H:%M:%fZ','now'),'verdikontroll feilet (1 mangler)',date('now'),?)",
+                   (doc,json.dumps(meta)))
+    for run,campaign in [(1,{"status":"no_verified_candidate","secret":"private"}),
+                         (2,{"status":"requeued","document_id":250}),
+                         (3,{"status":"secret arbitrary raw output"})]:
+        meta={"steps":{"bemobi_translation":{"selected":0,"failed":0,"ai_probe":{"status":"not_run"},
+              "numeric_recovery_campaign":campaign}}}
+        db.execute("INSERT INTO job_runs VALUES(?,'cloudflare_fast_refresh',"
+                   "strftime('%Y-%m-%dT%H:%M:%fZ','now'),?)",(run,json.dumps(meta)))
+    def query(sql,params):
+        assert sql.lstrip().startswith(("SELECT","WITH"))
+        return {"results":[dict(row) for row in db.execute(sql,params)]}
+    diag.collect_campaign_evidence(query)
+    out=capsys.readouterr().out
+    records=[json.loads(line) for line in out.splitlines()]
+    eligibility=records[0]["campaign_eligibility"]
+    assert eligibility["eligible_count"]==1
+    assert eligibility["idle"] is True and eligibility["marked_count"]==1
+    assert [x["document_id"] for x in eligibility["documents"] if x["eligible"]]==[250]
+    assert records[-1]["campaign_run_summary"]=={
+        "no_verified_candidate":1,"requeued":1,"not_reported":1}
+    assert "secret" not in out and "private" not in out
+    db.close()
