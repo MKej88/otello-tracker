@@ -483,6 +483,7 @@ class TranslationRetryTest(unittest.IsolatedAsyncioTestCase):
                         title TEXT,
                         published_at TEXT,
                         content_sha256 TEXT,
+                        metadata_json TEXT,
                         translation_status TEXT,
                         translation_processed_at TEXT,
                         translation_attempts INTEGER NOT NULL DEFAULT 0
