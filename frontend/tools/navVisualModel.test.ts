@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNavBridge, navValuation, visualDomain } from "../src/navVisualModel.ts";
+import { buildNavBridge, navValuation, visualDomain, waterfallDomain } from "../src/navVisualModel.ts";
 
 test("NAV price and upside use the same snapshot, with percentage points", () => {
   const v = navValuation(25, 20, 24);
@@ -32,4 +32,27 @@ test("bridge preserves starts, negative movements, reconciliation and ending NAV
   assert.deepEqual(buildNavBridge(20,20,[])!.map(b=>b.key), ["start","end"]);
   assert.deepEqual(visualDomain([-2,10]), {low:-2,high:10});
   assert.deepEqual(visualDomain([0]), {low:0,high:1});
+});
+
+test("waterfall uses cumulative values rather than zero totals", () => {
+  const bars = buildNavBridge(21.11, 24.09, [
+    { key: "bemobi", label: "Bemobi", amount: 2.75 },
+    { key: "other", label: "Øvrige", amount: 0.23 },
+  ])!;
+  const d = waterfallDomain(bars);
+  assert.ok(d.low > 0 && d.low < 21.11);
+  assert.ok(d.high > 24.09);
+  assert.equal(d.baseline, d.low);
+  assert.ok(d.ticks.length >= 3 && d.ticks.length <= 9);
+});
+
+test("waterfall axis supports unchanged, negative and crossing-zero NAV", () => {
+  const flat = waterfallDomain(buildNavBridge(20, 20, [])!);
+  assert.ok(flat.low < 20 && flat.high > 20);
+  const negative = waterfallDomain(buildNavBridge(-20, -19, [{key:"gain", label:"Gain", amount:1}])!);
+  assert.equal(negative.baseline, negative.high);
+  assert.ok(negative.high < 0);
+  const crossing = waterfallDomain(buildNavBridge(-1, 2, [{key:"gain",label:"Gain",amount:3}])!);
+  assert.equal(crossing.baseline, 0);
+  assert.ok(crossing.low < -1 && crossing.high > 2);
 });

@@ -53,3 +53,20 @@ export function visualDomain(values: number[]) {
   const high = Math.max(0, ...values.filter(Number.isFinite));
   return { low, high: high === low ? low + 1 : high };
 }
+
+/** Scale to cumulative NAV levels, not the artificial zero origin of totals.
+ * Retain zero when cumulative NAV crosses zero; otherwise explicitly truncate.
+ */
+export function waterfallDomain(bars: BridgeItem[]) {
+  const levels = bars.flatMap(b => b.total ? [b.to] : [b.from, b.to]);
+  const min = Math.min(...levels), max = Math.max(...levels);
+  const span = Math.max(max - min, 0.5);
+  const padding = span * 0.12;
+  const roughStep = (span + 2 * padding) / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const step = ([1, 2, 2.5, 5, 10].find(n => n * magnitude >= roughStep) ?? 10) * magnitude;
+  const low = Math.floor((min - padding) / step) * step;
+  const high = Math.ceil((max + padding) / step) * step;
+  const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step);
+  return { low, high, ticks, baseline: low > 0 ? low : high < 0 ? high : 0 };
+}
