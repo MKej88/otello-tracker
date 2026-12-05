@@ -93,3 +93,29 @@ def test_campaign_select_update_errors_report_only_safe_stage_and_category():
         assert result == {"status":"unavailable","stage":"update","error_kind":"not_authorized"}
         assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0]=="FAILED"
     asyncio.run(scenario())
+
+
+def test_recovery_sql_respects_d1_pattern_byte_limit_and_full_interruption_message():
+    import re
+    from bemobi_translation_recovery import GUARD, SELECT_SQL, UPDATE_SQL
+    for sql in (GUARD, SELECT_SQL, UPDATE_SQL):
+        for pattern in re.findall(r"\b(?:LIKE|GLOB)\s+'([^']*)'", sql, re.IGNORECASE):
+            assert len(pattern.encode("utf-8")) <= 50, pattern
+
+    async def scenario():
+        repo = Repository()
+        error = "Maksimalt antall behandlingsforsøk etter avbrutt kjøring"
+        repo.add(296, attempts=4, error=error)
+        repo.add(297, attempts=4, error="avbrutt kjøring")
+        repo.add(298, attempts=4, error="Maksimalt antall behandlingsforsøk etter annen kjøring")
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        rows = await repo.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
+        assert [row["id"] for row in rows] == [296]
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+            assert await requeue_one_verified_failure(repo,None,provider)=={
+                "status":"requeued","document_id":296}
+        row = repo.db.execute("SELECT * FROM source_documents WHERE id=296").fetchone()
+        assert row["translation_status"]=="PENDING"
+        assert json.loads(row["metadata_json"])["translation_numeric_recovery_v1"]["previous_attempts"]==4
+        assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE translation_status='FAILED'").fetchone()[0]==2
+    asyncio.run(scenario())

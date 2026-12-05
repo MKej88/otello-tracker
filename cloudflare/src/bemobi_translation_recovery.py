@@ -22,6 +22,9 @@ from bemobi_translation_mirror import read_translation_mirror
 # A finite migration of pre-policy failures, not automatic retries of failures
 # created by the new algorithm. The policy is recorded at claim time, so a
 # delayed deployment or an in-flight older attempt cannot strand a document.
+# D1 limits LIKE/GLOB patterns to 50 UTF-8 bytes. The interruption message
+# exceeds that limit; instr(lower(...), ...) preserves the ASCII-insensitive
+# substring check of the former LIKE predicate without truncating the message.
 GUARD = """
 sd.translation_status='FAILED' AND sd.translation_attempts>=3
 AND sd.translation_processed_at IS NOT NULL
@@ -32,7 +35,7 @@ AND CASE WHEN json_valid(sd.metadata_json) THEN
  ELSE 0 END
 AND (sd.translation_error LIKE '%verdikontroll feilet (% mangler)%'
  OR sd.translation_error LIKE '%Finansielle tabellrader kunne ikke verifiseres%'
- OR sd.translation_error LIKE '%Maksimalt antall behandlingsforsøk etter avbrutt kjøring%')
+ OR instr(lower(sd.translation_error),'maksimalt antall behandlingsforsøk etter avbrutt kjøring')>0)
 AND ((sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
  AND sd.document_type='CVM_IPE_METADATA'
  AND CASE WHEN json_valid(sd.metadata_json) THEN json_extract(sd.metadata_json,'$.is_latest_version')=1 ELSE 0 END)

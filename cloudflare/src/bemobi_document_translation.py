@@ -1384,7 +1384,7 @@ def recovery_error_kind(exc):
         (("malformed json", "invalid json"), "invalid_json"),
         (("not authorized", "permission denied", "authorization denied"), "not_authorized"),
         (("constraint failed", "constraint violation"), "constraint"),
-        (("too many sql variables", "too many subqueries", "too many rows", "query limit", "statement too long", "too complex"), "database_limit"),
+        (("too many sql variables", "too many subqueries", "too many rows", "query limit", "statement too long", "too complex", "like or glob pattern", "like pattern", "glob pattern"), "database_limit"),
     ):
         if any(token in message for token in tokens):
             return kind
