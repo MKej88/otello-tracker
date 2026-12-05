@@ -76,3 +76,20 @@ def test_never_reset_unverified_current_policy_or_superseded():
         assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE translation_status='FAILED'").fetchone()[0]==4
     asyncio.run(scenario())
 
+
+
+def test_campaign_select_update_errors_report_only_safe_stage_and_category():
+    async def scenario():
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repo = Repository()
+        repo.all = AsyncMock(side_effect=RuntimeError("no such column: secret_column"))
+        result = await requeue_one_verified_failure(repo, None, provider)
+        assert result == {"status":"unavailable","stage":"select","error_kind":"missing_column"}
+        repo = Repository()
+        repo.add(1)
+        repo.run = AsyncMock(side_effect=RuntimeError("not authorized: private SQL"))
+        with patch("bemobi_translation_recovery.verified_source",new=AsyncMock(return_value="verified")):
+            result = await requeue_one_verified_failure(repo,None,provider)
+        assert result == {"status":"unavailable","stage":"update","error_kind":"not_authorized"}
+        assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0]=="FAILED"
+    asyncio.run(scenario())
