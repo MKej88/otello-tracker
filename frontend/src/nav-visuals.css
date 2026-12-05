@@ -1,0 +1,33 @@
+.navV2 .estimatedHero { align-items:start; }
+.navV2 .estimatedHeroSide { gap:10px; }
+.navV2 .estimatedHeroSide strong { font-size:var(--ot-type-key-value); white-space:nowrap; }
+.navV2 .estimatedHeroSide > div { align-items:center; }
+.navV2 .estimatedHeroSide > div span { font-size:var(--ot-type-label); }
+.navDiscountContext { padding:var(--ot-space-xl); }
+.navDiscountKpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0; }
+.navDiscountKpis > div { display:grid; gap:5px; border:1px solid var(--ot-border-soft); border-radius:10px; padding:12px; }
+.navDiscountKpis span,.navVisualCaption,.navVisualMissing,.navDiscountLegend { color:var(--ot-text-muted); font-size:var(--ot-type-meta); line-height:1.45; }
+.navDiscountKpis strong { font-size:var(--ot-type-key-value); }
+.navDiscountRange svg { width:100%; height:44px; display:block; }
+.navDiscountBand { fill:var(--ot-accent); opacity:.25; }
+.navDiscountMedian { stroke:var(--ot-text-secondary); stroke-dasharray:2 1; stroke-width:1.5; vector-effect:non-scaling-stroke; }
+.navDiscountCurrent { stroke:var(--ot-accent); stroke-width:3; vector-effect:non-scaling-stroke; }
+.navDiscountLegend { display:flex; flex-wrap:wrap; gap:8px 20px; }
+.navVisualBlock { display:grid; gap:8px; margin:18px 0; padding:14px; border:1px solid var(--ot-border-soft); border-radius:12px; }
+.navVisualCaption { margin:0 0 4px; }
+.navVisualRow { display:grid; grid-template-columns:minmax(110px,1fr) minmax(90px,2fr) minmax(75px,auto); gap:12px; align-items:center; font-size:13px; }
+.navVisualRow > strong:last-child { text-align:right; white-space:nowrap; }
+.navVisualBar { width:100%; height:20px; display:block; }
+.navVisualTrack { fill:var(--ot-border-soft); opacity:.65; }
+.navVisualZero { stroke:var(--ot-text-muted); stroke-width:1; vector-effect:non-scaling-stroke; }
+.navVisualFill.asset { fill:var(--ot-accent); }
+.navVisualFill.gain { fill:var(--ot-positive); }
+.navVisualFill.loss { fill:var(--ot-negative); }
+.navVisualTotal { border-top:1px solid var(--ot-border-soft); padding-top:7px; font-weight:750; }
+@media(max-width:700px) {
+  .navDiscountKpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .navV2 .estimatedHeroSide strong { font-size:18px; }
+  .navVisualBlock { padding:10px; }
+  .navVisualRow { grid-template-columns:minmax(85px,1fr) minmax(45px,1fr) minmax(62px,auto); gap:6px; font-size:12px; }
+  .navVisualRow > span:first-child { overflow-wrap:anywhere; }
+}
