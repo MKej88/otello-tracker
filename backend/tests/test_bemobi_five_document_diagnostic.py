@@ -488,7 +488,7 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
       CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
         translation_status TEXT,translation_attempts INTEGER,translation_processed_at TEXT,
         translation_error TEXT,published_at TEXT,metadata_json TEXT,
-        url TEXT,external_id TEXT,content_sha256 TEXT);
+        url TEXT,external_id TEXT,content_sha256 TEXT,translated_pdf_key TEXT);
       CREATE TABLE job_runs(id INTEGER,job_name TEXT,started_at TEXT,metadata_json TEXT);
     """)
     for doc,meta in [(230,{"is_latest_version":1,"translation_attempt_policy":diag.TRANSLATION_ATTEMPT_POLICY}),
@@ -496,7 +496,7 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
                      (254,{"is_latest_version":1,"translation_numeric_recovery_v1":{"private":"secret"}})]:
         db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','FAILED',3,"
                    "strftime('%Y-%m-%dT%H:%M:%fZ','now'),'verdikontroll feilet (1 mangler)',date('now'),?,"
-                   "'https://example.invalid/private','private',NULL)",
+                   "'https://example.invalid/private','private',NULL,NULL)",
                    (doc,json.dumps(meta)))
     for run,campaign in [(1,{"status":"no_verified_candidate","secret":"private"}),
                          (2,{"status":"requeued","document_id":250}),
