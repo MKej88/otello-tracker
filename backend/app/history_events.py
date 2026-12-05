@@ -39,9 +39,9 @@ WHERE fact_type='RESULT' AND published_date IS NOT NULL
 ORDER BY published_date, fact_key
 """
 
-_START_TITLE = re.compile(r"\b(?:initiation|launch|commencement|start)\s+of\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+programme?\b", re.I)
-_START_BODY = re.compile(r"\b(?:has\s+decided|have\s+decided|decided)\s+to\s+initiate\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+programme?\b", re.I)
-_MAXIMUM = re.compile(r"\bmaximum number of shares that can be purchased(?: under this (?:share )?buy[\s-]?back programme?)? is\s+([\d, .\u00a0]+?)\s*,?\s+all of which have now been purchased\b", re.I)
+_START_TITLE = re.compile(r"\b(?:initiation|launch|commencement|start)\s+of\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+program(?:me)?\b", re.I)
+_START_BODY = re.compile(r"\b(?:has\s+decided|have\s+decided|decided)\s+to\s+initiate\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+program(?:me)?\b", re.I)
+_MAXIMUM = re.compile(r"\bmaximum number of shares that can be purchased(?: under this (?:share )?buy[\s-]?back program(?:me)?)? is\s+([\d, .\u00a0]+?)\s*,?\s+all of which have now been purchased\b", re.I)
 _REFERENCE = re.compile(r"\bnotice(?:s)? from (\d{1,2} [A-Za-z]+ \d{4}) announcing the initiation", re.I)
 _OFFICIAL_OTELLO = ("oslobors.no", "euronext.com", "otellocorp.com")
 

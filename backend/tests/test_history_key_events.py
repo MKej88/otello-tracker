@@ -5,6 +5,7 @@ from src.history_events import build_history_events as worker_history_events
 def test_lifecycle_extracts_exact_start_and_completion_not_weekly_status():
     assert classify_buyback_lifecycle("Initiation of Share Buyback Program", "") == {"kind": "START"}
     assert classify_buyback_lifecycle("Otello Corporation", "The board has decided to initiate a buyback program") == {"kind": "START"}
+    assert classify_buyback_lifecycle("Initiation of Share Buyback Programme", "") == {"kind": "START"}
     assert not classify_buyback_lifecycle("Share buyback program status", "Reference to notice announcing the initiation of the share buyback program")
     assert not classify_buyback_lifecycle("Update of share buyback program", "maximum number of shares that can be purchased under this buyback program is 3,689,541")
     assert classify_buyback_lifecycle("Share buyback program status", "Reference to notice from 7 April 2025 announcing the initiation of the share buyback program. The maximum number of shares that can be purchased under this buyback program is 3,689,541, all of which have now been purchased.") == {
