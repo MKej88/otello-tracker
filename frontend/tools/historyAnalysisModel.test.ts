@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, rollingDiscountMedian, rollingHistoryBasis, historicalNewsEvents, groupHistoryEvents } from "../src/historyAnalysisModel.ts";
+import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, rollingDiscountMedian, rollingHistoryBasis, keyHistoryEvents, groupHistoryEvents } from "../src/historyAnalysisModel.ts";
 
 const points = [
   {date:"2026-01-02",nav_per_share:20,otec_price:15,discount_pct:25},
@@ -51,12 +51,11 @@ test("rolling basis rejects downsampled and inconsistent longer snapshots",()=>{
   assert.deepEqual(rollingHistoryBasis({...selected,observation_count:99},data),[]);
   assert.deepEqual(rollingHistoryBasis(selected,{...data,points:[points[0],{...points[1],discount_pct:1},points[2]]}),selected.points);
 });
-test("only relevant official news with valid dates is marked and sources are safe",()=>{
-  const base={id:1,company:"Otello",headline:"Resultat",published_at:"2026-01-02T23:30:00Z",category:"RESULTS",content_type:"OFFICIAL",original_url:"https://example.com/a"};
-  const result=historicalNewsEvents([base,{...base,id:2},{...base,id:3,original_url:"javascript:alert(1)",headline:"Utbytte",category:"DIVIDEND"},{...base,id:4,content_type:"OTHER"},{...base,id:5,category:"OTHER"},{...base,id:6,published_at:"invalid"}]);
+test("only selected event types and valid dates appear; unsafe URLs removed",()=>{
+  const base={id:"start",date:"2026-01-03",company:"Otello",title:"Start",category:"Programstart",source:"NewsWeb",url:"https://newsweb.oslobors.no/a"};
+  const result=keyHistoryEvents([base,{...base},{...base,id:"report",company:"Bemobi",category:"Kvartalsrapport",url:"javascript:alert(1)"},{...base,id:"weekly",category:"Tilbakekjøp"},{...base,id:"otec-report",category:"Kvartalsrapport"},{...base,id:"bad-date",date:"invalid"}]);
   assert.equal(result.length,2);
-  assert.equal(result[0].date,"2026-01-03");
-  assert.equal(result[1].url,null);
+  assert.equal(result.find(e=>e.id==="report")?.url,null);
   assert.equal(groupHistoryEvents(result,"2026-01-01","2026-01-31")[0].items.length,2);
   assert.deepEqual(groupHistoryEvents(result,"2026-02-01","2026-02-28"),[]);
 });

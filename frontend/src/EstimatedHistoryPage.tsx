@@ -6,7 +6,7 @@ import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatNumber } from "./uiFormat";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, type HistoryPoint as Point, type HistoryMetric, type HistoryNews, type HistoryEventGroup, type RollingPoint, rollingHistoryBasis, rollingDiscountMedian, historicalNewsEvents, groupHistoryEvents } from "./historyAnalysisModel";
+import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, type HistoryPoint as Point, type HistoryMetric, type HistoryEvent, type HistoryEventGroup, type RollingPoint, rollingHistoryBasis, rollingDiscountMedian, keyHistoryEvents, groupHistoryEvents } from "./historyAnalysisModel";
 
 type Statistics = {
   count: number;
@@ -25,7 +25,7 @@ type EstimatedHistory = { ready: boolean; from?: string; to?: string; observatio
 type Payload = { estimated?: EstimatedHistory };
 type EconomicNav = { ready: boolean; nav_per_share?: number | null; discount_pct?: number | null; calculated_at?: string | null; as_of_date?: string | null };
 type PeriodBundle = { periods?: Record<string, EstimatedHistory>; source_date?: string; missing_periods?: string[] };
-type HistoryNewsPayload = { ready?: boolean; news?: HistoryNews[] };
+type HistoryEventPayload = { ready?: boolean; events?: HistoryEvent[]; missing_program_ends?: number };
 const AUTO_REFRESH_MS = 2 * 60 * 1000;
 
 function finiteNumber(value?: number | null): value is number {
@@ -128,7 +128,7 @@ function HistoryChart({ points, stats, mode, fullDaily, median90 = [], median365
         ? <circle key={series.className+segment[0].date} className={series.className+" historyRollingPoint"} cx={x(segment[0].date)} cy={y(segment[0].discount_pct!)} r="2.5"/>
         : <polyline key={series.className+segment[0].date} className={series.className} points={segment.map(p=>`${x(p.date).toFixed(1)},${y(p.discount_pct!).toFixed(1)}`).join(" ")}/>))}
       {eventGroups.map(group=><g key={group.date} className="historyEventMarker" role="button" tabIndex={0}
-        aria-label={`${group.items.length} offisielle meldinger fra ${formatDate(group.date)}. Vis meldinger.`}
+        aria-label={`${group.items.length} hendelser fra ${formatDate(group.date)}. Vis hendelser.`}
         onClick={()=>onEventSelect?.(group)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();event.stopPropagation();onEventSelect?.(group);}}}>
         <title>{group.items.map(item=>`${formatDate(item.date)}: ${item.company} – ${item.title}`).join("\n")}</title>
         <line x1={x(group.date)} x2={x(group.date)} y1={top} y2={bottom} className="historyEventGuide"/>
@@ -198,7 +198,7 @@ export default function EstimatedHistoryPage() {
   const [show90,setShow90] = useState(true);
   const [show365,setShow365] = useState(true);
   const [showEvents,setShowEvents] = useState(false);
-  const [news,setNews] = useState<HistoryNewsPayload | null>(null);
+  const [news,setNews] = useState<HistoryEventPayload | null>(null);
   const [newsFailed,setNewsFailed] = useState(false);
   const [selectedGroup,setSelectedGroup] = useState<HistoryEventGroup | null>(null);
   const data = cache[period.key] ?? bundle?.periods?.[period.key];
@@ -242,7 +242,7 @@ export default function EstimatedHistoryPage() {
     if (!showEvents) return;
     let active = true;
     setNewsFailed(false);
-    void fetchPreloadedJson<HistoryNewsPayload>("/api/news-events?limit=100").then(payload=>{
+    void fetchPreloadedJson<HistoryEventPayload>("/api/dashboard/history-events").then(payload=>{
       if(active) {setNews(payload);setNewsFailed(!payload.ready);}
     }).catch(()=>{if(active)setNewsFailed(true);});
     return ()=>{active=false;};
@@ -259,9 +259,9 @@ export default function EstimatedHistoryPage() {
   },[data,rollingBasis]);
   const eventGroups = useMemo(()=>{
     const sorted = orderedHistory(data?.points??[]);
-    return showEvents&&news?.ready&&sorted.length ? groupHistoryEvents(historicalNewsEvents(news.news??[]),sorted[0].date,sorted.at(-1)!.date) : [];
+    return showEvents&&news?.ready&&sorted.length ? groupHistoryEvents(keyHistoryEvents(news.events??[]),sorted[0].date,sorted.at(-1)!.date) : [];
   },[showEvents,news,data]);
-  const newsCoverage = useMemo(()=>historicalNewsEvents(news?.news??[]),[news]);
+  const newsCoverage = useMemo(()=>keyHistoryEvents(news?.events??[]),[news]);
   const activeGroup = selectedGroup && eventGroups.find(group=>group.date===selectedGroup.date);
   const performance = historyPerformance(points);
   const historical = performance?.end ?? orderedHistory(points).at(-1);
@@ -317,14 +317,14 @@ export default function EstimatedHistoryPage() {
                 <div><span>OTEC-kurs</span><strong>{formatNumber(historical?.otec_price,2)} kr</strong><small className={finiteNumber(performance?.price)?performance.price>=0?"positive":"negative":""}>{signedPercent(performance?.price)} i perioden</small></div>
               </div>
               <div className="historyChartControls">
-                <label><input type="checkbox" checked={showEvents} onChange={e=>{setShowEvents(e.target.checked);setSelectedGroup(null);}}/> Vis offisielle meldinger</label>
+                <label><input type="checkbox" checked={showEvents} onChange={e=>{setShowEvents(e.target.checked);setSelectedGroup(null);}}/> Vis programstart/-slutt og Bemobi-rapporter</label>
               </div>
               <HistoryChart key={period.key+"-value"} points={points} stats={stats} mode="value" fullDaily={fullDaily} eventGroups={eventGroups} onEventSelect={setSelectedGroup}/>
               {showEvents && <div className="historyEventDetails">
-                <p className="methodNote">{newsFailed?"Kunne ikke hente alle meldinger. Slå av og på for å prøve igjen.":!news?.ready?"Henter offisielle meldinger …":`${eventGroups.reduce((n,g)=>n+g.items.length,0)} relevante meldinger i perioden. Inntil 100 siste offisielle meldinger fra nyhets-API-et; ikke komplett hendelsesarkiv.`}</p>
-                {newsCoverage.length>0&&<p className="methodNote">Tilgjengelige relevante meldinger: {formatDate(newsCoverage[0].date)} – {formatDate(newsCoverage.at(-1)?.date)}. Markørene viser publiseringsdato, ikke nødvendigvis hendelsesdato eller årsak til kursendring.</p>}
+                <p className="methodNote">{newsFailed?"Kunne ikke hente hendelser. Slå av og på for å prøve igjen.":!news?.ready?"Henter programdatoer og Bemobi-rapporter …":`${eventGroups.reduce((n,g)=>n+g.items.length,0)} hendelser i perioden. Kun registrerte programdatoer og Bemobi-kvartalsrapporter fra offisielle kilder.`}</p>
+                {newsCoverage.length>0&&<p className="methodNote">Tilgjengelig hendelseshistorikk: {formatDate(newsCoverage[0].date)} – {formatDate(newsCoverage.at(-1)?.date)}. Programmer vises på registrert start og oppgitt sluttdato; kvartalsrapporter på publiseringsdato. Oppgitt sluttdato er ikke bevis for faktisk siste kjøpsdag. Manglende datoer utelates.</p>}
                 {eventGroups.length>0&&<div className="historyEventButtons" aria-label="Velg meldingsgruppe">{eventGroups.map(group=><button type="button" key={group.date} className={activeGroup?.date===group.date?"active":""} aria-pressed={activeGroup?.date===group.date} onClick={()=>setSelectedGroup(group)}>{formatDate(group.date)} ({group.items.length})</button>)}</div>}
-                {activeGroup&&<div className="historyEventSelection" aria-live="polite"><strong>Meldinger i valgt gruppe</strong>{activeGroup.items.map(item=><article key={item.id}><small>{formatDate(item.date)} · {item.company} · {item.category}</small><span>{item.title}</span>{item.url&&<a href={item.url} target="_blank" rel="noopener noreferrer">{item.source} – originalmelding</a>}</article>)}<button type="button" onClick={()=>setSelectedGroup(null)}>Lukk meldinger</button></div>}
+                {activeGroup&&<div className="historyEventSelection" aria-live="polite"><strong>Hendelser i valgt gruppe</strong>{activeGroup.items.map(item=><article key={item.id}><small>{formatDate(item.date)} · {item.company} · {item.category}</small><span>{item.title}</span>{item.url&&<a href={item.url} target="_blank" rel="noopener noreferrer">{item.source} – originalmelding</a>}</article>)}<button type="button" onClick={()=>setSelectedGroup(null)}>Lukk hendelser</button></div>}
               </div>}
             </section>
             <section className="card historyAxisCard historyAnalysisCard">
