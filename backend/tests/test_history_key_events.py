@@ -51,3 +51,27 @@ def test_explicit_completion_statement_works_even_without_purchase_ledger():
     assert len(result["events"]) == 1
     assert result["events"][0]["category"] == "Programslutt"
     assert result["events"][0]["date"] == "2026-10-01"
+
+
+def test_program_history_uses_last_cumulative_report_not_sum_and_confirmed_completion():
+    programs = [
+        {"id": 1, "start_date": "2025-01-02", "end_date": "2025-06-01", "status": "COMPLETED", "max_shares": 100, "url": "https://newsweb.oslobors.no/start"},
+        {"id": 2, "start_date": "2026-01-02", "end_date": "2026-06-01", "status": "ACTIVE", "max_shares": 200, "url": "https://newsweb.oslobors.no/start2"},
+    ]
+    purchases = [
+        {"id": 1, "program_id": 1, "trade_date": "2025-02-01", "published_at": "2025-02-02", "cumulative_program_shares": 40, "cumulative_program_amount_nok": "600", "url": "https://newsweb.oslobors.no/week1"},
+        {"id": 2, "program_id": 1, "trade_date": "2025-02-08", "published_at": "2025-02-09", "cumulative_program_shares": 100, "cumulative_program_amount_nok": "1600", "url": "https://newsweb.oslobors.no/week2"},
+        {"id": 3, "program_id": 2, "trade_date": "2026-02-01", "published_at": "2026-02-02", "cumulative_program_shares": 100, "url": "https://newsweb.oslobors.no/week3"},
+    ]
+    args = dict(as_of_date="2026-12-05", purchases=purchases)
+    result = build_history_events(programs, [], **args)
+    assert result == worker_history_events(programs, [], **args)
+    newer, older = result["buyback_programs"]
+    assert newer["state"] == "CLOSED_UNCONFIRMED"
+    assert newer["completion_date"] is None
+    assert newer["cash_spent_nok"] is None
+    assert older["state"] == "CONFIRMED_COMPLETE"
+    assert older["completion_date"] == "2025-02-09"
+    assert older["purchased_shares"] == 100
+    assert older["cash_spent_nok"] == "1600"
+    assert older["average_price_nok"] == "16.0000"
