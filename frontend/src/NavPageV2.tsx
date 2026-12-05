@@ -4,6 +4,9 @@ import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./inve
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
+import { NavCompositionChart, NavDiscountContext, NavWaterfallChart } from "./NavVisuals";
+import { navValuation, type DiscountStatistics } from "./navVisualModel";
+import "./nav-visuals.css";
 
 const REFRESH_MS = 2 * 60 * 1000;
 
@@ -40,6 +43,8 @@ type EstimatedHistory = {
   ready: boolean;
   from?: string;
   to?: string;
+  observation_count?: number;
+  statistics?: DiscountStatistics;
   current?: {
     date: string;
     nav_total_mnok: number;
@@ -79,6 +84,7 @@ type EstimatedNav = {
 };
 
 type BuybackShareBasis = {
+  program?: { max_price_nok?: number | null } | null;
   shares?: {
     total_shares?: number | null;
     treasury_shares?: number | null;
@@ -462,10 +468,17 @@ export default function NavPageV2() {
     REFRESH_MS,
     true,
   );
+  const { data: annualHistory, refreshFailed: annualFailed } = usePollingResource<Payload>(
+    "/api/dashboard/discount-history?days=365&max_points=72",
+    30 * 60 * 1000,
+    true,
+  );
   usePageUpdate(live?.calculated_at ?? live?.as_of_date, "intraday");
-  const data = cache[period.key];
+  const annual = annualHistory?.estimated;
+  const data = period.key === "1y" ? annual ?? cache[period.key] : cache[period.key];
 
   useEffect(() => {
+    if (period.key === "1y") { setLoading(false); setFailed(false); return; }
     let active = true;
     const load = async () => {
       setLoading(true);
@@ -496,15 +509,14 @@ export default function NavPageV2() {
   const components = sortCompositionByValue(
     compositionWithoutSeparateFxRow(compositionSource),
   );
-  const displayedNavPerShare = live?.ready && live.nav_per_share != null
-    ? live.nav_per_share
-    : current?.nav_per_share;
-  const displayedSharesOutstanding = live?.ready && live.shares_outstanding != null
-    ? live.shares_outstanding
-    : current?.shares_outstanding;
-  const displayedDiscountPct = live?.ready && live.discount_pct != null
-    ? live.discount_pct
-    : current?.discount_pct;
+  // Keep price, discount and NAV on the same snapshot, even when live data is incomplete.
+  const headlineLive = live?.ready === true && live.nav_per_share != null && Number.isFinite(live.nav_per_share);
+  const displayedNavPerShare = headlineLive ? live.nav_per_share : current?.nav_per_share;
+  const displayedSharesOutstanding = headlineLive ? live.shares_outstanding : current?.shares_outstanding;
+  const displayedDiscountPct = headlineLive ? live.discount_pct : current?.discount_pct;
+  const annualStats = annual?.ready ? annual.statistics : undefined;
+  const valuation = navValuation(displayedNavPerShare, displayedDiscountPct, annualStats?.median_discount_pct);
+  const headlineDate = headlineLive ? live?.as_of_date : current?.date;
   const compositionNavTotalMnok = liveCompositionReady && live?.nav_total_mnok != null
     ? live.nav_total_mnok
     : current?.nav_total_mnok;
@@ -541,7 +553,7 @@ export default function NavPageV2() {
     <div className="investorPage navV2">
       <section className="estimatedHero card">
         <div>
-          <span className="label">NAV</span>
+          <span className="label">ESTIMERT NAV</span>
           <h2 className="numeric">{displayedNavPerShare != null ? `${value(displayedNavPerShare)} kr per aksje` : <LoadingPlaceholder variant="number" label="Laster estimert NAV per aksje" />}</h2>
           <p>
             Beregnet på {integer(displayedSharesOutstanding)} utestående aksjer.{" "}
@@ -557,11 +569,21 @@ export default function NavPageV2() {
           {shareBasisSummary && <small>{shareBasisSummary}</small>}
         </div>
         <div className="estimatedHeroSide">
-          <div><span>Rabatt</span><strong className="numeric">{value(displayedDiscountPct, 1)} %</strong></div>
-          <small className="numeric">Sist oppdatert {dateTimeLabel(live?.calculated_at)}</small>
-          <small>Kontrolleres hvert 30. minutt</small>
+          <div><span>Aksjekurs i NAV-grunnlaget</span><strong className="numeric">{valuation.price == null ? "–" : `${value(valuation.price)} kr`}</strong></div>
+          <div><span>Rabatt / premie</span><strong className="numeric">{displayedDiscountPct == null ? "–" : `${value(displayedDiscountPct, 1)} %`}</strong></div>
+          <div><span>Opp-/nedside til full NAV</span><strong className={`numeric ${valuation.upside != null && valuation.upside < 0 ? "negative" : valuation.upside != null && valuation.upside > 0 ? "positive" : ""}`}>{valuation.upside == null ? "–" : `${signed(valuation.upside, 1)} %`}</strong></div>
+          <div><span>1-års medianrabatt</span><strong className="numeric">{annualStats?.median_discount_pct == null ? "–" : `${value(annualStats.median_discount_pct, 1)} %`}</strong></div>
+          <div><span>Avvik fra median</span><strong className="numeric">{valuation.spread == null ? "–" : `${signed(valuation.spread, 1)} pp`}</strong></div>
+          <div><span>Kurs ved medianrabatt</span><strong className="numeric">{valuation.medianPrice == null ? "–" : `${value(valuation.medianPrice)} kr`}</strong></div>
+          <div><span>Tilbakekjøpsgrense</span><strong className="numeric">{buyback?.program?.max_price_nok == null ? "–" : `${value(buyback.program.max_price_nok)} kr`}</strong></div>
+          <small>{headlineLive ? `Sist beregnet ${dateTimeLabel(live?.calculated_at)}` : `Historisk reservegrunnlag per ${dateLabel(headlineDate)}`}</small>
+          <small>Teoretiske verdier, ikke kursmål. Kontrolleres hvert 30. minutt.</small>
         </div>
       </section>
+
+      <NavDiscountContext stats={annualStats} from={annual?.from} to={annual?.to}
+        count={annual?.observation_count} liveDiscount={displayedDiscountPct}
+        failed={annualFailed} />
 
       <section className="card compositionCard">
         <div className="cardHeader">
@@ -571,6 +593,10 @@ export default function NavPageV2() {
         {loading && !data && !liveCompositionReady && <p className="dataNotice">Beregner sammensetningen …</p>}
         {failed && !data && !liveCompositionReady && <p className="dataNotice">Kunne ikke hente NAV-sammensetningen.</p>}
         {data && !data.ready && !liveCompositionReady && <p className="dataNotice">Historisk NAV er ikke komplett nok ennå.</p>}
+        {components.length > 0 && <NavCompositionChart items={components.map((item) => ({
+          key: item.key, label: item.key === "life360" ? "Life360" : item.label,
+          amount: item.key === "life360" && !displayAvailable(item.details) ? null : item.per_share_nok,
+        }))} total={compositionNavPerShare} />}
         {components.length > 0 && (
           <div className="compositionTable">
             <div className="compositionHead"><span>Komponent</span><span>Verdi</span><span>Per aksje</span><span>Beregning</span></div>
@@ -616,6 +642,11 @@ export default function NavPageV2() {
               <div><span>Til</span><strong className="numeric">{value(change.current_nav_per_share)} kr</strong><small className="numeric">{dateLabel(change.current_date)}</small></div>
               <div><span>Nettoendring</span><strong className={`numeric ${(change.change_per_share_nok ?? 0) >= 0 ? "positive" : "negative"}`}>{signed(change.change_per_share_nok)} kr</strong><small>per aksje</small></div>
             </div>
+            <NavWaterfallChart start={change.start_nav_per_share} end={change.current_nav_per_share}
+              drivers={changedDrivers.map((driver) => ({
+                key: driver.key, label: driver.label,
+                amount: driver.key === "life360" && !displayAvailable(driver.details) ? null : driver.per_share_nok,
+              }))} />
             <div className="compositionTable driverNetTable">
               <div className="compositionHead"><span>Komponent</span><span>Bevegelse</span><span>Verdieffekt</span><span>Nettoeffekt NAV/aksje</span></div>
               {changedDrivers.map((driver) => {
@@ -639,7 +670,7 @@ export default function NavPageV2() {
             <p className="methodNote">Bemobi deles i aksjekurs og BRL/NOK. Life360 vises med samlet markedsverdieffekt. Bekreftede Bemobi-utdelinger vises først som fordring og deretter som utbetalt kontant; overgangen påvirker ikke NAV. Øvrig kontantendring fordeles på drift og renteinntekter. Tilbakekjøp vises som nettoeffekten av kontantbruk og færre aksjer. NAV/aksje-effekter avrundes symmetrisk.</p>
           </>
         ) : (
-          <p className="dataNotice">Venter på nok historiske NAV-observasjoner for valgt periode.</p>
+          <p className="dataNotice">{period.key === "1y" && annualFailed ? "Kunne ikke hente 1-årshistorikken." : "Venter på nok historiske NAV-observasjoner for valgt periode."}</p>
         )}
       </section>
     </div>
