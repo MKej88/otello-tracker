@@ -44,3 +44,21 @@ def test_history_preserves_context_and_adds_separate_value_chart() -> None:
     assert "historicalScenario" in page
     assert "Siste historiske persentil" in page
     assert 'import "./history-context.css"' in main
+
+
+def test_history_dashboard_groups_analysis_cards_in_responsive_rows() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    styles = STYLES.read_text(encoding="utf-8")
+    charts = page.index('className="historyAnalysisGrid historyChartGrid"')
+    values = page.index('mode="value"', charts)
+    discount = page.index('mode="discount"', values)
+    tables = page.index('className="historyAnalysisGrid historyTableGrid"', discount)
+    comparison = page.index("<PeriodComparison ", tables)
+    scenarios = page.index("<HistoricalScenarios ", comparison)
+    details = page.index('className="historyDetailGrid"', scenarios)
+    assert charts < values < discount < tables < comparison < scenarios < details
+    assert page.count("<PeriodComparison ") == 1
+    assert "repeat(auto-fit,minmax(min(100%,520px),1fr))" in styles
+    assert "justify-self:center" not in styles
+    assert "max-width:1000px" not in styles
+    assert "@container (max-width:480px)" in styles

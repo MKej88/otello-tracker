@@ -261,21 +261,35 @@ export default function EstimatedHistoryPage() {
             <article className="card historyKpi"><span className="label">Siste historiske persentil</span><strong>{hasValidPercentile ? `${formatNumber(stats.current_percentile, 0)}. persentil` : "–"}</strong><small className="historyPercentileAssessment"><b>{percentile.label}</b><span>{percentile.explanation} Per {formatDate(data.to)}, ikke intradag.</span></small></article>
           </section>
 
-          <section className="card historyAxisCard historyAnalysisCard">
-            <div className="cardHeader"><div><span className="label">SUBSTANSVERDI OG MARKED</span><h2>NAV og aksjekurs over tid</h2></div><span className="pill">{loading ? "OPPDATERER" : period.label}</span></div>
-            <div className="historySelectedKpis">
-              <div><span>NAV per aksje</span><strong>{formatNumber(historical?.nav_per_share,2)} kr</strong><small className={finiteNumber(performance?.nav)?performance.nav>=0?"positive":"negative":""}>{signedPercent(performance?.nav)} i perioden</small></div>
-              <div><span>OTEC-kurs</span><strong>{formatNumber(historical?.otec_price,2)} kr</strong><small className={finiteNumber(performance?.price)?performance.price>=0?"positive":"negative":""}>{signedPercent(performance?.price)} i perioden</small></div>
-            </div>
-            <HistoryChart key={period.key+"-value"} points={points} stats={stats} mode="value" fullDaily={fullDaily}/>
-          </section>
-          <section className="card historyAxisCard historyAnalysisCard">
-            <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt til NAV / premie over tid</h2></div><span className="pill">{period.label}</span></div>
-            <HistoryChart key={period.key+"-discount"} points={points} stats={stats} mode="discount" fullDaily={fullDaily}/>
-            <p className="methodNote">{points.length.toLocaleString("nb-NO")} grafpunkter av {(data.observation_count ?? stats.count).toLocaleString("nb-NO")} dagsobservasjoner. Faktisk tidsakse. {!fullDaily?"Grafen bruker et utvalg av tilgjengelige observasjoner.":""}</p>
-          </section>
-          <HistoricalScenarios stats={stats} nav={scenarioNav} price={scenarioPrice} basis={scenarioBasis}/>
+          <div className="historyAnalysisGrid historyChartGrid">
+            <section className="card historyAxisCard historyAnalysisCard">
+              <div className="cardHeader"><div><span className="label">SUBSTANSVERDI OG MARKED</span><h2>NAV og aksjekurs over tid</h2></div><span className="pill">{loading ? "OPPDATERER" : period.label}</span></div>
+              <div className="historySelectedKpis">
+                <div><span>NAV per aksje</span><strong>{formatNumber(historical?.nav_per_share,2)} kr</strong><small className={finiteNumber(performance?.nav)?performance.nav>=0?"positive":"negative":""}>{signedPercent(performance?.nav)} i perioden</small></div>
+                <div><span>OTEC-kurs</span><strong>{formatNumber(historical?.otec_price,2)} kr</strong><small className={finiteNumber(performance?.price)?performance.price>=0?"positive":"negative":""}>{signedPercent(performance?.price)} i perioden</small></div>
+              </div>
+              <HistoryChart key={period.key+"-value"} points={points} stats={stats} mode="value" fullDaily={fullDaily}/>
+            </section>
+            <section className="card historyAxisCard historyAnalysisCard">
+              <div className="cardHeader"><div><span className="label">NAV</span><h2>Rabatt til NAV / premie over tid</h2></div><span className="pill">{period.label}</span></div>
+              <div className="historySelectedKpis">
+                <div><span>Siste historiske rabatt</span><strong>{finiteNumber(historical?.discount_pct) ? `${formatNumber(historical.discount_pct,2)} %` : "–"}</strong><small>{formatDate(historical?.date)}</small></div>
+                <div><span>Periodens medianrabatt</span><strong>{finiteNumber(stats.median_discount_pct) ? `${formatNumber(stats.median_discount_pct,2)} %` : "–"}</strong><small>{period.label}</small></div>
+              </div>
+              <HistoryChart key={period.key+"-discount"} points={points} stats={stats} mode="discount" fullDaily={fullDaily}/>
+              <p className="methodNote">{points.length.toLocaleString("nb-NO")} grafpunkter av {(data.observation_count ?? stats.count).toLocaleString("nb-NO")} dagsobservasjoner. Faktisk tidsakse. {!fullDaily?"Grafen bruker et utvalg av tilgjengelige observasjoner.":""}</p>
+            </section>
+          </div>
+        </>
+      )}
 
+      <div className="historyAnalysisGrid historyTableGrid">
+        <PeriodComparison periods={periods} bundle={bundle} cache={cache} failed={bundleFailed}/>
+        {data?.ready && stats && <HistoricalScenarios stats={stats} nav={scenarioNav} price={scenarioPrice} basis={scenarioBasis}/>}
+      </div>
+
+      {data?.ready && stats && (
+        <>
           <section className="historyDetailGrid">
             <article className="card"><div className="cardHeader"><div><span className="label">Fordeling</span><h2>Historiske nivåer</h2></div></div><div className="placeholderRows"><div><span>10. persentil</span><strong>{formatNumber(stats.p10_discount_pct)} %</strong></div><div><span>Median</span><strong>{formatNumber(stats.median_discount_pct)} %</strong></div><div><span>90. persentil</span><strong>{formatNumber(stats.p90_discount_pct)} %</strong></div></div></article>
             <article className="card"><div className="cardHeader"><div><span className="label">Ytterpunkter</span><h2>Historisk spenn</h2></div></div><div className="placeholderRows historyRangeRows"><div><span>Største rabatt</span><strong>{formatNumber(stats.maximum_discount_pct)} %</strong><small>{formatDate(stats.maximum_discount_date)}</small></div><div><span>Laveste rabatt / høyeste premie</span><strong>{formatNumber(stats.minimum_discount_pct)} %</strong><small>{formatDate(stats.minimum_discount_date)}</small></div></div></article>
@@ -283,7 +297,6 @@ export default function EstimatedHistoryPage() {
           {data.note && <p className="methodNote">{data.note}</p>}
         </>
       )}
-      <PeriodComparison periods={periods} bundle={bundle} cache={cache} failed={bundleFailed}/>
     </div>
   );
 }
