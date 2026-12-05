@@ -253,6 +253,7 @@ class _SnapshotRepository:
                 "table": table,
                 "id": 1,
                 "estimate_date": "2026-08-17",
+                "week_start": "2026-08-17",
                 "period": "2Q26",
                 "key": "test-key",
                 "value": "x",
@@ -298,6 +299,11 @@ def test_d1_logical_snapshot_is_reproducible_and_manifested() -> None:
         "runtime_state",
     }
     assert "market_activity" not in manifest["row_counts"]
+    assert manifest["row_counts"]["buyback_forecast_archive"] == 1
+    archive_chunk = next(item for item in manifest["chunk_objects"] if item["table"] == "buyback_forecast_archive")
+    archive_rows = json.loads(gzip.decompress(bucket.objects[archive_chunk["key"]]))
+    assert archive_rows["order_by"] == "week_start"
+    assert archive_rows["rows"][0]["week_start"] == "2026-08-17"
 
 
 def test_d1_snapshot_policy_is_weekly_plus_month_end() -> None:
