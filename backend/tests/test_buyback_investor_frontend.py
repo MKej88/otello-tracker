@@ -54,3 +54,10 @@ def test_historical_forecast_price_warning_is_not_displayed_as_live_alert() -> N
     assert "<strong>Ny oppdatering feilet.</strong>" in source
     assert "Makspris ved prognosetidspunkt" in source
     assert "Makspris" in source
+
+
+def test_buyback_analysis_has_cumulative_chart_live_cap_and_nav_scenario() -> None:
+    source = PAGE.read_text(encoding="utf-8")
+    for token in ("BuybackProgressChart", "program_progress", "verifiedProgress", "completionTempos", "priceGate", "simulateBuyback", "navBasisMatches", "/api/market/quotes", "/api/dashboard/economic", "buybackAnalysisGrid", "Potensiell ytterligere NAV-effekt", "Estimert kapitalbehov"):
+        assert token in source
+    assert "buybackKpis investorBuybackKpis" not in source
