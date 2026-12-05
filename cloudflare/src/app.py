@@ -46,6 +46,7 @@ CACHE_POLICIES = {
     "/api/overview/events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=1800"),
     "/api/brazil/dashboard": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/news-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
+    "/api/dashboard/history-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/market/quotes": ("public, max-age=30", "public, max-age=300, stale-while-revalidate=1800"),
     "/api/market/bemobi-after-oslo": ("public, max-age=15", "public, max-age=15"),
 }
@@ -501,6 +502,13 @@ async def get_brazil_dashboard(
         return payload
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid as_of_date") from exc
+
+
+@app.get("/api/dashboard/history-events")
+async def get_history_events(request: Request) -> dict:
+    from history_events import history_events
+
+    return await history_events(_repository(request))
 
 
 @app.get("/api/news-events")

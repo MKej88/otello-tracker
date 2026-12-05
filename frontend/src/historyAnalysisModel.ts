@@ -105,46 +105,24 @@ export function rollingDiscountMedian(points: HistoryPoint[], days: 90 | 365): R
   });
 }
 
-export type HistoryNews = {
-  id: number | string; company?: string; headline?: string | null; published_at?: string | null;
-  category?: string | null; category_label?: string | null; classification?: string | null;
-  content_type?: string | null; source?: string | null; url?: string | null; original_url?: string | null;
-};
 export type HistoryEvent = {id:string;date:string;company:string;title:string;category:string;source:string;url:string|null};
 export type HistoryEventGroup = {date:string;items:HistoryEvent[]};
 
-function publicationDate(value?: string | null): string | null {
-  if (!value) return null;
-  if (Number.isFinite(historyTime(value))) return value;
-  // Timestamps without an explicit zone are treated as source calendar dates, not invented times.
-  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return Number.isFinite(historyTime(value.slice(0,10))) ? value.slice(0,10) : null;
-  const time = Date.parse(value);
-  if (!Number.isFinite(time)) return null;
-  const parts = new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Oslo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(time));
-  return ["year","month","day"].map(kind=>parts.find(p=>p.type===kind)?.value??"").join("-");
-}
-function sourceLink(value?: string | null): string | null {
-  if (!value) return null;
-  try { const u = new URL(value); return u.protocol === "https:" || u.protocol === "http:" ? u.href : null; } catch { return null; }
-}
-
-export function historicalNewsEvents(news: HistoryNews[]): HistoryEvent[] {
-  const categories = new Set(["RESULTS","DIVIDEND","JCP","BUYBACK","M_AND_A","CAPITAL","GUIDANCE"]);
+export function keyHistoryEvents(events: HistoryEvent[]): HistoryEvent[] {
   const unique = new Map<string,HistoryEvent>();
-  for (const item of news) {
-    if (item.content_type !== "OFFICIAL" || !["Otello","Bemobi"].includes(item.company??"") || !item.headline?.trim()) continue;
-    if (!categories.has(item.category??"") && item.classification !== "CONFIRMED_IMPORTANT") continue;
-    const date = publicationDate(item.published_at);
-    if (!date) continue;
-    const url = sourceLink(item.original_url) ?? sourceLink(item.url);
-    const id = String(item.id);
-    const key = url ?? (item.company+":"+date+":"+item.headline);
-    if (!unique.has(key)) unique.set(key,{id,date,company:item.company!,title:item.headline,category:item.category_label??"Selskapsmelding",source:item.source??"Originalkilde",url});
+  for (const event of events) {
+    if (!Number.isFinite(historyTime(event.date))) continue;
+    const valid = event.company === "Otello" && ["Programstart","Oppgitt programslutt"].includes(event.category)
+      || event.company === "Bemobi" && event.category === "Kvartalsrapport";
+    if (!valid) continue;
+    let url: string | null = null;
+    try { const parsed = new URL(event.url??""); if (parsed.protocol === "https:" && !parsed.username && !parsed.password) url=parsed.href; } catch { /* invalid link */ }
+    if (!unique.has(event.id)) unique.set(event.id,{...event,url});
   }
   return [...unique.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
 }
 
-/** Cluster crowded publication markers without changing any event's actual date. */
+/** Cluster crowded event markers without changing any event's actual date. */
 export function groupHistoryEvents(events: HistoryEvent[], from: string, to: string, slots = 34): HistoryEventGroup[] {
   const first = historyTime(from), last = historyTime(to);
   if (!Number.isFinite(first)||!Number.isFinite(last)||last<first) return [];

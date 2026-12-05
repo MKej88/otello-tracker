@@ -300,6 +300,16 @@ def bemobi_news_status() -> dict:
     return bemobi_cvm_news_status(settings.database_path)
 
 
+@app.get("/api/dashboard/history-events")
+async def get_history_events() -> dict:
+    from app.db.connection import get_connection
+    from app.history_events import history_events
+    from app.news_events import SQLiteNewsRepository
+
+    with get_connection(settings.database_path) as connection:
+        return await history_events(SQLiteNewsRepository(connection))
+
+
 @app.get("/api/news-events")
 async def news_events(
     as_of_date: date | None = Query(default=None),
