@@ -8,6 +8,7 @@ import type { MarketQuotePayload } from "./marketQuoteModel";
 import { simulateBuyback, priceGate, verifiedProgress, completionTempos, type BuybackProgressPoint } from "./buybackAnalysisModel";
 import { BuybackProgressChart } from "./BuybackProgressChart";
 import { BuybackBacktestChart, BuybackProgramHistory, type ProgramHistoryPayload } from "./BuybackHistoryCards";
+import { BuybackForecastArchive } from "./BuybackForecastArchive";
 import "./buyback-page.css";
 
 type Program = {
@@ -351,6 +352,7 @@ export default function BuybackPage() {
           <strong>Tilbakekjøpssiden mangler et aktivt datagrunnlag.</strong>
           <span>Status: {statusLabel(data?.status)}</span>
         </div>
+        <BuybackForecastArchive/>
         <BuybackProgramHistory data={programHistory} failed={programHistoryFailed}/>
       </div>
     );
@@ -518,6 +520,7 @@ export default function BuybackPage() {
         </article>
       </section>
 
+      <BuybackForecastArchive/>
       <section className="card cardStandard buybackDetail accuracyCard buybackAccuracyFullWidth">
         <div className="cardHeader"><div><h3>Hvor godt treffer prognosen?</h3></div></div>
         <div className="accuracyGrid">

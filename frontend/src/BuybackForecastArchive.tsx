@@ -1,0 +1,19 @@
+import { usePollingResource } from "./usePollingResource";
+type Row = {week_start:string;week_end:string;captured_at:string;methodology_version:string;base_shares:number;low_shares:number;high_shares:number;actual_shares:number|null;error_shares:number|null;within_range:boolean|null;state:string;actual_url:string|null;forecast_status:string};
+type Payload = {ready:boolean;weeks:Row[];metrics:{archived_weeks:number;matched_weeks:number;wmape_pct:number|null;within_range_pct:number|null}};
+const fmt=(n:number|null|undefined,d=0)=>n==null||!Number.isFinite(n)?"–":n.toLocaleString("nb-NO",{minimumFractionDigits:d,maximumFractionDigits:d});
+const day=(s:string)=>s.split("-").reverse().join(".");
+function timeLabel(s:string){const t=new Date(s);return Number.isFinite(t.getTime())?t.toLocaleString("nb-NO",{timeZone:"Europe/Oslo",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}):"–";}
+const states:Record<string,string>={MATCHED:"Avstemt",PENDING:"Avventer",UNVERIFIED:"Ikke verifisert",AMBIGUOUS:"Motstridende rapporter"};
+function link(url:string|null){if(!url)return null;try{const u=new URL(url);return u.protocol==="https:"&&!u.username&&!u.password?<a href={u.href} target="_blank" rel="noopener noreferrer">Melding</a>:null;}catch{return null;}}
+export function BuybackForecastArchive(){
+  const {data,refreshFailed}=usePollingResource<Payload>("/api/buybacks/forecast-archive",120000,true);
+  const rows=data?.weeks??[];
+  return <section className="card cardStandard buybackHistory buybackProgramHistory buybackForecastArchive">
+    <div className="cardHeader"><div><span className="label">Faktisk prognosetreff</span><h3>Permanent prognosearkiv</h3></div></div>
+    <div className="buybackHeroFacts"><div><span>Arkiverte uker</span><strong>{fmt(data?.metrics.archived_weeks)}</strong></div><div><span>Avstemte uker</span><strong>{fmt(data?.metrics.matched_weeks)}</strong></div><div><span>Vektet absolutt feil</span><strong>{data?.metrics.wmape_pct==null?"–":fmt(data.metrics.wmape_pct,1)+" %"}</strong></div><div><span>Innen estimatintervall</span><strong>{data?.metrics.within_range_pct==null?"–":fmt(data.metrics.within_range_pct,1)+" %"}</strong></div></div>
+    {refreshFailed&&<p className="accuracyNote">Oppdatering av arkivet feilet. {rows.length?"Viser siste hentede data.":""}</p>}
+    {rows.length?<><p className="buybackTableHint">Sveip sidelengs for alle prognosetall.</p><div className="buybackTableWrap" role="region" tabIndex={0} aria-label="Arkiverte ukeprognoser – rullbar tabell"><table className="buybackTable buybackProgramTable"><thead><tr><th>Uke fra</th><th>Arkivert (Oslo)</th><th>Modellversjon</th><th>Lav / base / høy</th><th>Faktisk</th><th>Avvik (base − faktisk)</th><th>Innen intervall</th><th>Status</th><th>Kilde</th></tr></thead><tbody>{rows.map(r=><tr key={r.week_start}><td>{day(r.week_start)}</td><td>{timeLabel(r.captured_at)}</td><td>{r.methodology_version}</td><td>{fmt(r.low_shares)} / {fmt(r.base_shares)} / {fmt(r.high_shares)}</td><td>{fmt(r.actual_shares)}</td><td>{r.error_shares!=null&&r.error_shares>0?"+":""}{fmt(r.error_shares)}</td><td>{r.within_range==null?"–":r.within_range?"Ja":"Nei"}</td><td>{states[r.state]??r.state}{r.forecast_status==="PRICE_CAP_BLOCKED"?" · pristak":""}</td><td>{link(r.actual_url)}</td></tr>)}</tbody></table></div></>:<p className="accuracyNote">{data?.ready?"Ingen gyldige forhåndsarkiverte ukeprognoser ennå.":refreshFailed?"Arkivet er utilgjengelig.":"Henter prognosearkiv …"}</p>}
+    <p className="accuracyNote">Første gyldige prognose lagres før mandag kl. 08:45 norsk tid og overskrives ikke. Ingen historisk tilbakefylling. Kun offisiell rapport for samme program som dekker hele forventet handelsuke inngår i treffsikkerheten. Ufullstendige, tvetydige og ikke programidentifiserte nullkjøpsmeldinger står uavklart. Historisk modelltest nedenfor/ovenfor er separat.</p>
+  </section>;
+}
