@@ -14,7 +14,7 @@ FROM buyback_forecast_archive ORDER BY week_start DESC LIMIT 104
 ACTUAL_QUERY = """
 SELECT a.week_start, b.period_start, b.trade_date, b.shares,
        sd.published_at, sd.url, sd.metadata_json, s.code AS source_code
-FROM buyback_forecast_archive a
+FROM (SELECT * FROM buyback_forecast_archive ORDER BY week_start DESC LIMIT 104) a
 JOIN buyback_programs p ON p.external_program_id=a.program_external_id
 JOIN buybacks b ON b.program_id=p.id
 JOIN source_documents sd ON sd.id=b.source_document_id
