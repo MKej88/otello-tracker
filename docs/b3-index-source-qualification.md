@@ -1,0 +1,9 @@
+# B3 index source qualification (#1160)
+
+Scope: isolated read-only GitHub-runner diagnostic; no production deployment, no data storage, no API or NAV changes. Candidate annual matrix: B3 indexStatisticsProxy/GetPortfolioDay, IBOV and SMLL. [Public B3 daily statistics](https://sistemaswebb3-listados.b3.com.br/indexStatisticsPage/daily-evolution/IBOVESPA?language=pt-br); [rb3 documentation](https://ropensci.github.io/rb3/articles/Fetching-historical-index-data.html); [documented endpoint shape](https://github.com/IohanFaustino/pulse/blob/main/docs/data-sources/b3-indexes.md).
+
+Test: six fixed-host HTTPS GETs, current and two preceding years, normal TLS verification, no redirects, no credentials, no raw responses or index levels in logs. Validate date, positive pt-BR numeric strings, duplicates, future observations, common trading-date coverage, and freshness. A successful GitHub run does not establish Worker access or long-term stability. Failure is evidence, not a reason to bypass access controls.
+
+Publication gate: [B3 portal terms](https://www.b3.com.br/en_us/terms-of-use-and-data-protection/terms-of-use/) restrict republication and index use. [B3 distributor FAQ](https://www.b3.com.br/en_us/market-data-and-indices/data-services/market-data/distributors/faq/) states a D-1/end-of-day exception for data obtained through B3 Market Data Platforms by distributors/redistributors. It is not established that this portal endpoint or OtelloTracker qualifies. Obtain confirmation of applicable rights before enabling any public market-data display or persistent storage. Do not infer a license from HTTP 200. [SMLL methodology](https://www.b3.com.br/data/files/52/70/3B/BC/65B217102C51CE07DC0D8AA8/MetodologiaSMLL_ENN.pdf) identifies it as total return; do not compare it as like-for-like with unadjusted BMOB3 prices.
+
+No production data activation in this PR. Next steps depend on runtime evidence and redistribution rights.
