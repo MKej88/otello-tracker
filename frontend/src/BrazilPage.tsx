@@ -711,6 +711,52 @@ function BrazilParliamentCard() {
   </section>;
 }
 
+type YieldQuote = {maturity: string; buy: number; sell: number};
+type YieldRow = {date: string; value: number; lower: YieldQuote; upper: YieldQuote};
+type YieldPayload = {
+  ready: boolean; date?: string; value?: number; stale?: boolean;
+  rows?: YieldRow[]; comparisons?: Record<string,{date:string;change_bp:number}|null>;
+};
+function BrazilTreasuryYieldCard() {
+  const {data,refreshFailed}=usePollingResource<YieldPayload>("/api/brazil/treasury-yield",REFRESH_MS);
+  const [range,setRange]=useState(365);
+  const all=data?.rows || [];
+  const latest=all[all.length-1];
+  const lastTime=latest ? Date.parse(latest.date) : 0;
+  const startTime=lastTime-range*86400000;
+  const rows=all.filter(row=>Date.parse(row.date)>=startTime);
+  const values=rows.map(row=>row.value);
+  const min=values.length ? Math.min(...values)-0.1 : 0;
+  const max=values.length ? Math.max(...values)+0.1 : 1;
+  const x=(row:YieldRow)=>45+(Date.parse(row.date)-startTime)/(lastTime-startTime)*520;
+  const y=(v:number)=>115-(v-min)/(max-min)*100;
+  const segments:string[]=[];
+  let last:YieldRow|undefined;
+  for(const row of rows) {
+    if(!last || Date.parse(row.date)-Date.parse(last.date)>7*86400000) segments.push("");
+    segments[segments.length-1]+=(segments[segments.length-1]?" L":"M")+x(row).toFixed(2)+" "+y(row.value).toFixed(2);
+    last=row;
+  }
+  return <section className="card brazilYieldCard">
+    <div className="sectionHeading compactHeading"><div><span className="label">STATSRISIKO / RENTER</span><h2>Estimert nominell tiårsrente</h2></div></div>
+    {!data?.ready ? <p className="brazilDataDate">{data || refreshFailed ? "Rentedata er foreløpig utilgjengelige." : "Henter mellomlagret rentehistorikk…"}</p> : <>
+      <div className="brazilYieldHeadline"><strong className="numeric brazilFiscalValue">{number(data.value)} %</strong><small>{dateLabel(data.date)}{data.stale || refreshFailed ? " · Sist tilgjengelige data":""}</small></div>
+      <div className="brazilYieldChanges">{[7,30,90].map(n=>{const d=data.comparisons?.[String(n)];return <div key={n}><small>{n} dager</small><strong className="numeric">{d ? signedBp(d.change_bp) : "–"}</strong>{d && <small>{dateLabel(d.date)}</small>}</div>;})}</div>
+      <div className="brazilMarketPeriods" role="group" aria-label="Historikkperiode">{[90,180,365,760].map(n=><button type="button" key={n} aria-pressed={range===n} onClick={()=>setRange(n)}>{n===760?"Maks":n+" d"}</button>)}</div>
+      {rows.length>1 && <svg className="brazilYieldChart" viewBox="0 0 580 150" role="img" aria-label="Historisk estimert nominell tiårsrente i prosent">
+        {[min,(min+max)/2,max].map(v=><g key={v}><text x="2" y={y(v)+4} fontSize="11" fill="currentColor">{number(v,1)}%</text><line x1="45" x2="565" y1={y(v)} y2={y(v)} stroke="currentColor" opacity=".15"/></g>)}
+        {segments.map((path,i)=><path key={i} d={path} fill="none" stroke="currentColor" strokeWidth="1.7"/>)}
+        {rows.map(row=><circle key={row.date} cx={x(row)} cy={y(row.value)} r="1.4" fill="currentColor"><title>{dateLabel(row.date)}: {number(row.value)} %</title></circle>)}
+        <text x="45" y="142" fontSize="11" fill="currentColor">{dateLabel(new Date(startTime).toISOString().slice(0,10))}</text><text x="565" y="142" textAnchor="end" fontSize="11" fill="currentColor">{dateLabel(latest?.date)}</text>
+      </svg>}
+      <p className="brazilDataDate">{rows.length} faktiske estimater i valgt periode. Manglende historikk fylles ikke inn.</p>
+      {latest && <p className="brazilDataDate">Underliggende forfall: {dateLabel(latest.lower.maturity)} – {dateLabel(latest.upper.maturity)}.</p>}
+    </>}
+    <p className="brazilDataDate">Estimat i BRL, ikke en offisiell nullkupongkurve: lineær interpolering mellom nærmeste nominelle statsobligasjoner med halvårlig kupong på hver side av ti kalenderår. Gjennomsnitt av oppgitte kjøps- og salgsrenter om morgenen. Maks to år fra tiårsforfall på hver side. Ingen ekstrapolering.</p>
+    <p className="brazilDataDate">Kilde: <a href="https://www.tesourotransparente.gov.br/ckan/dataset/taxas-dos-titulos-ofertados-pelo-tesouro-direto" target="_blank" rel="noreferrer">Tesouro Nacional / Tesouro Direto</a>. Bearbeidet datasett tilgjengelig under <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer">ODbL 1.0</a>: <a href="/api/brazil/treasury-yield" target="_blank" rel="noreferrer">Åpne data (JSON)</a>.</p>
+  </section>;
+}
+
 export default function BrazilPage() {
   const { data, refreshFailed, lastUpdatedAt } = usePollingResource<BrazilPayload>(
     "/api/brazil/dashboard",
@@ -850,6 +896,7 @@ export default function BrazilPage() {
 
       <BrazilMarketCard />
       <BrazilFiscalCard />
+      <BrazilTreasuryYieldCard />
       <BrazilParliamentCard />
       <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
 

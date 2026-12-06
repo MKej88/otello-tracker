@@ -32,7 +32,7 @@ def normal(value):
                             if not unicodedata.combining(c)).split())
 
 
-def parse(raw, as_of):
+def parse_points(raw, as_of):
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -66,6 +66,11 @@ def parse(raw, as_of):
         points[key] = rates
     if not points:
         raise ValueError("No nominal bond observations")
+    return points
+
+
+def parse(raw, as_of):
+    points = parse_points(raw, as_of)
     by_date = {}
     for observed, family, maturity in points:
         by_date.setdefault(observed, {}).setdefault(family, []).append(maturity)

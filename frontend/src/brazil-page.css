@@ -955,3 +955,9 @@
 .brazilParliamentVotes { margin:10px 0; }
 .brazilParliamentVotes div { padding:5px 0; font-size:.8rem; overflow-wrap:anywhere; }
 @media(max-width:760px){ .brazilParliamentList { grid-template-columns:1fr; } }
+
+.brazilYieldCard { min-width:0; }
+.brazilYieldHeadline { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+.brazilYieldChanges { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.brazilYieldChanges div { display:flex; flex-direction:column; gap:3px; border:1px solid var(--ot-border-strong); border-radius:8px; padding:8px; }
+.brazilYieldChart { display:block; width:100%; height:auto; max-height:260px; }
