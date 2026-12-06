@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 
 import {
@@ -8,12 +8,14 @@ import {
 } from "./fxDriverAnalysis";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
+import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
+import { fxDistribution, fxExposurePerRate, fxScenario } from "./fxInvestorModel";
 import "./fx-page.css";
 
 const REFRESH_MS = 10 * 60 * 1000;
 const MILLION = 1_000_000;
 
-type RangeKey = "1M" | "3M" | "YTD" | "1Y" | "3Y" | "5Y";
+type RangeKey = "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "3Y" | "5Y";
 type FxPoint = {
   date: string;
   brl_nok: number;
@@ -78,7 +80,7 @@ type SummaryPayload = {
 };
 type LinePoint = { date: string; value: number };
 
-const ranges: RangeKey[] = ["1M", "3M", "YTD", "1Y", "3Y", "5Y"];
+const ranges: RangeKey[] = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"];
 
 function finite(value: number | null | undefined): value is number {
   return value != null && Number.isFinite(value);
@@ -111,15 +113,14 @@ function dateLabel(value?: string | null) {
 function cutoffDate(endDate: string, range: RangeKey) {
   const end = new Date(`${endDate}T12:00:00Z`);
   if (range === "YTD") return `${endDate.slice(0, 4)}-01-01`;
-  const days = range === "1M" ? 31 : range === "3M" ? 93 : range === "1Y" ? 366 : range === "3Y" ? 1096 : 1830;
+  const days = range === "1W" ? 7 : range === "1M" ? 31 : range === "3M" ? 93 : range === "6M" ? 183 : range === "1Y" ? 366 : range === "3Y" ? 1096 : 1830;
   end.setUTCDate(end.getUTCDate() - days);
   return end.toISOString().slice(0, 10);
 }
 
 function periodSeries(series: FxPoint[], range: RangeKey, endDate: string) {
   const cutoff = cutoffDate(endDate, range);
-  const result = series.filter((point) => point.date >= cutoff && finite(point.brl_nok));
-  return result.length >= 2 ? result : series.slice(-2);
+  return series.filter((point) => point.date >= cutoff && point.date <= endDate && finite(point.brl_nok) && point.brl_nok > 0);
 }
 
 function pctChange(current?: number | null, reference?: number | null) {
@@ -186,7 +187,9 @@ function nearestLineByDate(series: LinePoint[], dates: string[]) {
   });
 }
 
-function FxChart({ series, range }: { series: FxPoint[]; range: RangeKey }) {
+function FxChart({ series, range, mode, exposure, showReferences, median }: {
+  series: FxPoint[]; range: RangeKey; mode: "rate" | "nav"; exposure: number | null; showReferences: boolean; median: number | null;
+}) {
   const endDate = series[series.length - 1]?.date;
   const filtered = useMemo(
     () => endDate ? periodSeries(series, range, endDate) : [],
@@ -196,7 +199,7 @@ function FxChart({ series, range }: { series: FxPoint[]; range: RangeKey }) {
   const ma200All = useMemo(() => movingAverage(series, 200), [series]);
   const chartContainer = useRef<HTMLDivElement>(null);
   const [chartWidth, setChartWidth] = useState(1000);
-  const hasHistory = filtered.length >= 2;
+  const hasHistory = filtered.length >= 2 && (mode === "rate" || exposure != null);
 
   // Match SVG coordinates to the available width so chart labels remain
   // readable on mobile rather than shrinking a 1000px viewBox.
@@ -217,16 +220,20 @@ function FxChart({ series, range }: { series: FxPoint[]; range: RangeKey }) {
     return () => window.removeEventListener("resize", measure);
   }, [hasHistory]);
 
-  if (!hasHistory) return <div className="fxChartEmpty">Historikk mangler</div>;
+  if (!hasHistory) return <div className="fxChartEmpty">{mode === "nav" && exposure == null ? "Bemobi-eksponering mangler" : "Ikke nok historikk i valgt periode"}</div>;
 
   const dates = filtered.map((point) => point.date);
-  const spotLine = filtered.map((point) => ({ date: point.date, value: point.brl_nok }));
-  const ma50 = nearestLineByDate(ma50All, dates);
-  const ma200 = nearestLineByDate(ma200All, dates);
+  const base = filtered[0].brl_nok;
+  const transform = (value: number) => mode === "rate" ? value : (value - base) * (exposure ?? 0);
+  const spotLine = filtered.map((point) => ({ date: point.date, value: transform(point.brl_nok) }));
+  const ma50 = showReferences && mode === "rate" ? nearestLineByDate(ma50All, dates) : [];
+  const ma200 = showReferences && mode === "rate" ? nearestLineByDate(ma200All, dates) : [];
+  const reference = showReferences && mode === "rate" ? median : mode === "nav" ? 0 : null;
   const allValues = [
     ...spotLine.map((point) => point.value),
     ...ma50.map((point) => point.value),
     ...ma200.map((point) => point.value),
+    ...(reference == null ? [] : [reference]),
   ];
   const minRaw = Math.min(...allValues);
   const maxRaw = Math.max(...allValues);
@@ -238,20 +245,21 @@ function FxChart({ series, range }: { series: FxPoint[]; range: RangeKey }) {
   const padX = width < 620 ? 54 : 62;
   const padY = 24;
   const grid = Array.from({ length: 5 }, (_, index) => max - index / 4 * (max - min));
-  const labelIndices = [0, Math.round((filtered.length - 1) / 2), filtered.length - 1];
+  const labelIndices = [...new Set([0, Math.round((filtered.length - 1) / 2), filtered.length - 1])];
 
   return (
     <div className="fxChartWrap" ref={chartContainer}>
-      <svg className="fxChart" role="img" viewBox={`0 0 ${width} ${height}`} aria-label={`BRL/NOK ${range}`}>
+      <svg className="fxChart" role="img" viewBox={`0 0 ${width} ${height}`} aria-label={`${mode === "rate" ? "BRL/NOK" : "Isolert valutaeffekt per OTEC-aksje"} ${range}`}>
         {grid.map((value) => {
           const y = padY + (max - value) / (max - min) * (height - padY * 2);
           return (
             <g key={value}>
               <line className="fxGridLine" x1={padX} x2={width - padX} y1={y} y2={y} />
-              <text className="fxAxisLabel" x={padX - 10} y={y + 4} textAnchor="end">{number(value, 2)}</text>
+              <text className="fxAxisLabel" x={padX - 10} y={y + 4} textAnchor="end">{number(value, 2)}{mode === "nav" ? " kr" : ""}</text>
             </g>
           );
         })}
+        {reference != null && <line className="fxChartReference" x1={padX} x2={width - padX} y1={padY + (max - reference) / (max - min) * (height - padY * 2)} y2={padY + (max - reference) / (max - min) * (height - padY * 2)} />}
         <path className="fxLine fxLineSpot" d={chartPath(spotLine, dates, min, max, width, height, padX, padY)} />
         {ma50.length > 1 ? <path className="fxLine fxLineMa50" d={chartPath(ma50, dates, min, max, width, height, padX, padY)} /> : null}
         {ma200.length > 1 ? <path className="fxLine fxLineMa200" d={chartPath(ma200, dates, min, max, width, height, padX, padY)} /> : null}
@@ -262,9 +270,10 @@ function FxChart({ series, range }: { series: FxPoint[]; range: RangeKey }) {
         })}
       </svg>
       <div className="fxLegend" aria-hidden="true">
-        <span><i className="spot" />BRL/NOK</span>
-        <span><i className="ma50" />50 dager</span>
-        <span><i className="ma200" />200 dager</span>
+        <span><i className="spot" />{mode === "rate" ? "BRL/NOK" : "Valutaeffekt / OTEC"}</span>
+        {ma50.length > 1 && <span><i className="ma50" />50 dager</span>}
+        {ma200.length > 1 && <span><i className="ma200" />200 dager</span>}
+        {reference != null && <span><i className="reference" />{mode === "rate" ? "1-årsmedian ved siste dagskurs" : "Periodestart"}</span>}
       </div>
     </div>
   );
@@ -291,8 +300,23 @@ export default function FxPage() {
     REFRESH_MS,
     true,
   );
+  const { data: afterOslo, refreshFailed: afterOsloFailed } = usePollingResource<BemobiAfterOslo>(
+    "/api/market/bemobi-after-oslo", 2 * 60 * 1000,
+  );
+  const [, setOpenBoundaryTick] = useState(0);
+  useEffect(() => {
+    const remaining = Date.parse(afterOslo?.next_oslo_open_at ?? "") - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return;
+    const timer = window.setTimeout(() => setOpenBoundaryTick(value => value + 1), remaining);
+    return () => window.clearTimeout(timer);
+  }, [afterOslo?.next_oslo_open_at]);
+  const waitingOslo = waitingForOsloClose(afterOslo);
+  const osloFx = waitingOslo ? null : displayedFxMovement(afterOslo, afterOsloFailed);
   usePageUpdate(fx?.as_of_date, "daily");
   const [range, setRange] = useState<RangeKey>("1Y");
+  const [chartMode, setChartMode] = useState<"rate" | "nav">("rate");
+  const [showReferences, setShowReferences] = useState(true);
+  const [scenarioPct, setScenarioPct] = useState(0);
   const [driverPeriod, setDriverPeriod] = useState<"m1" | "ytd">("m1");
 
   if (!fx && !fxRefreshFailed) {
@@ -308,7 +332,7 @@ export default function FxPage() {
     );
   }
 
-  const series = fx.series ?? [];
+  const series = (fx.series ?? []).filter(point => finite(point.brl_nok) && point.brl_nok > 0).sort((a, b) => a.date.localeCompare(b.date));
   const isIndicativeSpot = fx.current?.source === "EXCHANGERATE_DEV"
     || summary?.market_timestamps?.brl_nok?.source === "EXCHANGERATE_DEV";
   const spot = fx.current?.source === "EXCHANGERATE_DEV" && finite(fx.current.brl_nok)
@@ -326,18 +350,22 @@ export default function FxPage() {
   const sharesOutstanding = summary?.shares_outstanding;
   const bemobiValueM = summary?.bemobi_value_mnok
     ?? (finite(bmob3) && finite(holdingShares) && finite(spot) ? bmob3 * holdingShares * spot / MILLION : null);
-  const onePctM = finite(bemobiValueM) ? bemobiValueM * 0.01 : null;
-  const onePctPerShare = finite(onePctM) && finite(sharesOutstanding) && sharesOutstanding > 0
-    ? onePctM * MILLION / sharesOutstanding
-    : null;
+  const exposure = summaryRefreshFailed ? null : fxExposurePerRate(bmob3, holdingShares, sharesOutstanding);
   const m1 = fx.periods?.m1?.brl_nok_pct ?? summary?.brl_nok_insights?.month_pct;
-  const ytd = fx.periods?.ytd?.brl_nok_pct;
-  const y1 = fx.periods?.y1?.brl_nok_pct;
-  const navEffect1m = summary?.brl_nok_insights?.nav_effect_1m_per_share_nok;
 
   const ma50 = latestAverage(movingAverage(series, 50));
   const ma200 = latestAverage(movingAverage(series, 200));
-  const selectedSeries = series.length && fx.as_of_date ? periodSeries(series, range, fx.as_of_date) : [];
+  const historyEnd = series.at(-1)?.date;
+  const selectedSeries = historyEnd ? periodSeries(series, range, historyEnd) : [];
+  const yearSeries = historyEnd ? periodSeries(series, "1Y", historyEnd) : [];
+  const distribution = fxDistribution(yearSeries.map(point => point.brl_nok), spot);
+  const scenario = fxScenario(spot, exposure, scenarioPct);
+  const officialRate = series.at(-1)?.brl_nok;
+  const priorOfficial = fx.periods?.d1?.reference_date
+    ? series.find(point => point.date === fx.periods?.d1?.reference_date)?.brl_nok
+    : series.at(-2)?.brl_nok;
+  const dayEffect = !fxRefreshFailed && exposure != null && finite(officialRate) && finite(priorOfficial)
+    ? (officialRate - priorOfficial) * exposure : null;
   const selectedStats = rangeStats(selectedSeries);
   const selectedMove = selectedSeries.length >= 2
     ? pctChange(selectedSeries[selectedSeries.length - 1].brl_nok, selectedSeries[0].brl_nok)
@@ -359,7 +387,8 @@ export default function FxPage() {
     const valueM = finite(scenarioFx) && finite(bmob3) && finite(holdingShares)
       ? scenarioFx * bmob3 * holdingShares / MILLION
       : null;
-    const deltaM = finite(valueM) && finite(bemobiValueM) ? valueM - bemobiValueM : null;
+    const deltaM = finite(scenarioFx) && finite(spot) && finite(bmob3) && finite(holdingShares)
+      ? (scenarioFx - spot) * bmob3 * holdingShares / MILLION : null;
     const deltaPerShare = finite(deltaM) && finite(sharesOutstanding) && sharesOutstanding > 0
       ? deltaM * MILLION / sharesOutstanding
       : null;
@@ -397,32 +426,62 @@ export default function FxPage() {
       </section>
 
       <section className="fxKpiGrid">
-        <article className="card fxKpi primary"><span className="label">BRL/NOK NÅ</span><strong className="numeric">{number(spot, 4)}</strong><small>{isIndicativeSpot ? `Siste registrerte markedskurs${fxObservedLabel ? ` · ${fxObservedLabel}` : ""}${fx.current?.carried_forward ? " · videreført fra siste handel" : ""}` : "Norges Banks referansekurs"} · {signedPct(fx.periods?.d1?.brl_nok_pct)} på siste offisielle kursdag</small></article>
-        <article className="card fxKpi"><span className="label">1 MÅNED</span><strong className={`numeric ${finite(m1) && m1 >= 0 ? "positive" : "negative"}`}>{signedPct(m1)}</strong><small>BRL mot NOK</small></article>
-        <article className="card fxKpi"><span className="label">YTD</span><strong className={`numeric ${finite(ytd) && ytd >= 0 ? "positive" : "negative"}`}>{signedPct(ytd)}</strong><small>BRL mot NOK</small></article>
-        <article className="card fxKpi"><span className="label">1 ÅR</span><strong className={`numeric ${finite(y1) && y1 >= 0 ? "positive" : "negative"}`}>{signedPct(y1)}</strong><small>BRL mot NOK</small></article>
-        <article className="card fxKpi accent"><span className="label">FX → NAV · 1M</span><strong className="numeric">{signedNok(navEffect1m)}</strong><small>Symmetrisk FX-attribusjon per OTEC-aksje</small></article>
-        <article className="card fxKpi"><span className="label">1 % STERKERE BRL</span><strong className="numeric">{finite(onePctM) ? `${number(onePctM, 1)} MNOK` : "–"}</strong><small className="numeric">{finite(onePctPerShare) ? `${number(onePctPerShare * 100, 1)} øre per OTEC-aksje` : "Direkte Bemobi-effekt"}</small></article>
+        <article className="card fxKpi primary"><span className="label">BRL/NOK NÅ</span><strong className="numeric">{number(spot, 4)}</strong><small>{isIndicativeSpot ? `Indikativ · Exchangerate.dev${fxObservedLabel ? ` · ${fxObservedLabel}` : ""}${fx.current?.carried_forward ? " · videreført" : ""}` : "Norges Banks referansekurs"} · {signedPct(fx.periods?.d1?.brl_nok_pct)} siste offisielle kursdag</small></article>
+        <article className="card fxKpi"><span className="label">SISTE MÅNED</span><strong className={`numeric ${!finite(m1) || m1 === 0 ? "neutral" : m1 > 0 ? "positive" : "negative"}`}>{signedPct(m1)}</strong><small>BRL mot NOK · dagskurser</small></article>
+        <article className="card fxKpi accent"><span className="label">VALUTAEFFEKT · SISTE KURSDAG</span><strong className={`numeric ${dayEffect == null || dayEffect === 0 ? "neutral" : dayEffect > 0 ? "positive" : "negative"}`}>{signedNok(dayEffect)}</strong><small>Per OTEC-aksje · isolert Bemobi-effekt, dagskurser</small></article>
+        <article className="card fxKpi"><span className="label">SIDEN OSLO-STENGING</span><strong className={`numeric ${!finite(osloFx?.change_pct) || osloFx.change_pct === 0 ? "neutral" : osloFx.change_pct > 0 ? "positive" : "negative"}`}>{signedPct(osloFx?.change_pct, 2)}</strong><small>{waitingOslo ? "Venter på dagens Oslo-stenging" : osloFx ? `Måles til neste Oslo-åpning · ${osloFx.latest_at ? new Date(osloFx.latest_at).toLocaleString("nb-NO", {timeZone:"Europe/Oslo", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}) : ""}` : fxStatusLabel(afterOslo?.fx_movement, afterOsloFailed, afterOslo?.refresh_diagnostics)}</small></article>
       </section>
 
+      <section className="fxTwoColumn fxPrimaryGrid">
       <section className="card fxHistoryCard">
         <div className="fxSectionHead">
-          <div><span className="label">HISTORIKK</span><h2>BRL/NOK</h2></div>
+          <div><span className="label">HISTORIKK</span><h2>Valutautvikling</h2></div>
           <div className="periodButtons fxRangeButtons" role="group" aria-label="Velg periode">
-            {ranges.map((item) => <button className={range === item ? "active" : ""} key={item} onClick={() => setRange(item)} type="button">{item}</button>)}
+            {ranges.map((item) => <button className={range === item ? "active" : ""} aria-pressed={range === item} key={item} onClick={() => setRange(item)} type="button">{item === "1W" ? "1U" : item === "1Y" ? "1Å" : item === "3Y" ? "3Å" : item === "5Y" ? "5Å" : item}</button>)}
           </div>
         </div>
+        <div className="fxChartControls">
+          <div className="periodButtons" role="group" aria-label="Grafvisning">
+            <button type="button" className={chartMode === "rate" ? "active" : ""} aria-pressed={chartMode === "rate"} onClick={() => setChartMode("rate")}>BRL/NOK</button>
+            <button type="button" className={chartMode === "nav" ? "active" : ""} aria-pressed={chartMode === "nav"} onClick={() => setChartMode("nav")}>Valutaeffekt / NAV</button>
+          </div>
+          {chartMode === "rate" && <label><input type="checkbox" checked={showReferences} onChange={event => setShowReferences(event.target.checked)} /> Referanselinjer</label>}
+        </div>
         <div className="fxHistorySummary">
-          <div><span>Endring {range}</span><strong className="numeric">{signedPct(selectedMove)}</strong></div>
+          <div><span>Endring</span><strong className="numeric">{chartMode === "rate" ? signedPct(selectedMove) : signedNok(exposure != null && selectedSeries.length >= 2 ? (selectedSeries.at(-1)!.brl_nok - selectedSeries[0].brl_nok) * exposure : null)}</strong></div>
           <div><span>Lav</span><strong className="numeric">{number(selectedStats.low, 4)}</strong></div>
           <div><span>Snitt</span><strong className="numeric">{number(selectedStats.average, 4)}</strong></div>
           <div><span>Høy</span><strong className="numeric">{number(selectedStats.high, 4)}</strong></div>
           <div><span>Persentil</span><strong className="numeric">{finite(selectedStats.percentile) ? `${number(selectedStats.percentile, 0)}.` : "–"}</strong></div>
         </div>
-        <FxChart range={range} series={series} />
+        <FxChart range={range} series={series} mode={chartMode} exposure={exposure} showReferences={showReferences} median={distribution?.median ?? null} />
+        <p className="fxFootnote">Norges Banks dagskurser. {chartMode === "nav" ? "Isolert valutaeffekt fra periodens første observasjon med dagens Bemobi-kurs, beholdning og OTEC-aksjetall; ikke historisk full NAV. Øvrige nøkkeltall viser valutakurs." : "Indikativ intradagkurs er ikke lagt inn i den offisielle historikken."}</p>
+      </section>
+        <article className="card fxPositionCard">
+          <span className="label">DAGENS NIVÅ</span>
+          <h2>Historisk posisjon · 1 år</h2>
+          {distribution ? <div className="fxPositionGauge">
+            <div className="fxPositionTrack fxDistributionTrack" role="img" aria-label={`Dagens kurs på ${number(distribution.percentile, 0)}. persentil. Markøren viser kursens plassering mellom laveste og høyeste dagskurs.`}>
+              <span className="fxDistributionBand" style={{left:`${distribution.p25Position}%`, width:`${distribution.p75Position-distribution.p25Position}%`}} />
+              <i className="fxDistributionMedian" style={{left:`${distribution.medianPosition}%`}} />
+              {distribution.spotPosition != null && <i className="fxDistributionSpot" style={{left:`${distribution.spotPosition}%`}} />}
+            </div>
+            <div><span className="numeric">{number(distribution.low, 4)}</span><strong className="numeric">{distribution.percentile == null ? "–" : `${number(distribution.percentile, 0)}. persentil`}</strong><span className="numeric">{number(distribution.high, 4)}</span></div>
+            <p className="fxFootnote">Midterste 50 % av dagskursene · median og dagens kurs. {distribution.outside ? "Dagens kurs ligger utenfor historisk intervall." : ""}</p>
+          </div> : <p className="fxFootnote">For lite kurshistorikk.</p>}
+          <div className="fxPositionRows">
+            <div><span>Dagens kurs</span><strong className="numeric">{number(spot, 4)}</strong></div>
+            <div><span>1-årsmedian</span><strong className="numeric">{number(distribution?.median, 4)}</strong></div>
+            <div><span>1-årssnitt</span><strong className="numeric">{number(distribution?.average, 4)}</strong></div>
+            <div><span>10. / 90. persentil</span><strong className="numeric">{number(distribution?.p10, 4)} / {number(distribution?.p90, 4)}</strong></div>
+            <div><span>50 dagers snitt</span><strong className="numeric">{number(ma50, 4)}</strong></div>
+            <div><span>200 dagers snitt</span><strong className="numeric">{number(ma200, 4)}</strong></div>
+            <div><span>Spot vs. 200d</span><strong className="numeric">{signedPct(pctChange(spot, ma200))}</strong></div>
+          </div>
+        </article>
       </section>
 
-      <section className="fxTwoColumn">
+      <section className="fxTwoColumn fxPrimaryGrid">
         <article className="card fxDriverCard">
           <div className="fxSectionHead compact">
             <div><span className="label">VALUTAEFFEKT PÅ BEMOBI</span><h2>Hva driver BRL/NOK?</h2></div>
@@ -470,19 +529,22 @@ export default function FxPage() {
           </details>
         </article>
 
-        <article className="card fxPositionCard">
-          <span className="label">DAGENS NIVÅ</span>
-          <h2>Historisk posisjon</h2>
-          <div className="fxPositionGauge">
-            <div className="fxPositionTrack"><span style={{ width: `${Math.max(0, Math.min(100, fx.range_1y?.percentile ?? 0))}%` }} /></div>
-            <div><span className="numeric">{number(fx.range_1y?.low, 4)}</span><strong className="numeric">{finite(fx.range_1y?.percentile) ? `${number(fx.range_1y?.percentile, 0)}. persentil` : "–"}</strong><span className="numeric">{number(fx.range_1y?.high, 4)}</span></div>
+        <article className="card fxPositionCard fxCalculatorCard">
+          <span className="label">VALUTAKALKULATOR</span><h2>Hva betyr en endring i BRL/NOK?</h2>
+          <div className="fxCalcHeading"><label htmlFor="fx-scenario">Valutaendring fra dagens kurs</label><strong className="numeric">{signedPct(scenarioPct, 1)}</strong></div>
+          <input id="fx-scenario" type="range" min="-30" max="30" step="0.5" value={scenarioPct} onChange={event => setScenarioPct(Number(event.target.value))} disabled={scenario == null || fxRefreshFailed} />
+          <div className="fxCalcPresets" role="group" aria-label="Valg av valutaendring">
+            {[-10, -5, 0, 5, 10].map(value => <button key={value} type="button" disabled={scenario == null || fxRefreshFailed} className={scenarioPct === value ? "active" : ""} aria-pressed={scenarioPct === value} onClick={() => setScenarioPct(value)}>{value === 0 ? "Nullstill" : signedPct(value, 0)}</button>)}
+          </div>
+          <div className="fxCalcResults">
+            <div><span>BRL/NOK i scenario</span><strong className="numeric">{number(fxRefreshFailed ? null : scenario?.rate, 4)}</strong></div>
+            <div><span>Direkte NAV-effekt / OTEC</span><strong className={`numeric ${!scenario || scenario.delta === 0 ? "neutral" : scenario.delta > 0 ? "positive" : "negative"}`}>{signedNok(fxRefreshFailed ? null : scenario?.delta)}</strong></div>
           </div>
           <div className="fxPositionRows">
-            <div><span>1-årssnitt</span><strong className="numeric">{number(fx.range_1y?.average, 4)}</strong></div>
-            <div><span>50 dagers snitt</span><strong className="numeric">{number(ma50, 4)}</strong></div>
-            <div><span>200 dagers snitt</span><strong className="numeric">{number(ma200, 4)}</strong></div>
-            <div><span>Spot vs. 200d</span><strong className="numeric">{signedPct(pctChange(spot, ma200))}</strong></div>
+            <div><span>Bemobi-verdi / OTEC ved dagens kurs</span><strong className="numeric">{signedNok(!fxRefreshFailed && exposure != null && finite(spot) ? exposure * spot : null)}</strong></div>
+            <div><span>Effekt av 1 % sterkere BRL</span><strong className="numeric">{signedNok(!fxRefreshFailed && exposure != null && finite(spot) ? exposure * spot * 0.01 : null)}</strong></div>
           </div>
+          <p className="fxFootnote">BMOB3-kurs, beholdning og utestående OTEC-aksjer holdes konstant. Kun direkte Bemobi-effekt, ikke full NAV eller kursprognose. {scenario == null || fxRefreshFailed ? "Gyldig oppdatert grunnlag mangler." : ""}</p>
         </article>
       </section>
 
