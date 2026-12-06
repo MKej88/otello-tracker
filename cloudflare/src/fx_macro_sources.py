@@ -1,0 +1,129 @@
+"""Optional FX macro data. Scheduled snapshots only; no visitor-side upstream calls."""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import math
+from datetime import date, timedelta
+from typing import Any
+
+try:
+    from .bounded_response import read_response_text
+except ImportError:
+    from bounded_response import read_response_text
+
+SOURCES = {
+    "nok_policy_rate": ("Norges Bank", "https://www.norges-bank.no/tema/Statistikk/Styringsrente-daglig/", "%"),
+    "brent": ("EIA via FRED", "https://fred.stlouisfed.org/series/DCOILBRENTEU", "USD/fat"),
+}
+MAX_OBSERVATION_AGE = 7
+MAX_BYTES = 128 * 1024
+
+
+def parse_series(text: str, *, key: str, as_of: date) -> list[tuple[date, float]]:
+    if key not in SOURCES:
+        raise ValueError("Ukjent makroserie")
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    fields = {str(field).strip().upper(): field for field in (reader.fieldnames or [])}
+    if key == "nok_policy_rate":
+        date_field, value_field = fields.get("TIME_PERIOD"), fields.get("OBS_VALUE")
+        # If dimension columns are included, enforce the exact requested series.
+        constraints = {"FREQ": "B", "INSTRUMENT_TYPE": "KPRA", "IR_TYPE": "KPRA",
+                       "TENOR": "SD", "COLLECTION": "R"}
+    else:
+        date_field = fields.get("OBSERVATION_DATE") or fields.get("DATE")
+        value_field = fields.get("DCOILBRENTEU")
+        constraints = {}
+    if not date_field or not value_field:
+        raise ValueError("Uventet CSV-format")
+    result: dict[date, float] = {}
+    for row in reader:
+        if any(str(row.get(fields[k], "")).strip() != expected
+               for k, expected in constraints.items() if k in fields):
+            continue
+        try:
+            day = date.fromisoformat(str(row[date_field]).strip())
+            value = float(str(row[value_field]).strip())
+        except (TypeError, ValueError):
+            continue
+        if not (as_of - timedelta(days=65) <= day <= as_of and math.isfinite(value)):
+            continue
+        if not (-5 <= value <= 30 if key == "nok_policy_rate" else 0 < value <= 500):
+            continue
+        if day in result and result[day] != value:
+            raise ValueError("Motstridende observasjoner")
+        result[day] = value
+    if not result:
+        raise ValueError("Ingen gyldige observasjoner")
+    return sorted(result.items())
+
+
+def metric(rows: list[tuple[date, float]], *, key: str, as_of: date) -> dict[str, Any]:
+    day, value = rows[-1]
+    prior = next(((d, n) for d, n in reversed(rows) if d <= day - timedelta(days=30)), None)
+    source, source_url, unit = SOURCES[key]
+    return {
+        "date": day.isoformat(), "value": value, "source": source,
+        "source_url": source_url, "unit": unit,
+        "stale": (as_of - day).days > MAX_OBSERVATION_AGE,
+        "fallback": False,
+        "reference_date_30d": prior[0].isoformat() if prior else None,
+        "change_30d": round(value - prior[1], 6) if prior and key == "nok_policy_rate" else None,
+        "change_30d_pct": round((value / prior[1] - 1) * 100, 6) if prior and key == "brent" else None,
+    }
+
+
+async def fetch_metric(key: str, *, as_of: date, fetcher=None) -> dict[str, Any]:
+    start = (as_of - timedelta(days=65)).isoformat()
+    end = as_of.isoformat()
+    if key == "nok_policy_rate":
+        url = f"https://data.norges-bank.no/api/data/IR/B.KPRA.SD.R?format=csv&startPeriod={start}&endPeriod={end}"
+    else:
+        url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd={start}&coed={end}"
+    if fetcher is None:
+        from workers import fetch as fetcher
+    response = await fetcher(url, headers={"Accept": "text/csv,*/*;q=0.5"})
+    if not getattr(response, "ok", False):
+        raise RuntimeError(f"HTTP {getattr(response, 'status', 'unknown')}")
+    text = await read_response_text(response, max_bytes=MAX_BYTES, label=key)
+    return metric(parse_series(text, key=key, as_of=as_of), key=key, as_of=as_of)
+
+
+async def collect_fx_macro(*, as_of: date, previous: dict | None = None, fetcher=None) -> dict:
+    async def collect(key):
+        try:
+            fresh = await asyncio.wait_for(fetch_metric(key, as_of=as_of, fetcher=fetcher), timeout=8)
+            if not fresh["stale"]:
+                return key, fresh
+        except Exception:
+            fresh = None
+        old = (previous or {}).get(key)
+        # Never substitute a cached price without explicitly identifying it.
+        if isinstance(old, dict):
+            try:
+                age = (as_of - date.fromisoformat(old["date"])).days
+                value = old["value"]
+                if 0 <= age <= 30 and isinstance(value, (int, float)) and math.isfinite(value):
+                    if fresh is None or old["date"] > fresh["date"]:
+                        return key, {**old, "fallback": True, "stale": age > MAX_OBSERVATION_AGE}
+            except (KeyError, ValueError, TypeError):
+                pass
+        return key, fresh or {"value": None, "stale": True, "fallback": False,
+                              "source": SOURCES[key][0], "source_url": SOURCES[key][1]}
+    return dict(await asyncio.gather(*(collect(key) for key in SOURCES)))
+
+
+def rate_spread(selic: dict | None, nok: dict | None, *, as_of: date) -> float | None:
+    try:
+        if not selic or not nok or nok.get("stale") or nok.get("fallback"):
+            return None
+        br_day, no_day = (date.fromisoformat(item["date"]) for item in (selic, nok))
+        br, no = (float(item["value"]) for item in (selic, nok))
+        if not (0 <= (as_of - br_day).days <= MAX_OBSERVATION_AGE
+                and 0 <= (as_of - no_day).days <= MAX_OBSERVATION_AGE
+                and 0 <= br <= 50 and -5 <= no <= 30):
+            return None
+        return round(br - no, 6)
+    except (KeyError, TypeError, ValueError):
+        return None

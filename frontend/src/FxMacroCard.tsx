@@ -1,11 +1,13 @@
 import { usePollingResource } from "./usePollingResource";
 
 type Metric = {value?:number|null; change?:number|null; date?:string; source_url?:string};
+type MacroMetric = Metric & {stale?:boolean;fallback?:boolean;source?:string;change_30d?:number|null;change_30d_pct?:number|null;reference_date_30d?:string|null};
 type Focus = {median?:number|null; survey_date?:string};
 type Trend = {change?:number|null; current_survey_date?:string; previous_survey_date?:string};
 type Payload = {
   ready?:boolean; as_of_date?:string; snapshot_stale?:boolean; snapshot_unavailable?:boolean;
   metrics?:Record<string,Metric>;
+  fx_macro?:{nok_policy_rate?:MacroMetric;brent?:MacroMetric;rate_spread_pp?:number|null};
   focus?:{ready?:boolean; values?:Record<string,Record<string,Focus>>; focus_meta?:{current_year?:number;next_year?:number;stale?:boolean;ref_date?:string}};
   focus_trend?:{comparisons?:Record<string,{points_by_year?:Record<string,Record<string,Trend>>}>};
   calendar?:Array<{date:string;kind:string;name:string;source_url:string}>;
@@ -17,6 +19,9 @@ function dateLabel(date?:string){return date ? date.slice(0,10).split("-").rever
 export default function FxMacroCard(){
   const {data,refreshFailed}=usePollingResource<Payload>("/api/brazil/dashboard",30*60*1000,true);
   const selic=data?.metrics?.selic, ipca=data?.metrics?.ipca_12m;
+  const nok=data?.fx_macro?.nok_policy_rate, brent=data?.fx_macro?.brent;
+  const spread=data?.fx_macro?.rate_spread_pp;
+  const sourceStatus=(m?:MacroMetric)=>m?.fallback?" · reserve":m?.stale?" · forsinket":"";
   const year=data?.focus?.focus_meta?.next_year;
   const fx=year!=null?data?.focus?.values?.usd_brl?.[String(year)]:undefined;
   const rate=year!=null?data?.focus?.values?.selic?.[String(year)]:undefined;
@@ -36,11 +41,11 @@ export default function FxMacroCard(){
         <div><span>Neste brasilianske rentebeslutning</span><strong>{next?<a href={next.source_url} target="_blank" rel="noreferrer">{dateLabel(next.date)}</a>:"–"}</strong></div>
       </div>
       <div className="fxPositionRows">
-        <div><span>Norges Banks styringsrente</span><a href="https://www.norges-bank.no/tema/Statistikk/Styringsrente-daglig/" target="_blank" rel="noreferrer">Offisiell kilde</a></div>
-        <div><span>Rentedifferanse BRL/NOK</span><strong>Ikke beregnet</strong></div>
+        <div><span><a href="https://www.norges-bank.no/tema/Statistikk/Styringsrente-daglig/" target="_blank" rel="noreferrer">Norges Banks styringsrente</a> · {dateLabel(nok?.date)}{sourceStatus(nok)}<br/><small>Endring 30d: {delta(nok?.change_30d)}</small></span><strong className="numeric">{nok?.value==null?"–":`${fmt(nok.value)} %`}</strong></div>
+        <div><span>Rentedifferanse · Selic minus norsk styringsrente<br/><small>Nominelle styringsrenter · siste publiserte nivåer</small></span><strong className="numeric">{stale||spread==null?"–":delta(spread)}</strong></div>
         <div><span>Norsk rentekalender</span><a href="https://www.norges-bank.no/aktuelt/kalender/" target="_blank" rel="noreferrer">Norges Bank</a></div>
-        <div><span>Brent spot · USD/fat</span><a href="https://www.eia.gov/dnav/pet/hist/rbrteD.htm" target="_blank" rel="noreferrer">EIA</a></div>
-        <p className="fxFootnote">Norsk rente og Brent er foreløpig kildelenker, ikke integrerte kursserier. Ingen beregnet rentedifferanse før begge rentenivåer kan verifiseres. Renter og råvarer kan påvirke valutaene, men viser ikke kausalitet alene.</p>
+        <div><span><a href="https://fred.stlouisfed.org/series/DCOILBRENTEU" target="_blank" rel="noreferrer">Brent spot · EIA via FRED</a> · {dateLabel(brent?.date)}{sourceStatus(brent)}<br/><small>Endring 30d: {delta(brent?.change_30d_pct,"%")}</small></span><strong className="numeric">{brent?.value==null?"–":`${fmt(brent.value)} USD/fat`}</strong></div>
+        <p className="fxFootnote">Rentedifferansen vises kun med gyldige, tilstrekkelig ferske rentenivåer. Brent er publisert dagspris, ikke sanntid eller futures. 30d sammenlignes med siste tilgjengelige observasjon på eller før 30 dager tilbake. Renter og råvarer viser ikke kausalitet alene.</p>
       </div>
     </div>
     <p className="fxFootnote">Brasil-data: eksisterende BCB/IBGE-snapshot. Focus er forventninger for oppgitt kalenderår, ikke gjeldende rente eller valutakurs. Kalenderdatoer er indikative dersom kilden er en estimert kalender.</p>
