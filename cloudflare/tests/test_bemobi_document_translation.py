@@ -874,3 +874,44 @@ class TranslationQueueWarningPolicyTest(unittest.IsolatedAsyncioTestCase):
         queue = await translation_queue_health(self)
         self.assertEqual(queue["overdue"], 4)
         self.assertEqual(queue["historical_pending"], 0)
+
+
+class PublishedPdfIntegrityTest(unittest.IsolatedAsyncioTestCase):
+    async def test_archived_pdf_must_be_valid_and_identical_on_readback(self):
+        from bemobi_document_translation import archive_verified_translation, NumericOccurrenceError
+        class Bucket:
+            raw = None
+            corrupt = False
+            async def put(self, key, raw, **kwargs):
+                self.raw = raw
+            async def get(self, key):
+                data = b"corrupt" if self.corrupt else self.raw
+                async def body():
+                    return data
+                return SimpleNamespace(size=len(data), arrayBuffer=body)
+        bucket = Bucket()
+        key = "translated/bemobi/" + "a"*64 + "/bemobi-norsk.pdf"
+        date = "2026-12-05"
+        original = "Receita 100 200"
+        invalid = render_norwegian_pdf("Rapport", date, "Inntekter 100 100 200")
+        with self.assertRaises(NumericOccurrenceError):
+            await archive_verified_translation(bucket, key, original, date, invalid)
+        self.assertIsNone(bucket.raw)
+        good = render_norwegian_pdf("Rapport", date, "Inntekter 100 200")
+        await archive_verified_translation(bucket, key, original, date, good)
+        self.assertEqual(bucket.raw, good)
+        bucket.corrupt = True
+        with self.assertRaisesRegex(ValueError, "Arkivert PDF"):
+            await archive_verified_translation(bucket, key, original, date, good)
+
+    async def test_verified_mirror_precedes_unstable_upstream_transport(self):
+        from bemobi_document_translation import _download_original
+        from unittest.mock import AsyncMock
+        url = "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&Tela=ext&descTipo=IPE&numProtocolo=12&numSequencia=34&numVersao=2"
+        fetcher = AsyncMock(side_effect=AssertionError("Upstream must not be used"))
+        with patch("bemobi_translation_mirror.read_translation_mirror",
+                   new=AsyncMock(return_value=b"%PDF verified")) as mirror:
+            raw = await _download_original(url, object(), fetcher, delivery="2026-12-05")
+        self.assertEqual(raw, b"%PDF verified")
+        mirror.assert_awaited_once()
+        fetcher.assert_not_awaited()
