@@ -40,3 +40,10 @@ class FxMacroSourcesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["brent"]["fallback"])
         self.assertEqual(result["brent"]["value"], 80)
         self.assertIsNone(result["nok_policy_rate"]["value"])
+
+    async def test_failure_is_structured_without_raw_response(self):
+        target = date(2026, 12, 6)
+        with patch("fx_macro_sources.fetch_metric", AsyncMock(side_effect=ValueError("private upstream response"))):
+            result = await collect_fx_macro(as_of=target)
+        self.assertEqual(result["brent"]["error_kind"], "invalid_series")
+        self.assertNotIn("private upstream response", str(result))
