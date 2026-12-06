@@ -773,6 +773,19 @@ def verified_duplicate_pdf(original: str, payload: bytes, published_at: str) -> 
                 and numeric_occurrences_match(original, body))
 
 
+async def archive_verified_translation(bucket, key: str, original: str,
+                                       published_at: str, pdf: bytes) -> None:
+    """Do not publish READY until the actual R2 PDF passes integrity checks."""
+    from bemobi_cvm_mirror import _read
+
+    if not is_safe_translated_key(key) or not verified_duplicate_pdf(original, pdf, published_at):
+        raise NumericOccurrenceError("Generert PDF består ikke sluttkontrollen")
+    await bucket.put(key, pdf, http_metadata={"contentType": "application/pdf"})
+    readback = await _read(bucket, key, MAX_PDF_BYTES)
+    if readback != pdf:
+        raise ValueError("Arkivert PDF avviker fra verifisert PDF")
+
+
 _TRANSLATE_INSTRUCTION = """Oversett hele dokumentdelen fra portugisisk eller engelsk til norsk bokmål. Bevar overskrifter, avsnitt, nummerering og tabellstruktur. Ikke endre, utelat eller tolke tall, valuta, prosenter, datoer, selskapsnavn, personnavn eller registreringsnumre. Bruk konsekvent: juros sobre capital próprio = renter på egenkapital (JCP), programa de recompra de ações = tilbakekjøpsprogram for aksjer, fato relevante = vesentlig melding, assembleia geral = generalforsamling, conselho de administração = styret. Returner bare oversettelsen."""
 _SUMMARY_INSTRUCTION = """Skriv på norsk bokmål en faktabasert investorsammendrag på 2–5 korte setninger, innledet med «Kort fortalt:». Ta bare med hendelser, beløp, datoer og Otello-effekt som dokumentet gir dekning for. Skill tydelig mellom fakta, beregning og tolkning. Ikke klassifiser vesentlighet og ikke finn på tall. Returner nøyaktig ett JSON-objekt med strengfeltene title og summary. Ingen Markdown, kodegjerder eller forklaring utenfor objektet. Escape anførselstegn og linjeskift som gyldig JSON."""
 
@@ -934,6 +947,21 @@ async def _download_original(url: str, bucket: Any, downloader: Any,
         attempt["result"] = "ok"
         return payload
 
+    # A verified mirror fixes the exact source bytes across ordinary attempts.
+    # Otherwise upstream PDF transport changes can invalidate durable checkpoints.
+    identity = filing_identity(url)
+    if identity and bucket is not None:
+        from bemobi_translation_mirror import read_translation_mirror
+        attempt = {"route": "queue_r2", "result": "error"}
+        if trace is not None:
+            trace["downloads"].append(attempt)
+        try:
+            payload = await read_translation_mirror(bucket, url, delivery=delivery)
+            attempt["result"] = "ok"
+            return payload
+        except Exception:
+            pass
+
     original_error = None
     for index, candidate in enumerate([url, *_official_document_fallbacks(url)]):
         attempt = {"route": "original" if index == 0 else "official_alternative", "result": "error"}
@@ -972,16 +1000,6 @@ async def _download_original(url: str, bucket: Any, downloader: Any,
                     return payload
                 except Exception:
                     pass
-        from bemobi_translation_mirror import read_translation_mirror
-        attempt = {"route": "queue_r2", "result": "error"}
-        if trace is not None:
-            trace["downloads"].append(attempt)
-        try:
-            payload = await read_translation_mirror(bucket, url, delivery=delivery)
-            attempt["result"] = "ok"
-            return payload
-        except Exception:
-            pass
     raise original_error
 
 
@@ -1302,7 +1320,10 @@ async def process_pending_translations(
             pdf = render_norwegian_pdf(
                 title, str(row.get("published_at") or ""), full_translation
             )
-            await bucket.put(key, pdf, http_metadata={"contentType": "application/pdf"})
+            await archive_verified_translation(
+                bucket, key, text, str(row.get("published_at") or ""), pdf
+            )
+            trace["pdf_readback"] = "verified"
             stage = "database_write"
             await repository.run(
                 """UPDATE source_documents SET content_sha256=?, original_language=?,

@@ -153,12 +153,14 @@ def test_ready_repair_cas_is_bounded_and_excludes_unverified_source_ids():
     from bemobi_translation_recovery import requeue_one_verified_ready
     async def scenario():
         repo = Repository()
-        for doc in (7538,7537,5282,1475,292):
+        for doc in (7538,7537,5282,1475,292,999):
             repo.add(doc, status="READY", attempts=1, error=None)
             repo.db.execute("UPDATE source_documents SET summary_status='READY', translated_pdf_key=? WHERE id=?",
                             ("translated/bemobi/"+"c"*64+"/bemobi-norsk.pdf",doc))
         provider = WorkersAIProvider(None,DEFAULT_WORKERS_AI_MODEL)
-        with patch("bemobi_translation_recovery.verified_ready_discrepancy",new=AsyncMock(return_value="c"*64)):
+        async def verify(_bucket, row):
+            return "c"*64 if row["id"] in (7538,7537,5282) else None
+        with patch("bemobi_translation_recovery.verified_ready_discrepancy",new=AsyncMock(side_effect=verify)):
             first=await requeue_one_verified_ready(repo,None,provider)
             assert first=={"status":"requeued","document_id":7538,"kind":"ready_repair"}
             assert await requeue_one_verified_ready(repo,None,provider) is None
@@ -168,7 +170,7 @@ def test_ready_repair_cas_is_bounded_and_excludes_unverified_source_ids():
             repo.db.execute("UPDATE source_documents SET translation_status='READY',summary_status='READY',"
                             "translation_processed_at='2026-12-05T00:00:00Z' WHERE id=7538")
             assert (await requeue_one_verified_ready(repo,None,provider))["document_id"]==7537
-        assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE id IN (1475,292) AND translation_status='READY'").fetchone()[0]==2
+        assert repo.db.execute("SELECT COUNT(*) FROM source_documents WHERE id IN (1475,292,999) AND translation_status='READY'").fetchone()[0]==3
     asyncio.run(scenario())
 
 
@@ -194,4 +196,39 @@ def test_ready_repair_rechecks_actual_pdf_extras_and_exact_digest():
             read.return_value=b"not PDF"
             assert await verified_ready_discrepancy(None,row) is None
             assert await verified_ready_discrepancy(None,{**row,"translated_pdf_key":"different"}) is None
+    asyncio.run(scenario())
+
+
+def test_transport_variant_requires_exact_source_bound_old_checkpoint():
+    import hashlib
+    from bemobi_translation_recovery import verified_ready_discrepancy
+    from bemobi_document_translation import render_norwegian_pdf, _checkpoint_identity, _checkpoint_key
+    async def scenario():
+        raw=b"verified current mirror"
+        digest=hashlib.sha256(raw).hexdigest()
+        old="a"*64
+        date="2026-12-05"
+        source="A companhia informa aos acionistas. "*4+"Receita 100 200"
+        translated="Inntekter 100 100 200"
+        row={"id":1475,"source_code":"CVM",
+             "url":"https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&Tela=ext&descTipo=IPE&numProtocolo=12&numSequencia=34&numVersao=2",
+             "published_at":date,"content_sha256":old,
+             "translated_pdf_key":f"translated/bemobi/{old}/bemobi-norsk.pdf"}
+        identity=_checkpoint_identity(old,source,DEFAULT_WORKERS_AI_MODEL)
+        record={"identity":identity,"translation":translated,
+                "translation_sha256":hashlib.sha256(translated.encode()).hexdigest()}
+        pdf=render_norwegian_pdf("Rapport",date,translated)
+        async def read(_bucket,key,_maximum):
+            if key==row["translated_pdf_key"]:
+                return pdf
+            assert key==_checkpoint_key(identity)
+            return json.dumps(record).encode()
+        with patch("bemobi_translation_recovery.read_translation_mirror",new=AsyncMock(return_value=raw)), patch("bemobi_translation_recovery.extract_pdf_text",return_value=source), patch("bemobi_cvm_mirror._read",new=AsyncMock(side_effect=read)):
+            assert await verified_ready_discrepancy(None,row)==digest
+            assert await verified_ready_discrepancy(None,{**row,"id":999}) is None
+            record["translation_sha256"]="b"*64
+            assert await verified_ready_discrepancy(None,row) is None
+            record["translation_sha256"]=hashlib.sha256(translated.encode()).hexdigest()
+            record["identity"]={**identity,"source_text_sha256":"b"*64}
+            assert await verified_ready_discrepancy(None,row) is None
     asyncio.run(scenario())
