@@ -944,3 +944,14 @@
 .brazilFiscalValue { font-size:1.55rem; }
 .brazilFiscalMetric a { font-size:.75rem; }
 @media(max-width:760px){ .brazilFiscalGrid { grid-template-columns:1fr; } }
+
+.brazilParliamentCard { min-width:0; }
+.brazilParliamentFilter { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:.85rem; }
+.brazilParliamentFilter select { max-width:100%; }
+.brazilParliamentList { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:10px; margin:10px 0; }
+.brazilParliamentList article { min-width:0; border:1px solid var(--ot-border-strong); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
+.brazilParliamentList p { font-size:.85rem; margin:0; }
+.brazilParliamentMeta { display:flex; gap:6px 10px; flex-wrap:wrap; font-size:.75rem; }
+.brazilParliamentVotes { margin:10px 0; }
+.brazilParliamentVotes div { padding:5px 0; font-size:.8rem; overflow-wrap:anywhere; }
+@media(max-width:760px){ .brazilParliamentList { grid-template-columns:1fr; } }
