@@ -617,6 +617,54 @@ function BrazilMarketCard() {
   );
 }
 
+type FiscalMetric = {
+  sgs: number;
+  date: string;
+  value: number;
+  change_12m_pp: number;
+  reference_date_12m: string;
+  series: SeriesPoint[];
+  source_url: string;
+  stale: boolean;
+};
+type FiscalPayload = {
+  ready: boolean;
+  fetched_at?: string;
+  channel?: string;
+  metrics?: Record<string, FiscalMetric>;
+};
+
+function BrazilFiscalCard() {
+  const {data, refreshFailed} = usePollingResource<FiscalPayload>("/api/brazil/fiscal", REFRESH_MS);
+  const metrics = [
+    {key: "gross_debt", label: "Offentlig bruttogjeld", detail: "Bruttogjeld i offentlig forvaltning / BNP"},
+    {key: "primary_financing_need", label: "Primært finansieringsbehov", detail: "Konsolidert offentlig sektor, siste 12 måneder / BNP"},
+  ];
+  return <section className="card brazilFiscalCard">
+    <div className="sectionHeading compactHeading"><div><span className="label">FINANSPOLITIKK</span><h2>Offentlig gjeld og primærbalanse</h2></div></div>
+    {!data?.ready ? <p className="brazilDataDate">{data || refreshFailed ? "Finanspolitiske data er foreløpig utilgjengelige." : "Henter mellomlagrede finanspolitiske data…"}</p> :
+      <div className="brazilFiscalGrid">
+        {metrics.map(({key,label,detail}) => {
+          const metric = data.metrics?.[key];
+          const month = metric ? new Date(metric.date + "T12:00:00Z").toLocaleDateString("nb-NO", {month:"long",year:"numeric",timeZone:"UTC"}) : null;
+          return <article key={key} className="brazilFiscalMetric">
+            <span className="label">{label}</span>
+            <strong className="numeric brazilFiscalValue">{number(metric?.value)} %</strong>
+            <small>{detail}</small>
+            {metric && <>
+              <span className="brazilDataDate">{month} · {metric.stale || refreshFailed ? "Sist tilgjengelige data" : "Siste observasjon"}</span>
+              <span className="numeric">12 mnd: {signed(metric.change_12m_pp)} pp</span>
+              {key === "primary_financing_need" && <small>{metric.value > 0 ? "Primærunderskudd" : metric.value < 0 ? "Primæroverskudd" : "Primærbalanse"}</small>}
+              <Sparkline points={metric.series} />
+              <a href={metric.source_url} target="_blank" rel="noreferrer">BCB / SGS {metric.sgs}</a>
+            </>}
+          </article>;
+        })}
+      </div>}
+    <p className="brazilDataDate">Offisielle BCB-data innhentet via GitHub Actions og lagret separat. Månedlige observasjoner, ikke sanntid. Positivt primært finansieringsbehov betyr underskudd; negativt betyr overskudd. Gjeld og finansieringsbehov har forskjellig sektordekning.</p>
+  </section>;
+}
+
 export default function BrazilPage() {
   const { data, refreshFailed, lastUpdatedAt } = usePollingResource<BrazilPayload>(
     "/api/brazil/dashboard",
@@ -755,6 +803,7 @@ export default function BrazilPage() {
       </section>
 
       <BrazilMarketCard />
+      <BrazilFiscalCard />
       <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
 
       <section className="card brazilChangeCard">

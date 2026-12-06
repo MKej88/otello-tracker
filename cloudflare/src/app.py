@@ -46,6 +46,7 @@ CACHE_POLICIES = {
     "/api/bemobi/consensus": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/bemobi/source-status": ("public, max-age=30", "public, max-age=120, stale-while-revalidate=300"),
     "/api/overview/events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=1800"),
+    "/api/brazil/fiscal": ("public, max-age=300", "public, max-age=900"),
     "/api/brazil/market": ("public, max-age=60", "public, max-age=300"),
     "/api/brazil/dashboard": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/news-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
@@ -518,6 +519,15 @@ async def get_brazil_dashboard(
         return payload
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid as_of_date") from exc
+
+
+@app.get("/api/brazil/fiscal")
+async def get_brazil_fiscal(request: Request) -> dict:
+    from brazil_fiscal import fiscal_summary
+    try:
+        return await fiscal_summary(_repository(request))
+    except Exception:
+        return {"ready": False, "reason": "fiscal_data_unavailable"}
 
 
 @app.get("/api/brazil/market")

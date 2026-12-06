@@ -937,3 +937,10 @@
 .brazilMarketRelative { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: .8rem; }
 .brazilMarketRelative strong { margin-left: 6px; }
 @media (max-width: 420px) { .brazilMarketRow { grid-template-columns: minmax(90px,1fr) minmax(24px,.7fr) minmax(58px,auto); gap: 5px; } }
+
+.brazilFiscalCard { min-width: 0; }
+.brazilFiscalGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.brazilFiscalMetric { min-width: 0; display:flex; flex-direction:column; gap:5px; border:1px solid var(--ot-border-strong); border-radius:8px; padding:12px; }
+.brazilFiscalValue { font-size:1.55rem; }
+.brazilFiscalMetric a { font-size:.75rem; }
+@media(max-width:760px){ .brazilFiscalGrid { grid-template-columns:1fr; } }
