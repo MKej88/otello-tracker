@@ -13,12 +13,19 @@ on:
       - .github/workflows/brazil-official-mirror.yml
       - tools/refresh_brazil_official_mirror.py
       - cloudflare/src/brazil_official_mirror.py
+      - cloudflare/src/brazil_fiscal.py
+      - tools/refresh_brazil_fiscal.py
+      - tools/probe_brazil_fiscal_sources.py
   pull_request:
     paths:
       - .github/workflows/brazil-official-mirror.yml
       - tools/refresh_brazil_official_mirror.py
       - cloudflare/src/brazil_official_mirror.py
+      - cloudflare/src/brazil_fiscal.py
+      - tools/refresh_brazil_fiscal.py
+      - tools/probe_brazil_fiscal_sources.py
       - backend/tests/test_brazil_official_mirror.py
+      - backend/tests/test_brazil_fiscal.py
 
 permissions:
   contents: read
@@ -40,7 +47,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-      - run: PYTHONPATH=cloudflare/src:tools python3 -m pytest -q backend/tests/test_brazil_official_mirror.py
+      - run: PYTHONPATH=cloudflare/src:tools python3 -m pytest -q backend/tests/test_brazil_official_mirror.py backend/tests/test_brazil_fiscal.py
 
   collect:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -72,3 +79,25 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 tools/refresh_brazil_official_mirror.py publish "$RUNNER_TEMP/brazil-bcb.json"
+
+  collect-fiscal:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    env:
+      PYTHONPATH: cloudflare/src:tools
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Fetch official fiscal series without credentials
+        run: python3 tools/refresh_brazil_fiscal.py collect "$RUNNER_TEMP/brazil-fiscal.json"
+      - name: Publish validated fiscal cache to one D1 state key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 tools/refresh_brazil_fiscal.py publish "$RUNNER_TEMP/brazil-fiscal.json"
