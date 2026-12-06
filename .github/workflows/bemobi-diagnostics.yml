@@ -15,6 +15,7 @@ on:
           - cvm-kilder
           - oppgjor-jcp
           - brasil-kilder
+          - brasil-marked
           - kildestatus
           - alle
   push:
@@ -44,6 +45,8 @@ on:
       - backend/tests/test_brazil_source_diagnostic.py
       - tools/probe_b3_index_history.py
       - backend/tests/test_b3_index_source_probe.py
+      - tools/diagnose_brazil_market.py
+      - backend/tests/test_brazil_market_diagnostic.py
 
 permissions:
   contents: read
@@ -61,6 +64,7 @@ jobs:
       brazil: ${{ steps.route.outputs.brazil }}
       source_status: ${{ steps.route.outputs.source_status }}
       b3: ${{ steps.route.outputs.b3 }}
+      market: ${{ steps.route.outputs.market }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -231,6 +235,22 @@ jobs:
         if: always() && !cancelled()
         run: python3 tools/diagnose_brazil_sources.py upstream
 
+
+  diagnose-brazil-market:
+    needs: select
+    if: needs.select.outputs.market == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read-only production market acceptance
+        if: github.event_name == 'pull_request'
+        run: python3 tools/diagnose_brazil_market.py
+      - name: Require complete production market data
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 tools/diagnose_brazil_market.py --require-ready
 
   probe-b3:
     needs: select
