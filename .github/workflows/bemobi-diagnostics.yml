@@ -42,6 +42,8 @@ on:
       - backend/tests/test_select_bemobi_diagnostics.py
       - backend/tests/test_bemobi_jcp_settlement.py
       - backend/tests/test_brazil_source_diagnostic.py
+      - tools/probe_b3_index_history.py
+      - backend/tests/test_b3_index_source_probe.py
 
 permissions:
   contents: read
@@ -58,6 +60,7 @@ jobs:
       jcp: ${{ steps.route.outputs.jcp }}
       brazil: ${{ steps.route.outputs.brazil }}
       source_status: ${{ steps.route.outputs.source_status }}
+      b3: ${{ steps.route.outputs.b3 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -228,6 +231,18 @@ jobs:
         if: always() && !cancelled()
         run: python3 tools/diagnose_brazil_sources.py upstream
 
+
+  probe-b3:
+    needs: select
+    if: needs.select.outputs.b3 == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate official B3 index availability without credentials
+        run: python3 tools/probe_b3_index_history.py
 
   diagnose-source-status:
     needs: select
