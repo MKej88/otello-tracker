@@ -466,6 +466,7 @@ async def bemobi_dashboard(repository) -> dict[str, Any]:
         "source_code": result_source_code,
         "source_url": result_url,
         "source_title": result_source_title,
+        **({"organic_fx_source_url": latest_result_fact.get("_source_url")} if curated_result.get("organic_fx") else {}),
     }
     distribution = _distribution_payload(distribution_row, shares)
     valuation = _valuation_payload(bmob3_price, ownership_fact, ttm_quarters, ev_anchor)

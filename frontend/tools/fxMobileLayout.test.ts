@@ -40,14 +40,13 @@ test("tablet FX layout confines the wide sensitivity table to its scroll contain
 });
 
 
-test("operational FX uses documented Q3 organic growth and preserves Q2 comparison", () => {
-  assert.match(page, /<h2>3Q26: 15 % → 17 %<\/h2>/);
-  assert.match(page, /Organisk omsetningsvekst \(ekskl\. Paytime\)/);
-  assert.match(page, /2 prosentpoeng, ned fra 5 prosentpoeng i 2Q26/);
-  assert.match(page, /Bemobis resultatrapport 3Q26, 12\.11\.2026, side 1/);
-  assert.match(page, /d6585680-2620-41e0-af83-4d8f5c093765/);
-  assert.match(page, /separat fra NOK-omregningen av Otellos Bemobi-post/);
-  assert.doesNotMatch(page, /<h2>2Q26: 15 % → 20 %<\/h2>/);
+test("operational FX uses current report rather than a hard-coded quarter", () => {
+  const card = readFileSync(new URL("../src/BemobiOperationalFxCard.tsx", import.meta.url), "utf8");
+  assert.match(page, /<BemobiOperationalFxCard \/>/);
+  assert.match(card, /result\.period==="3Q26"/);
+  assert.match(card, /d6585680-2620-41e0-af83-4d8f5c093765/);
+  assert.match(card, /Tidligere kvartalstall overføres ikke/);
+  assert.match(card, /OFFICIAL_RESULT_EXPLICIT_PAIR/);
 });
 
 test("FX investor layout contains chart modes, calculator, and historical price distribution", () => {
