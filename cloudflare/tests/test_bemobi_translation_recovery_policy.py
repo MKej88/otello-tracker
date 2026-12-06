@@ -232,3 +232,53 @@ def test_transport_variant_requires_exact_source_bound_old_checkpoint():
             record["identity"]={**identity,"source_text_sha256":"b"*64}
             assert await verified_ready_discrepancy(None,row) is None
     asyncio.run(scenario())
+
+
+def test_unicode_292_retry_exact_incident_once_and_busy_guard():
+    from bemobi_translation_recovery import requeue_unicode_292
+    async def scenario():
+        repo = Repository()
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        for doc in (292, 1475):
+            repo.add(doc, policy="numeric-recovery-v2", error=error,
+                     processed="2026-12-06T13:31:58.353Z")
+            repo.db.execute("UPDATE source_documents SET published_at='2026-08-12' WHERE id=?", (doc,))
+        repo.add(297, status="PENDING", attempts=2)
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        with patch("bemobi_translation_recovery.unicode_292_source_digest", new=AsyncMock(return_value="c"*64)) as verify:
+            assert await requeue_unicode_292(repo, None, provider, now=now) is None
+            assert verify.await_count == 0
+            repo.db.execute("UPDATE source_documents SET translation_status='READY' WHERE id=297")
+            assert await requeue_unicode_292(repo, None, provider, now=now) == {
+                "status": "requeued", "document_id": 292, "kind": "unicode_retry_1181"}
+            row = repo.db.execute("SELECT * FROM source_documents WHERE id=292").fetchone()
+            assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+            marker = json.loads(row["metadata_json"])["translation_unicode_retry_1181"]
+            assert marker["verified_pdf_sha256"] == "c"*64
+            assert marker["previous_processed_at"] == "2026-12-06T13:31:58.353Z"
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                            "translation_processed_at='2026-12-06T13:31:58.353Z',translation_error=? WHERE id=292", (error,))
+            assert await requeue_unicode_292(repo, None, provider, now=now) is None
+            assert verify.await_count == 1
+            assert repo.db.execute("SELECT translation_attempts FROM source_documents WHERE id=1475").fetchone()[0] == 3
+    asyncio.run(scenario())
+
+
+def test_unicode_292_retry_rejects_changed_failure_or_unverified_original():
+    from bemobi_translation_recovery import requeue_unicode_292
+    async def scenario():
+        repo = Repository()
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        repo.add(292, policy="numeric-recovery-v2", error=error, processed="2026-12-06T13:31:58.353Z")
+        repo.db.execute("UPDATE source_documents SET published_at='2026-08-12' WHERE id=292")
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 6, tzinfo=timezone.utc)
+        with patch("bemobi_translation_recovery.unicode_292_source_digest", new=AsyncMock(return_value=None)) as verify:
+            assert await requeue_unicode_292(repo, None, provider, now=now) is None
+            assert verify.await_count == 1
+            repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-06T13:31:59.000Z' WHERE id=292")
+            assert await requeue_unicode_292(repo, None, provider, now=now) is None
+            assert verify.await_count == 1
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=292").fetchone()[0] == "FAILED"
+    asyncio.run(scenario())
