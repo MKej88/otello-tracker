@@ -119,6 +119,21 @@ class TranslationUtilitiesTest(unittest.TestCase):
         self.assertIn("UOFFISIELL NORSK OVERSETTELSE", extracted)
         self.assertIn("autoritative kilden", extracted)
 
+    def test_duplicate_pdf_checks_body_not_generated_header(self):
+        from bemobi_document_translation import verified_duplicate_pdf
+
+        original = "Receita 100 100 200"
+        date = "2026-11-12"
+        good = render_norwegian_pdf("Rapport 2026", date, "Inntekter 100 100 200")
+        extra = render_norwegian_pdf("Rapport 2026", date, "Inntekter 100 100 100 200")
+        missing = render_norwegian_pdf("Rapport 2026", date, "Inntekter 100 200")
+        self.assertTrue(verified_duplicate_pdf(original, good, date))
+        self.assertFalse(verified_duplicate_pdf(original, extra, date))
+        self.assertFalse(verified_duplicate_pdf(original, missing, date))
+        self.assertFalse(verified_duplicate_pdf(original, good, "2026-11-13"))
+        self.assertFalse(verified_duplicate_pdf(original, b"not PDF", date))
+        self.assertFalse(verified_duplicate_pdf("", good, date))
+
     def test_only_content_addressed_translation_keys_are_allowed(self) -> None:
         digest = "a" * 64
         self.assertTrue(

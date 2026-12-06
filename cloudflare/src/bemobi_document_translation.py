@@ -747,6 +747,25 @@ def render_norwegian_pdf(title: str, published_at: str, body: str) -> bytes:
     return bytes(result)
 
 
+def verified_duplicate_pdf(original: str, payload: bytes, published_at: str) -> bool:
+    """Reject legacy READY artifacts whose body does not preserve source numbers."""
+    try:
+        reader = PdfReader(io.BytesIO(payload), strict=True)
+        if reader.is_encrypted or not reader.pages:
+            return False
+        text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
+        header, marker, body = text.partition("autoritative kilden.")
+        if (not marker or "UOFFISIELL NORSK OVERSETTELSE" not in header
+                or "Bemobi Mobile Tech S.A." not in header
+                or not published_at[:10] or published_at[:10] not in header
+                or not original.strip() or not body.strip()):
+            return False
+        return (not validate_preserved_values(original, body)
+                and numeric_occurrences_match(original, body))
+    except Exception:
+        return False
+
+
 _TRANSLATE_INSTRUCTION = """Oversett hele dokumentdelen fra portugisisk eller engelsk til norsk bokmål. Bevar overskrifter, avsnitt, nummerering og tabellstruktur. Ikke endre, utelat eller tolke tall, valuta, prosenter, datoer, selskapsnavn, personnavn eller registreringsnumre. Bruk konsekvent: juros sobre capital próprio = renter på egenkapital (JCP), programa de recompra de ações = tilbakekjøpsprogram for aksjer, fato relevante = vesentlig melding, assembleia geral = generalforsamling, conselho de administração = styret. Returner bare oversettelsen."""
 _SUMMARY_INSTRUCTION = """Skriv på norsk bokmål en faktabasert investorsammendrag på 2–5 korte setninger, innledet med «Kort fortalt:». Ta bare med hendelser, beløp, datoer og Otello-effekt som dokumentet gir dekning for. Skill tydelig mellom fakta, beregning og tolkning. Ikke klassifiser vesentlighet og ikke finn på tall. Returner nøyaktig ett JSON-objekt med strengfeltene title og summary. Ingen Markdown, kodegjerder eller forklaring utenfor objektet. Escape anførselstegn og linjeskift som gyldig JSON."""
 
@@ -1167,9 +1186,14 @@ async def process_pending_translations(
                 try:
                     from bemobi_cvm_mirror import _read
                     existing_pdf = await _read(bucket, pdf_key, MAX_PDF_BYTES)
-                    reader = PdfReader(io.BytesIO(existing_pdf), strict=True)
-                    if reader.is_encrypted or not reader.pages or not str(duplicate.get("norwegian_summary") or "").strip():
+                    if (not str(duplicate.get("norwegian_summary") or "").strip()
+                            or not verified_duplicate_pdf(
+                                extract_pdf_text(payload), existing_pdf,
+                                str(row.get("published_at") or ""))):
                         duplicate = None
+                        trace["duplicate_pdf_validation"] = "rejected"
+                    else:
+                        trace["duplicate_pdf_validation"] = "verified"
                 except Exception:
                     duplicate = None
             if duplicate:
