@@ -9,6 +9,6 @@ test("macro reuses Brazil snapshot and does not invent Norwegian rates",()=>{
   assert.match(source,/rate_spread_pp/);
   assert.match(source,/DCOILBRENTEU/);
   assert.match(source,/sourceStatus/);
-  assert.match(source,/stale\|\|spread==null/);
+  assert.match(source,/refreshFailed\|\|spread==null/);
   assert.match(source,/data.*calendar/);
 });

@@ -72,34 +72,83 @@ async def build_dashboard(repository: Any, *, as_of_date: str | None = None) -> 
         from .brazil_dashboard_v2 import brazil_dashboard
     except ImportError:
         from brazil_dashboard_v2 import brazil_dashboard
-    payload = await brazil_dashboard(repository, as_of_date=as_of_date)
-    # Only the scheduled current snapshot needs these optional FX inputs.
-    if as_of_date is not None or not payload.get("ready"):
+    if as_of_date is not None:
+        return await brazil_dashboard(repository, as_of_date=as_of_date)
+    # Persist optional data independently while the slower BCB request runs.
+    # A timeout, partial core result, or protected core snapshot must not hide it.
+    awaitable = refresh_fx_macro_snapshot(repository)
+    payload, _ = await asyncio.gather(
+        brazil_dashboard(repository, as_of_date=as_of_date), awaitable,
+    )
+    return payload
+
+
+async def refresh_fx_macro_snapshot(repository: Any) -> dict:
+    try:
+        from .fx_macro_sources import collect_fx_macro, STATE_KEY as FX_MACRO_STATE_KEY
+    except ImportError:
+        from fx_macro_sources import collect_fx_macro, STATE_KEY as FX_MACRO_STATE_KEY
+    now = datetime.now(UTC)
+    previous = {}
+    try:
+        row = await repository.first("SELECT value FROM runtime_state WHERE key = ?", (FX_MACRO_STATE_KEY,))
+        cached = json.loads(row["value"]) if row else {}
+        previous = cached.get("metrics", {}) if isinstance(cached, dict) else {}
+    except Exception:
+        pass
+    try:
+        metrics = await collect_fx_macro(as_of=now.date(), previous=previous)
+        stored = {"generated_at": now.isoformat(), "metrics": metrics}
+        await repository.run(
+            """INSERT INTO runtime_state(key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+            WHERE julianday(excluded.updated_at) >= julianday(runtime_state.updated_at)""",
+            (FX_MACRO_STATE_KEY, json.dumps(stored, ensure_ascii=False, separators=(",", ":")), stored["generated_at"]),
+        )
+        return stored
+    except Exception as exc:
+        # Do not fail the core macro job; expose a fixed diagnostic, never raw upstream content.
+        print("Optional FX macro snapshot failed:", type(exc).__name__)
+        return {}
+
+
+def attach_fx_macro(payload: dict, raw: str | None, *, now: datetime) -> dict:
+    """Compose independent optional data with the actual served Selic observation."""
+    from datetime import date
+    try:
+        from .fx_macro_sources import rate_spread, MAX_OBSERVATION_AGE
+    except ImportError:
+        from fx_macro_sources import rate_spread, MAX_OBSERVATION_AGE
+    if not raw:
         return payload
     try:
-        from datetime import date
-        try:
-            from .fx_macro_sources import collect_fx_macro, rate_spread
-        except ImportError:
-            from fx_macro_sources import collect_fx_macro, rate_spread
-        target = date.fromisoformat(payload["as_of_date"])
-        previous = {}
-        try:
-            cached = await load_snapshot(repository, allow_stale=True)
-            previous = (cached or {}).get("fx_macro") or {}
-        except Exception:
-            pass
-        optional = await collect_fx_macro(as_of=target, previous=previous)
-        selic = (payload.get("metrics") or {}).get("selic")
+        saved = json.loads(raw)
+        stamp = datetime.fromisoformat(saved["generated_at"].replace("Z", "+00:00"))
+        if not 0 <= (now - stamp).total_seconds() <= MAX_STALE_AGE_SECONDS:
+            return payload
+        metrics = {}
+        for key in ("nok_policy_rate", "brent"):
+            item = saved["metrics"].get(key)
+            if not isinstance(item, dict):
+                continue
+            item = dict(item)
+            if item.get("value") is not None:
+                age = (now.date() - date.fromisoformat(item["date"])).days
+                if not 0 <= age <= 30:
+                    item = {**item, "value": None, "stale": True, "status": "stale"}
+                elif age > MAX_OBSERVATION_AGE:
+                    item["stale"] = True
+            metrics[key] = item
         status = (payload.get("source_status") or {}).get("selic") or {}
-        optional["rate_spread_pp"] = (
-            None if status.get("fallback") else rate_spread(selic, optional.get("nok_policy_rate"), as_of=target)
+        # The existing BCB official mirror is also source-verified. Do not
+        # reject that series solely because direct Worker transport was denied.
+        fallback_unverified = status.get("fallback") and status.get("fallback_source") != "BCB_GITHUB_MIRROR"
+        metrics["rate_spread_pp"] = None if fallback_unverified else rate_spread(
+            (payload.get("metrics") or {}).get("selic"), metrics.get("nok_policy_rate"), as_of=now.date()
         )
-        payload["fx_macro"] = optional
-    except Exception:
-        # Optional sources never change the core Brazil snapshot readiness.
-        pass
-    return payload
+        return {**payload, "fx_macro": metrics, "fx_macro_generated_at": saved["generated_at"]}
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return payload
 
 
 async def load_snapshot(
@@ -109,7 +158,10 @@ async def load_snapshot(
     query_started = perf_counter()
     try:
         row = await repository.first(
-            "SELECT value FROM runtime_state WHERE key = ?", (STATE_KEY,)
+            """SELECT core.value, macro.value AS fx_macro_value
+               FROM runtime_state AS core
+               LEFT JOIN runtime_state AS macro ON macro.key = 'fx_macro_snapshot_v1'
+               WHERE core.key = ?""", (STATE_KEY,)
         )
     finally:
         if diagnostics is not None:
@@ -136,8 +188,8 @@ async def load_snapshot(
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
     if age > max_age:
-        return {**payload, "snapshot_stale": True}
-    return payload
+        payload = {**payload, "snapshot_stale": True}
+    return attach_fx_macro(payload, row.get("fx_macro_value"), now=now or datetime.now(UTC))
 
 
 async def save_snapshot(repository: Any, payload: dict) -> None:

@@ -19,6 +19,7 @@ SOURCES = {
 }
 MAX_OBSERVATION_AGE = 7
 MAX_BYTES = 128 * 1024
+STATE_KEY = "fx_macro_snapshot_v1"
 
 
 def parse_series(text: str, *, key: str, as_of: date) -> list[tuple[date, float]]:
@@ -74,30 +75,48 @@ def metric(rows: list[tuple[date, float]], *, key: str, as_of: date) -> dict[str
     }
 
 
+class SourceHttpError(RuntimeError):
+    def __init__(self, status):
+        self.status = int(status) if isinstance(status, (int, float)) else None
+        super().__init__("HTTP error")
+
+
 async def fetch_metric(key: str, *, as_of: date, fetcher=None) -> dict[str, Any]:
     start = (as_of - timedelta(days=65)).isoformat()
     end = as_of.isoformat()
     if key == "nok_policy_rate":
-        url = f"https://data.norges-bank.no/api/data/IR/B.KPRA.SD.R?format=csv&startPeriod={start}&endPeriod={end}"
+        url = f"https://data.norges-bank.no/api/data/IR/B.KPRA.SD.R?format=sdmx-csv&startPeriod={start}&endPeriod={end}"
     else:
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd={start}&coed={end}"
     if fetcher is None:
         from workers import fetch as fetcher
     response = await fetcher(url, headers={"Accept": "text/csv,*/*;q=0.5"})
     if not getattr(response, "ok", False):
-        raise RuntimeError(f"HTTP {getattr(response, 'status', 'unknown')}")
+        raise SourceHttpError(getattr(response, "status", None))
     text = await read_response_text(response, max_bytes=MAX_BYTES, label=key)
     return metric(parse_series(text, key=key, as_of=as_of), key=key, as_of=as_of)
 
 
 async def collect_fx_macro(*, as_of: date, previous: dict | None = None, fetcher=None) -> dict:
     async def collect(key):
+        failure = {}
         try:
             fresh = await asyncio.wait_for(fetch_metric(key, as_of=as_of, fetcher=fetcher), timeout=8)
             if not fresh["stale"]:
-                return key, fresh
+                return key, {**fresh, "status": "ok"}
+            failure = {"status": "stale", "error_kind": "old_observation"}
+        except TimeoutError:
+            fresh = None
+            failure = {"status": "error", "error_kind": "timeout"}
+        except SourceHttpError as exc:
+            fresh = None
+            failure = {"status": "error", "error_kind": "http_error", "http_status": exc.status}
+        except ValueError:
+            fresh = None
+            failure = {"status": "error", "error_kind": "invalid_series"}
         except Exception:
             fresh = None
+            failure = {"status": "error", "error_kind": "fetch_failed"}
         old = (previous or {}).get(key)
         # Never substitute a cached price without explicitly identifying it.
         if isinstance(old, dict):
@@ -106,11 +125,11 @@ async def collect_fx_macro(*, as_of: date, previous: dict | None = None, fetcher
                 value = old["value"]
                 if 0 <= age <= 30 and isinstance(value, (int, float)) and math.isfinite(value):
                     if fresh is None or old["date"] > fresh["date"]:
-                        return key, {**old, "fallback": True, "stale": age > MAX_OBSERVATION_AGE}
+                        return key, {**{k: v for k, v in old.items() if k not in {"status", "error_kind", "http_status"}}, **failure, "fallback": True, "stale": age > MAX_OBSERVATION_AGE}
             except (KeyError, ValueError, TypeError):
                 pass
-        return key, fresh or {"value": None, "stale": True, "fallback": False,
-                              "source": SOURCES[key][0], "source_url": SOURCES[key][1]}
+        return key, {**(fresh or {"value": None, "stale": True, "fallback": False,
+                                 "source": SOURCES[key][0], "source_url": SOURCES[key][1]}), **failure}
     return dict(await asyncio.gather(*(collect(key) for key in SOURCES)))
 
 

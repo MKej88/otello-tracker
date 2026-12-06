@@ -1,7 +1,7 @@
 import { usePollingResource } from "./usePollingResource";
 
 type Metric = {value?:number|null; change?:number|null; date?:string; source_url?:string};
-type MacroMetric = Metric & {stale?:boolean;fallback?:boolean;source?:string;change_30d?:number|null;change_30d_pct?:number|null;reference_date_30d?:string|null};
+type MacroMetric = Metric & {status?:string;error_kind?:string;http_status?:number|null;stale?:boolean;fallback?:boolean;source?:string;change_30d?:number|null;change_30d_pct?:number|null;reference_date_30d?:string|null};
 type Focus = {median?:number|null; survey_date?:string};
 type Trend = {change?:number|null; current_survey_date?:string; previous_survey_date?:string};
 type Payload = {
@@ -21,7 +21,13 @@ export default function FxMacroCard(){
   const selic=data?.metrics?.selic, ipca=data?.metrics?.ipca_12m;
   const nok=data?.fx_macro?.nok_policy_rate, brent=data?.fx_macro?.brent;
   const spread=data?.fx_macro?.rate_spread_pp;
-  const sourceStatus=(m?:MacroMetric)=>m?.fallback?" · reserve":m?.stale?" · forsinket":"";
+  const sourceStatus=(m?:MacroMetric)=>{
+    if(!m)return " · avventer første oppdatering";
+    const reason=m.http_status!=null?`HTTP ${m.http_status}`:m.error_kind==="timeout"?"tidsavbrudd":m.error_kind==="invalid_series"?"ugyldig dataserie":m.error_kind==="fetch_failed"?"kilde utilgjengelig":m.error_kind==="old_observation"?"forsinket observasjon":"";
+    if(m.fallback)return ` · reserve${m.stale?" (forsinket)":""}${reason?` · ${reason}`:""}`;
+    if(m.value==null)return ` · ${reason||"mangler data"}`;
+    return m.stale?" · forsinket":"";
+  };
   const year=data?.focus?.focus_meta?.next_year;
   const fx=year!=null?data?.focus?.values?.usd_brl?.[String(year)]:undefined;
   const rate=year!=null?data?.focus?.values?.selic?.[String(year)]:undefined;
@@ -42,7 +48,7 @@ export default function FxMacroCard(){
       </div>
       <div className="fxPositionRows">
         <div><span><a href="https://www.norges-bank.no/tema/Statistikk/Styringsrente-daglig/" target="_blank" rel="noreferrer">Norges Banks styringsrente</a> · {dateLabel(nok?.date)}{sourceStatus(nok)}<br/><small>Endring 30d: {delta(nok?.change_30d)}</small></span><strong className="numeric">{nok?.value==null?"–":`${fmt(nok.value)} %`}</strong></div>
-        <div><span>Rentedifferanse · Selic minus norsk styringsrente<br/><small>Nominelle styringsrenter · siste publiserte nivåer</small></span><strong className="numeric">{stale||spread==null?"–":delta(spread)}</strong></div>
+        <div><span>Rentedifferanse · Selic minus norsk styringsrente<br/><small>Nominelle styringsrenter · siste publiserte nivåer</small></span><strong className="numeric">{refreshFailed||spread==null?"–":delta(spread)}</strong></div>
         <div><span>Norsk rentekalender</span><a href="https://www.norges-bank.no/aktuelt/kalender/" target="_blank" rel="noreferrer">Norges Bank</a></div>
         <div><span><a href="https://fred.stlouisfed.org/series/DCOILBRENTEU" target="_blank" rel="noreferrer">Brent spot · EIA via FRED</a> · {dateLabel(brent?.date)}{sourceStatus(brent)}<br/><small>Endring 30d: {delta(brent?.change_30d_pct,"%")}</small></span><strong className="numeric">{brent?.value==null?"–":`${fmt(brent.value)} USD/fat`}</strong></div>
         <p className="fxFootnote">Rentedifferansen vises kun med gyldige, tilstrekkelig ferske rentenivåer. Brent er publisert dagspris, ikke sanntid eller futures. 30d sammenlignes med siste tilgjengelige observasjon på eller før 30 dager tilbake. Renter og råvarer viser ikke kausalitet alene.</p>

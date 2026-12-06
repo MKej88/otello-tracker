@@ -225,3 +225,40 @@ class BrazilSnapshotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("d1_ms", diagnostics)
         self.assertNotIn("parse_ms", diagnostics)
         build.assert_not_awaited()
+
+
+class IndependentFxMacroTest(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_values_visible_with_protected_core_snapshot(self):
+        now = datetime(2026, 12, 6, 12, tzinfo=UTC)
+        core = {"ready": True, "generated_at": (now-timedelta(hours=2)).isoformat(),
+                "metrics": {"selic": {"date": "2026-12-05", "value": 13.75}},
+                "source_status": {"selic": {"fallback": True, "fallback_source": "BCB_GITHUB_MIRROR"}}}
+        optional = {"generated_at": now.isoformat(), "metrics": {
+            "nok_policy_rate": {"date": "2026-12-04", "value": 4.5},
+            "brent": {"date": "2026-12-03", "value": 80.0}}}
+        repository = AsyncMock()
+        repository.first.return_value = {"value": json.dumps(core), "fx_macro_value": json.dumps(optional)}
+        result = await snapshot.load_snapshot(repository, now=now, allow_stale=True)
+        self.assertEqual(result["fx_macro"]["rate_spread_pp"], 9.25)
+        self.assertEqual(result["fx_macro"]["brent"]["value"], 80)
+        self.assertEqual(result["generated_at"], core["generated_at"])
+        repository.first.assert_awaited_once()
+        repository.run.assert_not_awaited()
+
+    async def test_optional_refresh_writes_independent_key(self):
+        repository = AsyncMock()
+        repository.first.return_value = None
+        values = {"nok_policy_rate": {"value": 4.5}, "brent": {"value": 80}}
+        with patch("fx_macro_sources.collect_fx_macro", AsyncMock(return_value=values)):
+            result = await snapshot.refresh_fx_macro_snapshot(repository)
+        self.assertEqual(result["metrics"], values)
+        self.assertEqual(repository.run.await_args.args[1][0], "fx_macro_snapshot_v1")
+
+    async def test_stale_norwegian_observation_hides_spread(self):
+        now = datetime(2026, 12, 6, 12, tzinfo=UTC)
+        core = {"metrics": {"selic": {"date": "2026-12-05", "value": 13.75}}}
+        optional = {"generated_at": now.isoformat(), "metrics": {
+            "nok_policy_rate": {"date": "2026-11-20", "value": 4.5}}}
+        result = snapshot.attach_fx_macro(core, json.dumps(optional), now=now)
+        self.assertTrue(result["fx_macro"]["nok_policy_rate"]["stale"])
+        self.assertIsNone(result["fx_macro"]["rate_spread_pp"])
