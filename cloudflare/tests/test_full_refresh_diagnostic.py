@@ -179,35 +179,28 @@ class ScheduledVsManualTests(unittest.TestCase):
 
 
 class WorkflowWiringTests(unittest.TestCase):
-    def test_manual_grace_reads_two_full_rows_and_backup_has_same_alert_path(self):
+    def test_manual_grace_reads_two_full_rows_without_scheduled_diagnosis(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("WHERE job_name = 'cloudflare_full_refresh'\n                      ORDER BY id DESC\n                      LIMIT 2", text)
-        self.assertIn('cron: "45 6 * * *"', text)
         diagnose = text.split("\n  diagnose:", 1)[1].split("\n  fast-freshness:", 1)[0]
-        self.assertIn("needs.nightly-fallback.outputs.needed == 'true'", diagnose)
-        notifier = text.split("\n  incident-notify:", 1)[1].split("\n  publish-status:", 1)[0]
-        self.assertIn("github.event.schedule == '45 6 * * *'", notifier)
-        self.assertIn("SCHEDULE: ${{ github.event.schedule }}", notifier)
-        self.assertIn('nightly = os.environ["FALLBACK_NEEDED"] == "true"', notifier)
-        self.assertIn("FALLBACK_NEEDED: ${{ needs.nightly-fallback.outputs.needed }}", notifier)
-        self.assertIn("publish-status:", text)
-        publisher = text.split("\n  publish-status:", 1)[1]
-        self.assertIn("needs: [diagnose, nightly-fallback]", publisher)
-        self.assertIn("needs.nightly-fallback.outputs.needed == 'true'", publisher)
-        self.assertIn("D1_STATUS: ${{ needs.diagnose.outputs.d1_status }}", publisher)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.kontroll != 'brl-nok'", diagnose)
+        self.assertNotIn("github.event_name == 'schedule'", diagnose)
+        self.assertNotIn('cron: "45 6 * * *"', text)
+        self.assertNotIn("nightly-fallback:", text)
+        self.assertNotIn("publish-status:", text)
 
-
-    def test_scheduled_incident_not_closed_while_manual_refresh_pending(self):
+    def test_manual_refresh_grace_is_retained_and_notifier_is_fast_only(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("manual_refresh_grace(", text)
         self.assertIn('manual_full_refresh_pending=manual_window["under_grace"]', text)
-        self.assertIn("incident_deferred:", text)
-        notifier = text.split("\n  incident-notify:", 1)[1].split("\n  publish-status:", 1)[0]
-        self.assertIn("DIAGNOSE_RESULT: ${{ needs.diagnose.result }}", notifier)
-        self.assertIn("INCIDENT_DEFERRED: ${{ needs.diagnose.outputs.incident_deferred }}", notifier)
-        self.assertIn('if result == "success" and os.environ["INCIDENT_DEFERRED"] == "true":', notifier)
-        self.assertIn('result = "deferred"', notifier)
         self.assertIn("d1_deferred=", text)
+        notifier = text.split("\n  incident-notify:", 1)[1]
+        self.assertIn("needs: [fast-freshness]", notifier)
+        self.assertIn("github.event.schedule == '17 */2 * * *'", notifier)
+        self.assertIn("SCHEDULE: ${{ github.event.schedule }}", notifier)
+        self.assertNotIn("DIAGNOSE_RESULT:", notifier)
+        self.assertNotIn("INCIDENT_DEFERRED:", notifier)
+        self.assertNotIn("FALLBACK_NEEDED:", notifier)
 
 
 if __name__ == "__main__":

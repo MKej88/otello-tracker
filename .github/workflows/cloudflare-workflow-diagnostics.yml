@@ -43,8 +43,6 @@ on:
       - cloudflare/tests/test_production_diagnostic_policy.py
       - cloudflare/tests/test_production_incident_notification.py
       - tools/select_production_diagnostic.py
-      - tools/nightly_diagnostic_fallback.py
-      - tools/tests/test_nightly_diagnostic_fallback.py
       - tools/tests/test_select_production_diagnostic.py
   push:
     branches: [main]
@@ -65,14 +63,10 @@ on:
       - cloudflare/tests/test_production_diagnostic_policy.py
       - cloudflare/tests/test_production_incident_notification.py
       - tools/select_production_diagnostic.py
-      - tools/nightly_diagnostic_fallback.py
-      - tools/tests/test_nightly_diagnostic_fallback.py
       - tools/tests/test_select_production_diagnostic.py
   schedule:
-    # Single daily diagnosis at 06:45 UTC (07:45 CET / 08:45 CEST).
-    # Watchdog below retries missing or incomplete reports after this deadline.
-    - cron: "45 6 * * *"
-    # Read-only watchdog every two hours; also checks for missing daily diagnosis.
+    # Only the independent fast-refresh health check remains scheduled.
+    # Full production diagnostics are manual only.
     - cron: "17 */2 * * *"
 
 permissions:
@@ -86,7 +80,7 @@ concurrency:
 jobs:
   # Push/merge triggers only offline code validation: the most recent stored
   # production full refresh predates this commit and cannot verify its deploy.
-  # Genuine production alerts belong to the scheduled, post-nightly probe.
+  # Scheduled alerts apply only to actual fast-refresh health.
   validate_policy:
     name: Offline severity policy regression tests
     if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -102,42 +96,14 @@ jobs:
         run: |
           PYTHONPATH=cloudflare/src python -m unittest discover -s cloudflare/tests -p 'test_production_diagnostic_policy.py'
           PYTHONPATH=tools python -m unittest discover -s tools/tests -p 'test_select_production_diagnostic.py'
-          PYTHONPATH=tools python -m unittest discover -s tools/tests -p 'test_nightly_diagnostic_fallback.py'
           python3 -m unittest discover -s cloudflare/tests -p 'test_production_incident_notification.py'
           PYTHONPATH=cloudflare/src python3 -m unittest discover -s cloudflare/tests -p 'test_fast_refresh_diagnostic.py'
           PYTHONPATH=cloudflare/src python3 -m unittest discover -s cloudflare/tests -p 'test_full_refresh_diagnostic.py'
           PYTHONPATH=cloudflare/src python3 -m unittest discover -s cloudflare/tests -p 'test_nav_followup_diagnostic.py'
           PYTHONPATH=cloudflare/src python3 -m unittest discover -s cloudflare/tests -p 'test_d1_diagnostic_batches.py'
 
-  nightly-fallback:
-    name: Check whether today's nightly diagnosis is missing
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      issues: read
-    outputs:
-      needed: ${{ steps.gate.outputs.needed }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIAGNOSTIC_SCHEDULE: ${{ github.event.schedule }}
-        run: PYTHONPATH=tools python3 tools/nightly_diagnostic_fallback.py
-
   diagnose:
-    needs: [nightly-fallback]
-    # Live production reads only after the nightly deadline, or on manual request.
-    # In particular, never compare a fresh main commit with a pre-deploy night.
-    if: >-
-      always() && !cancelled() &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')) &&
-      (github.event_name != 'workflow_dispatch' || inputs.kontroll != 'brl-nok')
+    if: github.event_name == 'workflow_dispatch' && inputs.kontroll != 'brl-nok'
     name: Read Cloudflare Workflow and D1 status
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -501,17 +467,6 @@ jobs:
           batch.append({"sql": TRANSLATION_ERROR_GROUPS_SQL})
           batch.append({"sql": TRANSLATION_DOCUMENTS_SQL})
           batch.append(cost_anchor_query())
-          # Only the existing fallback evidence, not the private state payload.
-          batch.append({"sql": """
-              SELECT substr(key, length('nightly_diagnostic_watchdog_v1:') + 1) AS target_date,
-                     CASE WHEN json_valid(value) THEN json_extract(value, '$.status') END AS state,
-                     CASE WHEN json_valid(value) THEN json_extract(value, '$.evidence.full_status') END AS full_status,
-                     CASE WHEN json_valid(value) THEN json_extract(value, '$.notification.status') END AS notification
-              FROM runtime_state
-              WHERE key >= 'nightly_diagnostic_watchdog_v1:' || date('now', '-7 days')
-                AND key <= 'nightly_diagnostic_watchdog_v1:' || date('now', '-1 day')
-              ORDER BY key DESC LIMIT 7
-          """})
           with open("d1-query-request.json", "w", encoding="utf-8") as handle:
               json.dump({"batch": batch}, handle)
           PY
@@ -529,7 +484,7 @@ jobs:
           try:
               result = query_diagnostics(batch, lambda chunk: post_d1(
                   os.environ["D1_QUERY_URL"], os.environ["CLOUDFLARE_API_TOKEN"], chunk),
-                  optional_indices=(15, 16, 18),
+                  optional_indices=(15, 16),
                   optional_fallbacks={16: {"sql": TRANSLATION_DOCUMENTS_FALLBACK_SQL}})
           except RuntimeError as exc:
               raise SystemExit(str(exc)) from None
@@ -634,9 +589,9 @@ jobs:
               raise SystemExit("Cloudflare D1 query request failed")
 
           result = payload.get("result") or []
-          if len(result) != 19 or any(
+          if len(result) != 18 or any(
               item.get("success") is not True
-              and not (index in (15, 16, 18) and item.get("diagnostic_unavailable") is True)
+              and not (index in (15, 16) and item.get("diagnostic_unavailable") is True)
               for index, item in enumerate(result)
           ):
               raise SystemExit("One or more mandatory read-only D1 diagnostic queries failed")
@@ -888,27 +843,6 @@ jobs:
                   f"{cell(row.get('rate'), 40)} | {cell(row.get('fetched_at'), 60)} |"
               )
 
-          lines.extend(["", "## Uavhengig Cloudflare-fristkontroll", ""])
-          if result[18].get("success") is not True:
-              lines.append("- IKKE BEKREFTET: lesing av fristkontrollens lagrede utfall feilet.")
-          else:
-              rows = result[18].get("results") or []
-              lines.extend(["| Datadato | Kontroll | Fulljobb | E-postbinding |",
-                            "|---|---|---|---|"])
-              for row in rows:
-                  day = row.get("target_date")
-                  if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-                      continue
-                  state = row.get("state")
-                  full_state = row.get("full_status")
-                  notification = row.get("notification")
-                  lines.append(
-                      f"| {day} | {state if state in ('claimed', 'fallback_checked') else 'UKJENT'} | "
-                      f"{full_state if full_state in ('SUCCESS', 'PARTIAL', 'FAILED', 'RUNNING', 'MANGLER', 'UKJENT') else 'UKJENT'} | "
-                      f"{notification if notification in ('sent', 'not_configured', 'error_or_unknown') else 'UKJENT'} |"
-                  )
-              lines.append("- Ingen rad for en dato beviser ikke vellykket kontroll; dagens kode lagrer bare avvik/varsler. 'sent' bekrefter at e-postbindingen returnerte, ikke mottak.")
-
           report = "\n".join(lines) + "\n" + render_monitoring(monitoring) + render_audit(nav_audit) + render_followup(followup)
           print(report)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
@@ -932,17 +866,6 @@ jobs:
           elif d1_warning:
               print("::warning::D1-diagnostikken fant et ikke-kritisk kvalitetsavvik; øvrige kontroller bestod.")
           PY
-
-      - name: Alert on unhealthy scheduled production
-        if: >-
-          always() &&
-          github.event_name == 'schedule' &&
-          (steps.workflow_report.outputs.production_unhealthy == 'true' ||
-           steps.d1_report.outputs.d1_unhealthy == 'true')
-        shell: bash
-        run: |
-          echo '::error::Den automatiske diagnosen fant et produksjonsavvik i Cloudflare Workflow eller D1.'
-          exit 1
 
   fast-freshness:
     if: github.event_name == 'schedule' && github.event.schedule == '17 */2 * * *'
@@ -1153,9 +1076,8 @@ jobs:
     # No privileged workflow_run trigger. Only trusted scheduled main jobs notify.
     if: >-
       always() && github.event_name == 'schedule' &&
-      (github.event.schedule == '45 6 * * *' ||
-       github.event.schedule == '17 */2 * * *')
-    needs: [diagnose, fast-freshness, nightly-fallback]
+      github.event.schedule == '17 */2 * * *'
+    needs: [fast-freshness]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1164,9 +1086,6 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ github.token }}
       SCHEDULE: ${{ github.event.schedule }}
-      FALLBACK_NEEDED: ${{ needs.nightly-fallback.outputs.needed }}
-      DIAGNOSE_RESULT: ${{ needs.diagnose.result }}
-      INCIDENT_DEFERRED: ${{ needs.diagnose.outputs.incident_deferred }}
       FAST_RESULT: ${{ needs['fast-freshness'].result }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -1181,12 +1100,6 @@ jobs:
 
           def selected_incidents():
               schedule = os.environ["SCHEDULE"]
-              nightly = os.environ["FALLBACK_NEEDED"] == "true"
-              if nightly:
-                  result = os.environ["DIAGNOSE_RESULT"]
-                  if result == "success" and os.environ["INCIDENT_DEFERRED"] == "true":
-                      result = "deferred"
-                  yield "nightly", result
               if schedule == "17 */2 * * *":
                   yield "fast", os.environ["FAST_RESULT"]
 
@@ -1196,7 +1109,6 @@ jobs:
                   return
 
               titles = {
-                  "nightly": "OtelloTracker: nattlig produksjonsdiagnose feilet",
                   "fast": "OtelloTracker: 30-minuttersoppdatering feilet",
               }
               repo = os.environ["GITHUB_REPOSITORY"]
@@ -1226,8 +1138,7 @@ jobs:
                       marker + "\n"
                       "Automatisk driftsvarsel uten produksjonsdata eller hemmeligheter.\n\n"
                       "**Siste feilede kontroll:** " + os.environ["RUN_URL"] + "\n\n"
-                      "Se Actions-loggen og [fast statusrapport](https://github.com/"
-                      + repo + "/issues/164) før eventuell omkjøring.\n\n"
+                      "Se Actions-loggen før eventuell omkjøring.\n\n"
                       "Saken lukkes automatisk når samme kontrolltype lykkes igjen."
                   )
                   if found and found["state"] == "open":
@@ -1248,8 +1159,7 @@ jobs:
               else:
                   print(f"{kind} healthy, no incident to close")
 
-          # A watchdog can perform both kinds of checks in the same run.
-          # A failed notification must not prevent attempting the other kind.
+          # Only the actual fast-refresh check may trigger this notifier.
           errors = []
           for kind, result in selected_incidents():
               try:
@@ -1259,110 +1169,4 @@ jobs:
                   print(f"Incident notification failed for {kind}: {type(exc).__name__}")
           if errors:
               raise SystemExit(1)
-          PY
-
-
-  publish-status:
-    name: Publish nightly status to issue 164
-    needs: [diagnose, nightly-fallback]
-    if: >-
-      always() && !cancelled() && github.event_name == 'schedule' &&
-      needs.nightly-fallback.outputs.needed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      issues: write
-    concurrency:
-      group: cloudflare-diagnostic-status-publish
-      cancel-in-progress: false
-    env:
-      GH_TOKEN: ${{ github.token }}
-      DIAGNOSE_RESULT: ${{ needs.diagnose.result }}
-      D1_STATUS: ${{ needs.diagnose.outputs.d1_status }}
-      TARGET_DATE: ${{ needs.diagnose.outputs.target_date }}
-      FULL_STATUS: ${{ needs.diagnose.outputs.full_status }}
-      FAST_STATUS: ${{ needs.diagnose.outputs.fast_status }}
-      WORKFLOW_STATUS: ${{ needs.diagnose.outputs.workflow_status }}
-      WORKFLOW_RETRIES: ${{ needs.diagnose.outputs.workflow_retries }}
-      WORKFLOW_FAILURES: ${{ needs.diagnose.outputs.workflow_failures }}
-      MONITORING_STATE: ${{ needs.diagnose.outputs.monitoring_state }}
-      HISTORY_PENDING: ${{ needs.diagnose.outputs.history_pending }}
-      HISTORY_DUE: ${{ needs.diagnose.outputs.history_due }}
-      INCIDENT_DEFERRED: ${{ needs.diagnose.outputs.incident_deferred }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    steps:
-      - name: Publish current diagnosis without waiting for another cron
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-          from datetime import UTC, datetime, timedelta
-          from urllib.request import Request, urlopen
-
-          def choice(name, allowed):
-              value = os.environ.get(name, "")
-              return value if value in allowed else "IKKE BEKREFTET"
-
-          def count(name):
-              value = os.environ.get(name, "")
-              return value if re.fullmatch(r"[0-9]{1,7}", value) else "-"
-
-          result = choice("DIAGNOSE_RESULT", {"success", "failure", "cancelled", "skipped"})
-          d1 = choice("D1_STATUS", {"OK", "ADVARSEL", "AVVIK"})
-          workflow = choice("WORKFLOW_STATUS", {"complete", "errored", "terminated", "running", "queued", "paused", "waiting"})
-          monitor = choice("MONITORING_STATE", {"OK", "ADVARSEL", "AVVIK"})
-          statuses = {"SUCCESS", "PARTIAL", "FAILED", "RUNNING", "MISSING"}
-          target = os.environ.get("TARGET_DATE", "")
-          target = target if re.fullmatch(r"\d{4}-\d{2}-\d{2}", target) else "-"
-          overall = ("AVVIK" if result != "success" or d1 == "AVVIK"
-                     else "ADVARSEL" if d1 == "ADVARSEL" or monitor == "ADVARSEL"
-                     or os.environ.get("INCIDENT_DEFERRED") == "true"
-                     else "OK" if d1 == "OK" and workflow == "complete"
-                     else "IKKE BEKREFTET")
-          now = datetime.now(UTC)
-          expected = (now.date() - timedelta(days=1)).isoformat()
-          if now < now.replace(hour=6, minute=45, second=0, microsecond=0) or (target != '-' and target != expected):
-              print('Diagnose gjelder ikke dagens kontrollvindu; statusrapport beholdes uendret.')
-              raise SystemExit(0)
-          stamp = now.isoformat(timespec="seconds").replace("+00:00", "Z")
-          body = "\n".join([
-              "# Siste automatiske Cloudflare-produksjonsdiagnose", "",
-              f"- Publisert: `{stamp}`",
-              f"- Diagnosekjøring: [Actions-logg]({os.environ['RUN_URL']})",
-              f"- Run-ID: `{os.environ['GITHUB_RUN_ID']}`",
-              f"- Samlet status: **{overall}**",
-              f"- Datadato: `{target}`", "",
-              "| Kontroll | Resultat |", "|---|---|",
-              f"| GitHub Actions – diagnose | {result} |",
-              f"| D1-produksjonsdiagnose | {d1} |",
-              f"| Fulloppdatering (D1) | {choice('FULL_STATUS', statuses)} |",
-              f"| 30-minuttersoppdatering (D1) | {choice('FAST_STATUS', statuses)} |",
-              f"| Workflow-instans | {workflow} |",
-              f"| Omkjøringer / mislykkede forsøk | {count('WORKFLOW_RETRIES')} / {count('WORKFLOW_FAILURES')} |",
-              f"| Kilde-/markedskontroller | {monitor} |",
-              f"| NAV-historikk i kø / forfalt | {count('HISTORY_PENDING')} / {count('HISTORY_DUE')} |", "",
-              "Detaljert NAV-avstemming, kildehelse, tidsstempler og feil finnes i den lenkede kjøreloggen.",
-              "Ved manglende diagnosegrunnlag vises dette eksplisitt, ikke som OK.",
-              "Status oppdateres kun av full planlagt diagnose, inkludert reservekontroll; fast-watchdog alene og offline CI overskriver den ikke.",
-          ]) + "\n"
-          url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/issues/164"
-          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                     "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28",
-                     "Content-Type": "application/json"}
-          # Do not overwrite newer observations if a delayed/retried run completes late.
-          with urlopen(Request(url, headers=headers), timeout=20) as response:
-              old = json.load(response)
-          previous = re.search(r"(?m)^- Run-ID: `([0-9]+)`$", str(old.get("body") or ""))
-          if previous and int(previous.group(1)) > int(os.environ["GITHUB_RUN_ID"]):
-              print("Nyere diagnose er allerede publisert.")
-              raise SystemExit(0)
-          request = Request(url, data=json.dumps({"body": body}).encode("utf-8"),
-                            headers=headers, method="PATCH")
-          with urlopen(request, timeout=20) as response:
-              json.load(response)
-          print(f"Status #164: {overall}")
           PY
