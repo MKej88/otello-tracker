@@ -141,10 +141,112 @@ async def verified_source(repository, bucket, row, *, fetcher=None):
     return hashlib.sha256(raw).hexdigest()
 
 
+# One exact post-fix incident, not a new recovery campaign or policy version.
+# Evidence: 47684943634 / 47689809785, failed run 5805 and verified R2 source.
+UNICODE_292_GUARD = """
+sd.id=292 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND substr(sd.published_at,1,10)='2026-08-12'
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND sd.translation_processed_at='2026-12-06T13:31:58.353Z'
+ AND instr(sd.translation_error,'value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres')=1
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_extract(sd.metadata_json,'$.translation_unicode_retry_1181') IS NULL
+ ELSE 0 END
+"""
+UNICODE_292_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,sd.translated_pdf_key
+FROM source_documents sd WHERE """ + UNICODE_292_GUARD + " AND " + BUSY
+UNICODE_292_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_unicode_retry_1181',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + UNICODE_292_GUARD + " AND " + BUSY + """
+ AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+async def unicode_292_source_digest(bucket, row):
+    """Verify current official mirror and the exact diagnosed source shape."""
+    from bemobi_document_translation import _VALUE_RE
+    from bemobi_financial_rows import financial_row_signature
+    from bemobi_numeric_recovery import recover_numeric_text
+
+    if not filing_identity(row["url"]):
+        return None
+    raw = await read_translation_mirror(bucket, row["url"], delivery="2026-08-12")
+    source = extract_pdf_text(raw)
+    chunks = stable_chunks(source)
+    candidates = [(key, chunk) for key, chunk in chunks
+                  if any(ch.isdigit() and not ch.isdecimal() for ch in chunk)]
+    if (len(source) != 28064 or len(chunks) != 8
+            or sum(ch.isdigit() and not ch.isdecimal() for ch in source) != 10
+            or [key for key, _ in candidates] != ["chunk-0002", "chunk-0006"]
+            or _ordered_normalized_values(source) != _ordered_normalized_values(
+                "\\n\\n".join(chunk for _, chunk in chunks))):
+        return None
+
+    class IdentityProvider:
+        async def complete(self, instruction, payload):
+            fields = json.loads(payload)
+            if any(ch.isdigit() for value in fields.values() for ch in value):
+                raise ValueError("unexpected_digit")
+            return payload
+
+    for _, chunk in candidates:
+        recovered = await recover_numeric_text(
+            IdentityProvider(), chunk, value_pattern=_VALUE_RE,
+            row_signature=financial_row_signature, trace={},
+        )
+        if recovered != chunk:
+            return None
+    return hashlib.sha256(raw).hexdigest()
+
+
+async def requeue_unicode_292(repository, bucket, provider, *, now=None):
+    """One ordinary queue attempt for the exact diagnosed failure, once only."""
+    from datetime import datetime, timezone
+
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or (now or datetime.now(timezone.utc)) >= datetime(2026, 12, 14, tzinfo=timezone.utc)):
+        return None
+    rows = await repository.all(UNICODE_292_SELECT, ())
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    try:
+        digest = await unicode_292_source_digest(bucket, row)
+    except Exception:
+        return None
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
+    result = await repository.run(UNICODE_292_UPDATE, (
+        digest, row["url"], row["external_id"], row["published_at"],
+        row["translation_error"], row["metadata_json"], row["content_sha256"],
+        row["translated_pdf_key"],
+    ))
+    if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+        return {"status": "requeued", "document_id": 292, "kind": "unicode_retry_1181"}
+    return None
+
+
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
     try:
+        targeted = await requeue_unicode_292(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
         candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
     except Exception as exc:
         return {"status": "unavailable", "stage": "select",
