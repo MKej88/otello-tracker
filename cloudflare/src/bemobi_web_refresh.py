@@ -563,6 +563,43 @@ def _valuation_anchor_from_result(
     }
 
 
+def _extract_organic_fx_pair(text: str) -> dict[str, Any] | None:
+    """Only an explicit same-scope organic revenue YoY/FXN pair is admissible.
+
+    Restrict to the report highlights, require both percentages in the same
+    phrase, and reject conflicting matches. Never infer from total growth,
+    payments, EBITDA, or non-comparable prior-year figures.
+    """
+    highlights = re.search(r"(?:DESTAQUES DO TRIMESTRE|QUARTER HIGHLIGHTS|HIGHLIGHTS OF THE QUARTER)", text, re.I)
+    if highlights is None:
+        return None
+    section = text[highlights.end():highlights.end()+3500]
+    boundary = re.search(r"Principais Indicadores Financeiros|Key Financial Indicators|Main Financial Indicators", section, re.I)
+    if boundary:
+        section = section[:boundary.start()]
+    patterns = (
+        r"Organicamente\s*(?:\((?P<scope>excluindo [^()]{1,60})\))?\s*,?\s*a receita l[ií]quida\s+(?:cresceu|caiu|recuou)\s+(?P<reported>[+-]?\d{1,3}(?:[.,]\d+)?)\s*%\s*a/a\s*\(\s*(?P<adjusted>[+-]?\d{1,3}(?:[.,]\d+)?)\s*%\s*a/a\s*FXN\s*\)",
+        r"Organically\s*(?:\((?P<scope>excluding [^()]{1,60})\))?\s*,?\s*(?:the\s+)?net revenue\s+(?:grew|increased|declined|decreased)\s+(?P<reported>[+-]?\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:y/y|YoY)\s*\(\s*(?P<adjusted>[+-]?\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:y/y|YoY)\s*FXN\s*\)",
+    )
+    pairs = set()
+    for pattern in patterns:
+        for match in re.finditer(pattern, section, re.I):
+            # Unsigned declines are ambiguous: do not infer the sign.
+            if re.search(r"\b(?:caiu|recuou|declined|decreased)\b", match.group(0), re.I):
+                continue
+            reported = float(match["reported"].replace(",", "."))
+            adjusted = float(match["adjusted"].replace(",", "."))
+            if not (-100 <= reported <= 300 and -100 <= adjusted <= 300):
+                continue
+            scope = (match["scope"] or "").strip()
+            pairs.add((reported, adjusted, scope))
+    if len(pairs) != 1:
+        return None
+    reported, adjusted, scope = pairs.pop()
+    return {"reported_yoy_pct": reported, "constant_currency_yoy_pct": adjusted,
+            "scope": scope, "quality": "OFFICIAL_RESULT_EXPLICIT_PAIR"}
+
+
 def parse_bemobi_result_text(text: str, *, published_date: str) -> dict[str, Any]:
     normalized = _clean(text)
     if "bemobi" not in normalized.lower():
@@ -626,10 +663,12 @@ def parse_bemobi_result_text(text: str, *, published_date: str) -> dict[str, Any
     if net_debt is not None and not (-5_000 < net_debt < 5_000):
         net_debt = None
 
+    organic_fx = _extract_organic_fx_pair(normalized)
     return {
         "period": period,
         "period_end": _period_end(period),
         "published_date": published_date,
+        **({"organic_fx": organic_fx} if organic_fx is not None else {}),
         "adjusted_net_revenue_mbrl": round(revenue, 4),
         "adjusted_net_revenue_yoy_pct": None if revenue_yoy is None else round(revenue_yoy, 4),
         "adjusted_ebitda_mbrl": round(ebitda, 4),
