@@ -195,3 +195,15 @@ def test_sovereign_probe_is_pr_only_and_isolated():
     job = workflow.split("\n  probe-sovereign:", 1)[1].split("\n  probe-political:", 1)[0]
     assert "github.event_name == 'pull_request'" in job
     assert "secrets." not in job and "environment:" not in job
+
+
+def test_brazil_risk_diagnostic_is_isolated():
+    paths = {"tools/diagnose_brazil_risk.py", "backend/tests/test_brazil_risk_diagnostic.py",
+             ".github/workflows/bemobi-diagnostics.yml", "tools/select_bemobi_diagnostics.py",
+             "tools/production_deploy_scope.py", "backend/tests/test_select_bemobi_diagnostics.py"}
+    assert not any(select("pull_request", changed=paths).values())
+    assert not any(select("push", changed=paths).values())
+    assert not any(select("workflow_dispatch", "brasil-risiko").values())
+    workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
+    job = workflow.split("\n  diagnose-brazil-risk:",1)[1].split("\n  diagnose-brazil-market:",1)[0]
+    assert "--require-ready" in job and "secrets." not in job and "environment:" not in job

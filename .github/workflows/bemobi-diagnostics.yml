@@ -16,6 +16,7 @@ on:
           - oppgjor-jcp
           - brasil-kilder
           - brasil-marked
+          - brasil-risiko
           - kildestatus
           - alle
   push:
@@ -46,6 +47,8 @@ on:
       - tools/probe_b3_index_history.py
       - backend/tests/test_b3_index_source_probe.py
       - tools/diagnose_brazil_market.py
+      - tools/diagnose_brazil_risk.py
+      - backend/tests/test_brazil_risk_diagnostic.py
       - backend/tests/test_brazil_market_diagnostic.py
       - tools/probe_brazil_fiscal_sources.py
       - backend/tests/test_brazil_fiscal_source_probe.py
@@ -71,6 +74,7 @@ jobs:
       source_status: ${{ steps.route.outputs.source_status }}
       b3: ${{ steps.route.outputs.b3 }}
       market: ${{ steps.route.outputs.market }}
+      risk: ${{ steps.route.outputs.risk }}
       fiscal: ${{ steps.route.outputs.fiscal }}
       political: ${{ steps.route.outputs.political }}
       sovereign: ${{ steps.route.outputs.sovereign }}
@@ -280,6 +284,22 @@ jobs:
           persist-credentials: false
       - name: Qualify official BCB fiscal series
         run: python3 tools/probe_brazil_fiscal_sources.py
+
+  diagnose-brazil-risk:
+    needs: select
+    if: needs.select.outputs.risk == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check production fiscal and risk data
+        if: github.event_name == 'pull_request'
+        run: python3 tools/diagnose_brazil_risk.py
+      - name: Require verified production fiscal and risk data
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 tools/diagnose_brazil_risk.py --require-ready
 
   diagnose-brazil-market:
     needs: select

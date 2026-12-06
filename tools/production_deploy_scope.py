@@ -28,6 +28,8 @@ OFFLINE = frozenset({
     "backend/tests/test_brazil_political_source_probe.py",
     "backend/tests/test_brazil_fiscal_source_probe.py",
     "tools/diagnose_brazil_market.py",
+    "tools/diagnose_brazil_risk.py",
+    "backend/tests/test_brazil_risk_diagnostic.py",
     "backend/tests/test_brazil_market_diagnostic.py",
     "backend/tests/test_b3_index_source_probe.py",
     "tools/diagnose_bemobi_source_status.py",

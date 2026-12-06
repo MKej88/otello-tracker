@@ -21,6 +21,8 @@ POLITICAL = {"tools/probe_brazil_political_sources.py", "backend/tests/test_braz
 POLITICAL_SCOPE = POLITICAL | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 FISCAL = {"tools/probe_brazil_fiscal_sources.py", "backend/tests/test_brazil_fiscal_source_probe.py"}
 FISCAL_SCOPE = FISCAL | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
+RISK = {"tools/diagnose_brazil_risk.py", "backend/tests/test_brazil_risk_diagnostic.py"}
+RISK_SCOPE = RISK | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 MARKET = {"tools/diagnose_brazil_market.py", "backend/tests/test_brazil_market_diagnostic.py"}
 MARKET_SCOPE = MARKET | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 B3 = {"tools/probe_b3_index_history.py", "backend/tests/test_b3_index_source_probe.py"}
@@ -41,7 +43,7 @@ def select_source_status(event: str, choice: str = "", changed: set[str] | None 
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "brasil-marked", "kildestatus", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "brasil-marked", "brasil-risiko", "kildestatus", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
             "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
@@ -58,6 +60,8 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if changed and changed & POLITICAL and changed <= POLITICAL_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & FISCAL and changed <= FISCAL_SCOPE:
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
+    if changed and changed & RISK and changed <= RISK_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & MARKET and changed <= MARKET_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
@@ -124,6 +128,7 @@ def main() -> None:
     results["fiscal"] = event == "pull_request" and changed is not None and bool(changed & FISCAL)
     results["political"] = event == "pull_request" and changed is not None and bool(changed & POLITICAL)
     results["sovereign"] = event == "pull_request" and changed is not None and bool(changed & SOVEREIGN)
+    results["risk"] = (event == "workflow_dispatch" and choice == "brasil-risiko") or (event == "pull_request" and changed is not None and bool(changed & RISK))
     results["market"] = (event == "workflow_dispatch" and choice == "brasil-marked") or (event == "pull_request" and changed is not None and bool(changed & MARKET))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in results.items():
