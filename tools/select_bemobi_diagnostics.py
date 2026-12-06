@@ -15,6 +15,8 @@ RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
 BRAZIL = {"tools/diagnose_brazil_sources.py"}
 BRAZIL_TEST = {"backend/tests/test_brazil_source_diagnostic.py"}
+B3 = {"tools/probe_b3_index_history.py", "backend/tests/test_b3_index_source_probe.py"}
+B3_SCOPE = B3 | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py", "backend/tests/test_production_deploy_gate.py", "docs/b3-index-source-qualification.md"}
 SOURCE_STATUS = {"tools/diagnose_bemobi_source_status.py"}
 SOURCE_STATUS_SCOPE = SOURCE_STATUS | COMMON | {
     "backend/tests/test_select_bemobi_diagnostics.py",
@@ -43,6 +45,8 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    if changed and changed & B3 and changed <= B3_SCOPE:
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & SOURCE_STATUS and changed <= SOURCE_STATUS_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     brazil = bool(changed and changed & (BRAZIL | (BRAZIL_TEST if pr else set())))
@@ -100,6 +104,7 @@ def main() -> None:
     choice = os.environ.get("MANUAL_CHOICE", "")
     results = select(event, choice, changed)
     results["source_status"] = select_source_status(event, choice, changed)
+    results["b3"] = event == "pull_request" and changed is not None and bool(changed & B3)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in results.items():
             output.write(f"{key}={str(value).lower()}\n")
