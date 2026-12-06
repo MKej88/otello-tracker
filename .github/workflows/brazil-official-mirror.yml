@@ -184,23 +184,40 @@ jobs:
   validate-treasury-yield:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       PYTHONPATH: cloudflare/src:tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
+      - name: Check whether Treasury source code changed
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from select_bemobi_diagnostics import changed_paths
+          paths = changed_paths("pull_request", os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
+          relevant = {"tools/refresh_brazil_treasury_yield.py", "tools/probe_brazil_sovereign_yield.py", "cloudflare/src/brazil_treasury_yield.py"}
+          needed = paths is None or bool(paths & relevant)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"needed={str(needed).lower()}\n")
+          PY
       - name: Validate actual Treasury estimate without credentials
+        if: steps.scope.outputs.needed == 'true'
         run: python3 tools/refresh_brazil_treasury_yield.py collect "$RUNNER_TEMP/brazil-treasury-yield.json"
 
   publish-treasury-yield:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     environment: production
     env:
       PYTHONPATH: cloudflare/src:tools
@@ -212,9 +229,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
+      - name: Check validated Treasury cache freshness
+        id: gate
+        env:
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 tools/refresh_brazil_treasury_yield.py check "$GITHUB_OUTPUT"
       - name: Fetch official Treasury data without credentials
+        if: steps.gate.outputs.needed == 'true'
         run: python3 tools/refresh_brazil_treasury_yield.py collect "$RUNNER_TEMP/brazil-treasury-yield.json"
       - name: Publish open derived dataset to isolated D1 cache
+        if: steps.gate.outputs.needed == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

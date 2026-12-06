@@ -53,3 +53,54 @@ def test_validation_and_public_dataset():
         assert args[0]==STATE_KEY and "rows[#-1].date" in sql
         return {"meta":{"changes":1}}
     publish(query,payload(),NOW)
+
+
+def test_timeout_retries_once_but_http_error_does_not():
+    from urllib.error import URLError, HTTPError
+    from refresh_brazil_treasury_yield import download
+    calls=[]
+    waits=[]
+    def transient():
+        calls.append(1)
+        if len(calls)==1:
+            raise URLError(TimeoutError("timed out"))
+        return b"valid"
+    assert download(fetch=transient,sleep=waits.append)==b"valid"
+    assert len(calls)==2 and waits==[15]
+    calls.clear()
+    waits.clear()
+    def denied():
+        calls.append(1)
+        raise HTTPError("https://example.invalid",429,"rate limit",{},None)
+    with pytest.raises(HTTPError):
+        download(fetch=denied,sleep=waits.append)
+    assert len(calls)==1 and waits==[]
+    calls.clear()
+    def timeout():
+        calls.append(1)
+        raise TimeoutError()
+    with pytest.raises(TimeoutError):
+        download(fetch=timeout,sleep=waits.append)
+    assert len(calls)==2 and waits==[15]
+
+
+def test_recent_cache_gate_validates_and_preserves_age():
+    from refresh_brazil_treasury_yield import recent_cache
+    data=payload()
+    def query(sql,args):
+        assert sql.startswith("SELECT") and args[0]==STATE_KEY
+        return {"results":[{"value":json.dumps(data)}]}
+    assert recent_cache(query,NOW+timedelta(hours=5,minutes=59))
+    assert not recent_cache(query,NOW+timedelta(hours=6))
+    data["rows"][0]["value"]+=1
+    assert not recent_cache(query,NOW)
+    assert not recent_cache(lambda *args:{"results":[]},NOW)
+
+
+def test_treasury_live_job_is_scoped_and_cache_gated():
+    workflow=(ROOT/".github/workflows/brazil-official-mirror.yml").read_text()
+    job=workflow.split("  validate-treasury-yield:",1)[1]
+    assert "steps.scope.outputs.needed == 'true'" in job
+    assert "secrets.CLOUDFLARE_READ_TOKEN" in job
+    assert job.count("steps.gate.outputs.needed == 'true'")==2
+    assert 'check "$GITHUB_OUTPUT"' in job
