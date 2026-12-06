@@ -10,6 +10,7 @@ import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
 import { fxDistribution, fxExposurePerRate, fxScenario } from "./fxInvestorModel";
+import FxMacroCard from "./FxMacroCard";
 import "./fx-page.css";
 
 const REFRESH_MS = 10 * 60 * 1000;
@@ -592,6 +593,8 @@ export default function FxPage() {
           <small>Kilde: <a href="https://filemanager-cdn.mziq.com/published/deed72f2-beae-4c6f-b423-db57178bae31/d6585680-2620-41e0-af83-4d8f5c093765" target="_blank" rel="noreferrer">Bemobis resultatrapport 3Q26, 12.11.2026, side 1</a>. Denne effekten er separat fra NOK-omregningen av Otellos Bemobi-post.</small>
         </article>
       </section>
+
+      <FxMacroCard />
 
       <section className="card fxMethodCard">
         <div><span className="label">METODE OG KILDER</span><p>{fx.method_note}</p></div>
