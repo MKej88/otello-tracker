@@ -69,7 +69,7 @@ export function analyzeFxDrivers(
 
   const nokMove = usdNokPct / 100;
   const brlMove = usdBrlPct / 100;
-  if (1 + brlMove <= 0) return null;
+  if (1 + brlMove <= 0 || 1 + nokMove <= 0) return null;
 
   const onlyNok = nokMove;
   const onlyBrl = 1 / (1 + brlMove) - 1;

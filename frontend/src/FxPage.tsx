@@ -10,6 +10,7 @@ import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
 import { fxDistribution, fxExposurePerRate, fxScenario } from "./fxInvestorModel";
+import FxMacroCard from "./FxMacroCard";
 import BemobiOperationalFxCard from "./BemobiOperationalFxCard";
 import "./fx-page.css";
 
@@ -280,11 +281,12 @@ function FxChart({ series, range, mode, exposure, showReferences, median }: {
   );
 }
 
-function DriverRow({ label, value, explanation }: { label: string; value: number; explanation: string }) {
+function DriverRow({ label, value, explanation, scale }: { label: string; value: number; explanation: string; scale: number }) {
   const tone = finite(value) && value !== 0 ? (value > 0 ? "positive" : "negative") : "neutral";
   return (
     <div className="fxDriverRow">
       <div><strong>{label}</strong><span>{explanation}</span></div>
+      <div className="fxDriverBar" aria-hidden="true"><i style={{left: `${value < 0 ? 50 - Math.abs(value) / scale * 50 : 50}%`, width: `${Math.abs(value) / scale * 50}%`}} className={tone} /></div>
       <strong className={`numeric ${tone}`}>{signedPct(value).replace(/%/g, "pp")}</strong>
     </div>
   );
@@ -318,7 +320,7 @@ export default function FxPage() {
   const [chartMode, setChartMode] = useState<"rate" | "nav">("rate");
   const [showReferences, setShowReferences] = useState(true);
   const [scenarioPct, setScenarioPct] = useState(0);
-  const [driverPeriod, setDriverPeriod] = useState<"m1" | "ytd">("m1");
+  const [driverPeriod, setDriverPeriod] = useState<"d1" | "m1" | "ytd" | "y1">("m1");
 
   if (!fx && !fxRefreshFailed) {
     return <LoadingPlaceholder className="loadingPlaceholderPage" label="Henter valutadata" />;
@@ -397,18 +399,19 @@ export default function FxPage() {
   });
 
   const activeDriver = fx.periods?.[driverPeriod];
-  const activeDriverLabel = driverPeriod === "m1" ? "siste måned" : "hittil i år";
+  const activeDriverLabel = {d1:"siste kursdag", m1:"siste måned", ytd:"hittil i år", y1:"siste år"}[driverPeriod];
   const driverAnalysis = finite(activeDriver?.usd_nok_pct) && finite(activeDriver?.usd_brl_pct)
     ? analyzeFxDrivers(activeDriver.usd_nok_pct, activeDriver.usd_brl_pct)
     : null;
   const displayedDrivers = driverAnalysis ? roundedContributions(driverAnalysis) : null;
   const displayedTotal = displayedDrivers?.total ?? activeDriver?.brl_nok_pct;
+  const driverScale = displayedDrivers ? Math.max(0.1, Math.abs(displayedDrivers.nok), Math.abs(displayedDrivers.brl)) : 1;
   const investorTone = finite(displayedTotal) && displayedTotal !== 0
     ? displayedTotal > 0 ? "positive" : "negative"
     : "neutral";
   const investorEffect = finite(displayedTotal) && displayedTotal !== 0
     ? displayedTotal > 0 ? "Positivt" : "Negativt"
-    : "Nøytralt";
+    : finite(displayedTotal) ? "Nøytralt" : "Ukjent effekt";
   const refreshWarning = fxRefreshFailed || summaryRefreshFailed;
 
   return (
@@ -487,14 +490,13 @@ export default function FxPage() {
           <div className="fxSectionHead compact">
             <div><span className="label">VALUTAEFFEKT PÅ BEMOBI</span><h2>Hva driver BRL/NOK?</h2></div>
             <div className="periodButtons fxDriverButtons">
-              <button className={driverPeriod === "m1" ? "active" : ""} onClick={() => setDriverPeriod("m1")} type="button">1M</button>
-              <button className={driverPeriod === "ytd" ? "active" : ""} onClick={() => setDriverPeriod("ytd")} type="button">YTD</button>
+              {(["d1", "m1", "ytd", "y1"] as const).map(key => <button key={key} className={driverPeriod === key ? "active" : ""} aria-pressed={driverPeriod === key} onClick={() => setDriverPeriod(key)} type="button">{{d1:"1D",m1:"1M",ytd:"YTD",y1:"1Å"}[key]}</button>)}
             </div>
           </div>
           <div className={`fxDriverHeadline ${investorTone}`}>
             <strong className="numeric">BRL/NOK {finite(displayedTotal) && displayedTotal < 0 ? "↓" : finite(displayedTotal) && displayedTotal > 0 ? "↑" : "→"} {signedPct(displayedTotal).replace(/[+-]/, "")}</strong>
             <span>{investorEffect} for NOK-verdien av Bemobi</span>
-            <small className="numeric">{driverPeriod === "m1" ? "Siste måned" : "Hittil i år"}</small>
+            <small className="numeric">{activeDriverLabel} · {dateLabel(activeDriver?.reference_date)} → {dateLabel(fx.as_of_date)}</small>
           </div>
           {driverAnalysis && displayedDrivers && finite(activeDriver?.usd_nok_pct) && finite(activeDriver?.usd_brl_pct) ? (
             <>
@@ -507,13 +509,13 @@ export default function FxPage() {
               </div>
               <DriverRow
                 label={driverAnalysis.nokDirection === "sterkere" ? "Sterkere NOK" : driverAnalysis.nokDirection === "svakere" ? "Svakere NOK" : "Uendret NOK"}
-                value={displayedDrivers.nok}
-                explanation={movementText("NOK", driverAnalysis.nokDirection, activeDriver.usd_nok_pct, (value) => `${number(value, 1)} %`)}
+                value={displayedDrivers.nok} scale={driverScale}
+                explanation={movementText("NOK", driverAnalysis.nokDirection, (1 / (1 + activeDriver.usd_nok_pct / 100) - 1) * 100, (value) => `${number(value, 1)} %`)}
               />
               <DriverRow
                 label={driverAnalysis.brlDirection === "sterkere" ? "Sterkere BRL" : driverAnalysis.brlDirection === "svakere" ? "Svakere BRL" : "Uendret BRL"}
-                value={displayedDrivers.brl}
-                explanation={movementText("BRL", driverAnalysis.brlDirection, activeDriver.usd_brl_pct, (value) => `${number(value, 1)} %`)}
+                value={displayedDrivers.brl} scale={driverScale}
+                explanation={movementText("BRL", driverAnalysis.brlDirection, (1 / (1 + activeDriver.usd_brl_pct / 100) - 1) * 100, (value) => `${number(value, 1)} %`)}
               />
               <div className="fxDriverNet"><strong>Netto</strong><strong className={`numeric ${investorTone}`}>{signedPct(displayedDrivers.total)}</strong></div>
             </>
@@ -526,7 +528,7 @@ export default function FxPage() {
               <div><dt>USD/BRL</dt><dd className="numeric">{signedPct(activeDriver?.usd_brl_pct)}</dd></div>
               <div><dt>BRL/NOK</dt><dd className="numeric">{signedPct(activeDriver?.brl_nok_pct)}</dd></div>
             </dl>
-            <small className="numeric">Periodeendringer fra referansedato {dateLabel(activeDriver?.reference_date)}. Bidragene over fordeler samspillet mellom valutaene likt.</small>
+            <small className="numeric">Periodeendringer fra referansedato {dateLabel(activeDriver?.reference_date)}. Bidragene fordeler samspillet likt. USD/BRL er avledet fra samtidige dagskurser for BRL/NOK og USD/NOK, ikke uavhengig observert. Manglende sammenfallende kursdato gir ingen driverfordeling.</small>
           </details>
         </article>
 
@@ -587,6 +589,8 @@ export default function FxPage() {
         </article>
         <BemobiOperationalFxCard />
       </section>
+
+      <FxMacroCard />
 
       <section className="card fxMethodCard">
         <div><span className="label">METODE OG KILDER</span><p>{fx.method_note}</p></div>

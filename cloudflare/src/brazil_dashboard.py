@@ -484,12 +484,36 @@ async def _load_focus(
             "source_url": BCB_FOCUS_URL,
             "note": "Focus er årsforventninger, ikke konsensus for den enkelte publisering.",
         }
+    # Reuse the existing bounded upstream response; no additional source calls.
+    by_date: dict[str, list[Any]] = {}
+    for row in payload["value"]:
+        if isinstance(row, dict):
+            day = str(row.get("Data") or "")[:10]
+            try:
+                if start <= day <= as_of_date and date.fromisoformat(day).isoformat() == day:
+                    by_date.setdefault(day, []).append(row)
+            except ValueError:
+                continue
+    history = []
+    for day, rows in sorted(by_date.items()):
+        try:
+            observation = parse_focus_snapshot({"value": rows}, as_of_date=day, current_year=years[0])
+        except (ValueError, TypeError, OverflowError):
+            continue
+        history.append({
+            "date": day,
+            "values": {
+                str(year): {key: observation["values"][key][str(year)]["median"] for key in FOCUS_REQUIRED_KEYS}
+                for year in years
+            },
+        })
     values = snapshot["values"]
     return {
         "ready": bool(values),
         "values": values,
         "indicator_errors": errors,
         "focus_meta": {key: value for key, value in snapshot.items() if key != "values"},
+        "history": history,
         "source": "Banco Central do Brasil / Focus",
         "source_url": BCB_FOCUS_URL,
         "note": "Focus er årsforventninger, ikke konsensus for den enkelte publisering.",
