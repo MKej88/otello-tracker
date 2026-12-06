@@ -10,10 +10,10 @@ def _workflow_text() -> str:
     return WORKFLOW.read_text(encoding="utf-8")
 
 
-def test_cloudflare_diagnostics_runs_after_nightly_full_refresh() -> None:
+def test_cloudflare_diagnostics_is_manual_only() -> None:
     workflow = _workflow_text()
     assert 'cron: "30 4 * * *"' not in workflow
-    assert 'cron: "45 6 * * *"' in workflow
+    assert 'cron: "45 6 * * *"' not in workflow
     assert "github.event_name == 'workflow_dispatch'" in workflow
     assert "'otello-full-refresh'" in workflow
     assert "'latest'" in workflow
@@ -55,7 +55,6 @@ def test_manual_diagnostics_reports_old_failure_without_failing_probe() -> None:
     assert "production_unhealthy=" in workflow
     assert "Diagnostikken fant en feilet Cloudflare Workflow-instans" in workflow
     assert "github.event_name == 'schedule'" in workflow
-    assert "steps.workflow_report.outputs.production_unhealthy == 'true'" in workflow
     assert "Den valgte Cloudflare Workflow-instansen har feilet" not in workflow
 
 
@@ -85,7 +84,7 @@ def test_monitoring_runs_after_changes_and_feeds_existing_deviation_alert():
     workflow = _workflow_text()
     assert 'cloudflare/src/production_monitor.py' in workflow
     assert 'batch.extend(monitoring_queries(' in workflow
-    assert 'len(result) != 19' in workflow
+    assert 'len(result) != 18' in workflow
     assert 'batch.append({"sql": TRANSLATION_DOCUMENTS_SQL})' in workflow
     assert 'batch.append({"sql": TRANSLATION_ERROR_GROUPS_SQL})' in workflow
     assert 'monitoring = assess_production(' in workflow
@@ -96,7 +95,7 @@ def test_monitoring_runs_after_changes_and_feeds_existing_deviation_alert():
     assert 'd1_unhealthy = d1_status == "AVVIK"' in workflow
     assert 'render_monitoring(monitoring)' in workflow
     assert "github.event_name == 'schedule' &&" in workflow
-    assert "(github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')" in workflow
+    assert "if: github.event_name == 'workflow_dispatch' && inputs.kontroll != 'brl-nok'" in workflow
 
 
 def test_nav_cache_audit_reads_public_bootstrap_and_database_without_extra_secrets():
@@ -114,7 +113,7 @@ def test_merge_runs_only_offline_tests_not_live_production_probe() -> None:
     """A push can precede deployment, so historical PARTIAL must not fail CI."""
     workflow = _workflow_text()
     assert "if: github.event_name == 'pull_request' || github.event_name == 'push'" in workflow
-    assert "(github.event_name == 'schedule' && needs.nightly-fallback.outputs.needed == 'true')" in workflow
+    assert "if: github.event_name == 'workflow_dispatch' && inputs.kontroll != 'brl-nok'" in workflow
     assert "if: github.event_name != 'pull_request'" not in workflow
     assert "github.event_name == 'schedule' &&" in workflow
     assert "github.event_name == 'schedule' || github.event_name == 'push'" not in workflow
@@ -136,12 +135,11 @@ def test_fast_refresh_watchdog_is_read_only_and_separate_from_daily_diagnosis():
     assert 'step_result.get("non_critical") is True' in policy
 
 
-def test_scheduled_production_alert_still_fails_on_genuine_unhealthy_status() -> None:
+def test_fast_production_alert_still_fails_on_genuine_unhealthy_status() -> None:
     workflow = _workflow_text()
-    assert "steps.workflow_report.outputs.production_unhealthy == 'true'" in workflow
-    assert "steps.d1_report.outputs.d1_unhealthy == 'true'" in workflow
-    assert "echo '::error::Den automatiske diagnosen fant et produksjonsavvik" in workflow
-    assert "exit 1" in workflow
+    fast = workflow.split("\n  fast-freshness:\n", 1)[1].split("\n  verify-exr:\n", 1)[0]
+    assert "exit 1" in fast or "SystemExit(1)" in fast
+    assert "needs: [fast-freshness]" in workflow
 
 
 def test_merge_offline_gate_tracks_all_diagnostic_policy_inputs() -> None:
@@ -158,18 +156,11 @@ def test_merge_offline_gate_tracks_all_diagnostic_policy_inputs() -> None:
         assert workflow.count(f"      - {source}") == 2
 
 
-def test_nightly_status_publication_is_same_run_and_manual_publisher_ignores_fast_only():
+def test_automatic_nightly_status_publication_is_retired():
     workflow = _workflow_text()
-    publisher = (ROOT / ".github/workflows/publish-cloudflare-diagnostic-status.yml").read_text(encoding="utf-8")
-    assert 'cron: "45 6 * * *"' in workflow
-    assert "publish-status:" in workflow
-    assert "needs: [diagnose, nightly-fallback]" in workflow
-    assert "D1_STATUS: ${{ needs.diagnose.outputs.d1_status }}" in workflow
-    assert "github.event_name == 'schedule'" in workflow.split("  publish-status:", 1)[1]
-    assert "workflow_dispatch:" in publisher
-    assert "  schedule:" not in publisher
-    assert 'job.get("name") == "Read Cloudflare Workflow and D1 status"' in publisher
-    assert 'job.get("conclusion") not in {None, "skipped"}' in publisher
+    assert "publish-status:" not in workflow
+    assert "nightly-fallback:" not in workflow
+    assert 'cron: "45 6 * * *"' not in workflow
 
 
 def test_nav_followup_queries_are_wired_into_warning_not_critical_status():
@@ -178,20 +169,19 @@ def test_nav_followup_queries_are_wired_into_warning_not_critical_status():
     assert "render_followup(followup)" in workflow
     assert 'monitoring_warning=bool(monitoring["warnings"] or followup["warning"]' in workflow
     assert 'or translation_diagnostic_warning)' in workflow
-    assert "HISTORY_PENDING:" in workflow
+    assert "history_pending:" in workflow
     helper = (ROOT / "cloudflare/src/nav_followup_diagnostic.py").read_text(encoding="utf-8")
     assert 'HISTORY_VERSION = "ESTIMATED_NAV_V1"' in helper
     assert 'ESTIMATED_NAV_CALCULATION_VERSION = "ESTIMATED_NAV_V1"' in (ROOT / "cloudflare/src/estimated_nav_history.py").read_text(encoding="utf-8")
     assert 'FULL_CALCULATION_VERSION = "full-market-nav-daily-v2"' in (ROOT / "cloudflare/src/nav_refresh.py").read_text(encoding="utf-8")
 
 
-def test_existing_watchdog_can_recover_missing_daily_diagnosis():
+def test_existing_fast_watchdog_cannot_trigger_daily_diagnosis():
     workflow = _workflow_text()
-    assert "nightly-fallback:" in workflow
-    assert "needs.nightly-fallback.outputs.needed == 'true'" in workflow
-    assert "issues: read" in workflow.split("  nightly-fallback:",1)[1].split("  diagnose:",1)[0]
-    assert "needs: [diagnose, nightly-fallback]" in workflow
-    assert "tools/nightly_diagnostic_fallback.py" in workflow
+    assert "nightly-fallback:" not in workflow
+    assert "FALLBACK_NEEDED:" not in workflow
+    assert "needs: [fast-freshness]" in workflow
+    assert "tools/nightly_diagnostic_fallback.py" not in workflow
 
 
 def test_diagnostic_uses_bounded_d1_batches_and_source_anchor_query():
@@ -199,7 +189,7 @@ def test_diagnostic_uses_bounded_d1_batches_and_source_anchor_query():
     assert "batch.append(cost_anchor_query())" in workflow
     assert "result[17].get" in workflow
     assert "query_diagnostics(batch, lambda chunk: post_d1(" in workflow
-    assert "optional_indices=(15, 16, 18)" in workflow
+    assert "optional_indices=(15, 16)" in workflow
 
 
 def test_diagnostics_labels_ecb_as_historical_without_changing_health_policy():
@@ -217,7 +207,7 @@ def test_manual_exr_control_is_isolated_from_scheduled_alerts():
     assert "default: ordinær" in header
     assert "- brl-nok" in header and "- begge" in header
     diagnose = workflow.split("\n  diagnose:\n", 1)[1].split("\n  fast-freshness:", 1)[0]
-    assert "(github.event_name != 'workflow_dispatch' || inputs.kontroll != 'brl-nok')" in diagnose
+    assert "if: github.event_name == 'workflow_dispatch' && inputs.kontroll != 'brl-nok'" in diagnose
     exr = workflow.split("\n  verify-exr:\n", 1)[1].split("\n  incident-notify:", 1)[0].rstrip()
     assert "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'" in exr
     assert "inputs.kontroll == 'brl-nok' || inputs.kontroll == 'begge'" in exr
@@ -229,39 +219,14 @@ def test_manual_exr_control_is_isolated_from_scheduled_alerts():
 
 
 
-def test_independent_watchdog_diagnostics_read_only_and_redacted():
-    import json
-    import sqlite3
-
+def test_retired_deadline_watchdog_is_not_queried():
     workflow = _workflow_text()
-    sql = workflow.split("# Only the existing fallback evidence, not the private state payload.", 1)[1]
-    sql = sql.split('batch.append({"sql": """', 1)[1].split('"""})', 1)[0]
-    db = sqlite3.connect(":memory:")
-    db.execute("CREATE TABLE runtime_state(key TEXT PRIMARY KEY, value TEXT)")
-    day = db.execute("SELECT date('now', '-1 day')").fetchone()[0]
-    prefix = "nightly_diagnostic_watchdog_v1:"
-    payload = {"status": "fallback_checked", "token": "private-token",
-               "evidence": {"full_status": "SUCCESS", "full_job": {"secret": "private"}},
-               "notification": {"status": "sent", "recipient": "private@example.com"}}
-    db.execute("INSERT INTO runtime_state VALUES (?, ?)", (prefix + day, json.dumps(payload)))
-    db.execute("INSERT INTO runtime_state VALUES (?, ?)", (prefix + "2000-01-01", json.dumps(payload)))
-    db.execute("INSERT INTO runtime_state VALUES (?, ?)", ("unrelated:" + day, json.dumps(payload)))
-    assert db.execute(sql).fetchall() == [(day, "fallback_checked", "SUCCESS", "sent")]
-    db.execute("UPDATE runtime_state SET value='invalid-json' WHERE key=?", (prefix + day,))
-    assert db.execute(sql).fetchall() == [(day, None, None, None)]
-    assert 'result[18].get("success") is not True' in workflow
-    assert "Ingen rad for en dato beviser ikke vellykket kontroll" in workflow
-    assert "ikke mottak." in workflow
+    assert "nightly_diagnostic_watchdog_v1:" not in workflow
+    assert "Uavhengig Cloudflare-fristkontroll" not in workflow
 
 
-def test_all_scheduled_nightly_diagnostics_use_actual_time_gate():
+def test_manual_diagnostic_concurrency_is_separate_from_offline_ci():
     workflow = _workflow_text()
-    gate = workflow.split("  nightly-fallback:", 1)[1].split("  diagnose:", 1)[0]
-    assert "if: github.event_name == 'schedule'" in gate
-    assert "DIAGNOSTIC_SCHEDULE: ${{ github.event.schedule }}" in gate
-    publish = workflow.split("  publish-status:", 1)[1]
-    assert "needs.nightly-fallback.outputs.needed == 'true'" in publish
-    assert "target != expected" in publish
-    assert "now.replace(hour=6, minute=45" in publish
     assert "cloudflare-diagnostics-offline-{0}" in workflow
     assert "|| 'cloudflare-readonly-diagnostics'" in workflow
+
