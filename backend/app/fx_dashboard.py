@@ -137,7 +137,11 @@ def _period_snapshot(
     reference_brl_rate = Decimal(str(reference_brl["rate"]))
     usd_nok_pct = None
     usd_brl_pct = None
-    if current_usd is not None and reference_usd is not None:
+    if (
+        current_usd is not None and reference_usd is not None
+        and current_usd["date"] == current_brl["date"]
+        and reference_usd["date"] == reference_brl["date"]
+    ):
         current_usd_rate = Decimal(str(current_usd["rate"]))
         reference_usd_rate = Decimal(str(reference_usd["rate"]))
         usd_nok_pct = _pct_change(current_usd_rate, reference_usd_rate)

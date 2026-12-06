@@ -77,3 +77,19 @@ def test_brazil_page_shows_both_forecast_levels_with_monthly_change() -> None:
                 '<FocusChangeCell point={' + indicator + period + '30d} ' +
                 f'unit="{unit}" positiveWhenLower=' + "{" + positive_when_lower + "} />"
             ) in source
+
+
+def test_brazil_history_and_compact_layout_reuse_existing_sources() -> None:
+    source = PAGE.read_text(encoding="utf-8")
+    style = (PAGE.parent / "brazil-page.css").read_text(encoding="utf-8")
+    assert "FocusHistoryPanel" in source
+    assert "previous_survey_date" in source
+    assert "Historikken dekker ikke hele valgt periode." in source
+    assert "[7,30,90]" in source
+    assert "INFLASJON (IPCA)" in source
+    assert "metrics.ipca_12m?.series" in source
+    assert "metrics.selic?.series" in source
+    assert "metrics.brl_nok?.series" in source
+    assert "metrics.ibc_br?.series" in source
+    assert "repeat(2,minmax(0,1fr))" in style
+    assert "max-width: 760px" in style

@@ -107,6 +107,9 @@ def test_focus_trend_compares_current_and_next_year_7d_and_30d_back() -> None:
     assert trend["comparisons"]["30d"]["points_by_year"]["2027"]["selic"]["change_bp"] == -50.0
     assert trend["comparisons"]["30d"]["points_by_year"]["2026"]["gdp"]["change"] == pytest.approx(0.2)
     assert trend["comparisons"]["30d"]["points_by_year"]["2027"]["gdp"]["change"] == pytest.approx(0.2)
+    assert trend["comparisons"]["30d"]["points_by_year"]["2027"]["usd_brl"]["change"] == pytest.approx(-0.1)
+    assert [row["date"] for row in trend["history"]] == ["2026-08-06", "2026-08-28", "2026-09-05"]
+    assert trend["history"][0]["values"]["2027"]["selic"] == 12.0
     # Legacy next-year points remain available for other callers.
     assert trend["comparisons"]["30d"]["points"]["selic"]["year"] == 2027
 

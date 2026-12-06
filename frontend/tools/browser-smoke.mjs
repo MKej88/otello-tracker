@@ -238,7 +238,7 @@ async function checkRichMobileViews(session) {
     const richViews = [
       ["historikk", "Historisk NAV-rabatt", HISTORY_PATH, ".historyAxisCard svg", ".historyKpiGrid .historyKpi", 4],
       ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackProgressChart svg", ".buybackHero .buybackHeroFacts > div", 6],
-      ["brasil", "Brasil", BRAZIL_PATH, ".brazilChangeTable", ".brazilDriverGrid .brazilDriverCard", 3],
+      ["brasil", "Brasil", BRAZIL_PATH, ".brazilChangeTable", ".brazilDriverGrid .brazilDriverCard", 4],
     ];
     const failures = [];
     for (const width of [390, 320, 768]) {
@@ -262,6 +262,12 @@ async function checkRichMobileViews(session) {
             "datarik tilbakekjøpsgraf, pristak og NAV-kalkulator");
         }
         if (slug === "brasil") {
+          await waitFor(session, `Boolean(document.querySelector('.brazilFocusChart')) &&
+            document.querySelectorAll('.brazilFocusControls select').length === 3 &&
+            document.querySelectorAll('.brazilRevisionTable tbody tr').length === 4 &&
+            document.querySelectorAll('.brazilRevisionTable thead th').length === 5 &&
+            document.querySelector('.brazilDriverCard:last-child')?.textContent?.includes('INFLASJON (IPCA)')`,
+            "Focus-historikk, prognoserevisjoner og fire makrokort");
           await session.evaluate("document.querySelectorAll('.brazilDetailBlock').forEach(el => el.open = true)");
           await waitFor(session, "document.querySelectorAll('.brazilDetailMetric').length === 5", "fem utfylte Brasil-indikatorer");
         }
