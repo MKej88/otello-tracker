@@ -49,6 +49,8 @@ on:
       - backend/tests/test_brazil_market_diagnostic.py
       - tools/probe_brazil_fiscal_sources.py
       - backend/tests/test_brazil_fiscal_source_probe.py
+      - tools/probe_brazil_political_sources.py
+      - backend/tests/test_brazil_political_source_probe.py
 
 permissions:
   contents: read
@@ -68,6 +70,7 @@ jobs:
       b3: ${{ steps.route.outputs.b3 }}
       market: ${{ steps.route.outputs.market }}
       fiscal: ${{ steps.route.outputs.fiscal }}
+      political: ${{ steps.route.outputs.political }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -238,6 +241,18 @@ jobs:
         if: always() && !cancelled()
         run: python3 tools/diagnose_brazil_sources.py upstream
 
+
+  probe-political:
+    needs: select
+    if: needs.select.outputs.political == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Qualify official political publications
+        run: python3 tools/probe_brazil_political_sources.py
 
   probe-fiscal:
     needs: select

@@ -15,6 +15,8 @@ RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
 BRAZIL = {"tools/diagnose_brazil_sources.py"}
 BRAZIL_TEST = {"backend/tests/test_brazil_source_diagnostic.py"}
+POLITICAL = {"tools/probe_brazil_political_sources.py", "backend/tests/test_brazil_political_source_probe.py"}
+POLITICAL_SCOPE = POLITICAL | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 FISCAL = {"tools/probe_brazil_fiscal_sources.py", "backend/tests/test_brazil_fiscal_source_probe.py"}
 FISCAL_SCOPE = FISCAL | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 MARKET = {"tools/diagnose_brazil_market.py", "backend/tests/test_brazil_market_diagnostic.py"}
@@ -49,6 +51,8 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    if changed and changed & POLITICAL and changed <= POLITICAL_SCOPE:
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & FISCAL and changed <= FISCAL_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & MARKET and changed <= MARKET_SCOPE:
@@ -114,6 +118,7 @@ def main() -> None:
     results["source_status"] = select_source_status(event, choice, changed)
     results["b3"] = event == "pull_request" and changed is not None and bool(changed & B3)
     results["fiscal"] = event == "pull_request" and changed is not None and bool(changed & FISCAL)
+    results["political"] = event == "pull_request" and changed is not None and bool(changed & POLITICAL)
     results["market"] = (event == "workflow_dispatch" and choice == "brasil-marked") or (event == "pull_request" and changed is not None and bool(changed & MARKET))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in results.items():
