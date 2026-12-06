@@ -104,3 +104,58 @@ def test_independent_snapshot_row_and_bounded_read():
     loaded = asyncio.run(load_snapshot(repo, now=NOW))
     assert loaded["last_trade_date"] == "2026-12-04"
     assert asyncio.run(load_snapshot(repo, now=NOW + timedelta(days=8))) is None
+
+
+def test_periods_and_separate_market_read_model():
+    from brazil_b3_indices import market_summary, period_starts, refresh_slot
+    assert refresh_slot(NOW)
+    assert not refresh_slot(NOW.replace(minute=30))
+    assert refresh_slot(NOW.replace(hour=16))
+    series = {code: {} for code in ("IBOV", "SMLL")}
+    for year in (2024, 2025, 2026):
+        points = parse_matrix(matrix(year, CUTOFF), year, CUTOFF)
+        for values in series.values():
+            values.update(points)
+    snapshot = {"schema": 1, "source": "B3", "as_of_date": CUTOFF.isoformat(),
+                "fetched_at": NOW.isoformat(), "series": series}
+    dates = sorted(series["IBOV"])
+    starts = period_starts(dates)
+    assert starts["1d"] == dates[-2]
+    assert starts["5d"] == dates[-6]
+    assert starts["20d"] == dates[-21]
+    assert starts["ytd"] < "2026-01-01"
+    assert "1y" in starts
+
+    class Repo:
+        async def first(self, sql, args):
+            assert args[0] == STATE_KEY
+            return {"value": json.dumps(snapshot)}
+        async def all(self, sql, args):
+            assert args == (min(starts.values()), dates[-1])
+            if "market_prices" in sql:
+                assert "mp.price_type='CLOSE'" in sql and "s.code='B3'" in sql
+                return [{"day": starts["1d"], "price": 10}, {"day": dates[-1], "price": 11}]
+            assert "NORGES_BANK" in sql and "ECB" in sql
+            return [{"day": starts["1d"], "rate": 2}, {"day": dates[-1], "rate": 1.8}]
+
+    result = asyncio.run(market_summary(Repo(), now=NOW))
+    assert result["ready"]
+    assert result["end_date"] == dates[-1]
+    assert result["periods"]["1d"]["BMOB3"] == pytest.approx(10)
+    assert result["periods"]["1d"]["BMOB3_NOK"] == pytest.approx(-1)
+    assert result["periods"]["20d"]["BMOB3"] is None
+
+
+def test_optional_refresh_does_not_retry_outside_slots_or_raise_on_failure():
+    from brazil_b3_indices import refresh_optional
+    class Repo:
+        async def first(self, sql, args):
+            return None
+    calls = []
+    async def fetch(*args, **kwargs):
+        calls.append(args)
+        raise RuntimeError("private upstream response")
+    assert asyncio.run(refresh_optional(Repo(), now=NOW.replace(minute=30), fetcher=fetch)) == {"status": "skipped"}
+    assert not calls
+    assert asyncio.run(refresh_optional(Repo(), now=NOW, fetcher=fetch)) == {"status": "unavailable"}
+    assert len(calls) == 1

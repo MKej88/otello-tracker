@@ -559,6 +559,64 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   );
 }
 
+type MarketPeriod = {
+  start_date: string;
+  BMOB3?: number | null;
+  IBOV?: number | null;
+  SMLL?: number | null;
+  BRL_NOK?: number | null;
+  BMOB3_NOK?: number | null;
+  BMOB3_minus_IBOV_pp?: number | null;
+  BMOB3_minus_SMLL_pp?: number | null;
+};
+type BrazilMarket = {
+  ready: boolean;
+  end_date?: string;
+  fetched_at?: string;
+  stale?: boolean;
+  periods?: Record<string, MarketPeriod>;
+};
+
+function BrazilMarketCard() {
+  const {data, refreshFailed} = usePollingResource<BrazilMarket>("/api/brazil/market", REFRESH_MS);
+  const [period, setPeriod] = useState("20d");
+  const options = [["1d", "1 dag"], ["5d", "5 dager"], ["20d", "20 dager"], ["ytd", "Hittil i år"], ["1y", "1 år"]];
+  const selected = data?.periods?.[period];
+  const rows = [
+    ["Bemobi", selected?.BMOB3],
+    ["Ibovespa", selected?.IBOV],
+    ["Small Cap (SMLL)", selected?.SMLL],
+    ["BRL/NOK", selected?.BRL_NOK],
+    ["Bemobi målt i NOK", selected?.BMOB3_NOK],
+  ] as const;
+  const scale = Math.max(1, ...rows.map(([,value]) => typeof value === "number" && Number.isFinite(value) ? Math.abs(value) : 0));
+  return (
+    <section className="card brazilMarketCard">
+      <div className="sectionHeading compactHeading"><div><span className="label">MARKEDSUTVIKLING</span><h2>Bemobi mot det brasilianske markedet</h2></div></div>
+      <div className="brazilMarketPeriods" role="group" aria-label="Periode">
+        {options.map(([key,label]) => <button type="button" key={key} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}
+      </div>
+      {!data?.ready ? <p className="brazilDataDate">{refreshFailed || data ? "Indekshistorikk er foreløpig utilgjengelig. Øvrige Brasil-data påvirkes ikke." : "Henter mellomlagret markedshistorikk…"}</p> : <>
+        <p className="brazilDataDate">D−1 · {dateLabel(selected?.start_date)} – {dateLabel(data.end_date)}{data.stale || refreshFailed ? " · Sist tilgjengelige data" : ""}</p>
+        {!selected ? <p className="brazilDataDate">Historikken dekker ikke valgt periode.</p> : <>
+        <div className="brazilMarketRows">
+          {rows.map(([label,value]) => {
+            const valid = typeof value === "number" && Number.isFinite(value);
+            const tone = valid && value !== 0 ? value > 0 ? "positive" : "negative" : "";
+            return <div className="brazilMarketRow" key={label}><span>{label}</span><div className="brazilMarketTrack" aria-hidden="true">{valid && <div className={"brazilMarketBar " + tone} style={{width: Math.abs(value) / scale * 50 + "%", left: value >= 0 ? "50%" : (50 - Math.abs(value) / scale * 50) + "%"}} />}</div><strong className={"numeric " + tone}>{valid ? signed(value, 2) + " %" : "–"}</strong></div>;
+          })}
+        </div>
+        <div className="brazilMarketRelative">
+          <span>Bemobi mot Ibovespa <strong className="numeric">{selected.BMOB3_minus_IBOV_pp == null ? "–" : signed(selected.BMOB3_minus_IBOV_pp) + " pp"}</strong></span>
+          <span>Bemobi mot SMLL <strong className="numeric">{selected.BMOB3_minus_SMLL_pp == null ? "–" : signed(selected.BMOB3_minus_SMLL_pp) + " pp"}</strong></span>
+        </div>
+        </>}
+      </>}
+      <p className="brazilDataDate">Kilder: B3 (offisielle sluttkurser og totalavkastningsindekser), Norges Bank/ECB (referansekurser). Bemobi vises som prisavkastning uten utbytte; differanser mot indeksene er derfor ikke sammenlignbare totalavkastninger. Manglende eksakte måledatoer vises med tankestrek.</p>
+    </section>
+  );
+}
+
 export default function BrazilPage() {
   const { data, refreshFailed, lastUpdatedAt } = usePollingResource<BrazilPayload>(
     "/api/brazil/dashboard",
@@ -696,6 +754,7 @@ export default function BrazilPage() {
         </article>
       </section>
 
+      <BrazilMarketCard />
       <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
 
       <section className="card brazilChangeCard">

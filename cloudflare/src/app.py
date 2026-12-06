@@ -46,6 +46,7 @@ CACHE_POLICIES = {
     "/api/bemobi/consensus": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/bemobi/source-status": ("public, max-age=30", "public, max-age=120, stale-while-revalidate=300"),
     "/api/overview/events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=1800"),
+    "/api/brazil/market": ("public, max-age=60", "public, max-age=300"),
     "/api/brazil/dashboard": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/news-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/dashboard/history-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
@@ -517,6 +518,16 @@ async def get_brazil_dashboard(
         return payload
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid as_of_date") from exc
+
+
+@app.get("/api/brazil/market")
+async def get_brazil_market(request: Request) -> dict:
+    from brazil_b3_indices import market_summary
+    try:
+        return await market_summary(_repository(request))
+    except Exception:
+        # Optional market data must not affect the macro dashboard.
+        return {"ready": False, "reason": "market_data_unavailable"}
 
 
 @app.get("/api/dashboard/history-events")

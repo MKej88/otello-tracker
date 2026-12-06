@@ -920,3 +920,20 @@
 .brazilCalendarGrid > :only-child { grid-column: 1 / -1; }
 @media (max-width: 900px) { .brazilResearchGrid { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 760px) { .brazilDriverGrid { grid-template-columns: minmax(0,1fr); } }
+
+.brazilMarketCard { min-width: 0; }
+.brazilMarketPeriods { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.brazilMarketPeriods button { font: inherit; font-size: .76rem; padding: 5px 9px; border: 1px solid var(--ot-border-strong); border-radius: 6px; background: var(--ot-surface-raised); color: var(--ot-text); cursor: pointer; }
+.brazilMarketPeriods button[aria-pressed="true"] { font-weight: 700; border-color: var(--ot-text); }
+.brazilMarketRows { display: grid; gap: 8px; margin: 12px 0; }
+.brazilMarketRow { display: grid; grid-template-columns: minmax(95px,1fr) minmax(40px,2fr) minmax(60px,auto); align-items: center; gap: 8px; font-size: .8rem; }
+.brazilMarketRow strong { text-align: right; white-space: nowrap; }
+.brazilMarketTrack { position: relative; height: 12px; background: linear-gradient(to right,transparent 49.7%,var(--ot-border-strong) 49.7%,var(--ot-border-strong) 50.3%,transparent 50.3%); }
+.brazilMarketBar { position: absolute; top: 2px; height: 8px; border-radius: 2px; background: var(--ot-text-muted); }
+.brazilMarketBar.positive { background: var(--ot-positive); }
+.brazilMarketBar.negative { background: var(--ot-negative); }
+.brazilMarketRow .positive { color: var(--ot-positive); }
+.brazilMarketRow .negative { color: var(--ot-negative); }
+.brazilMarketRelative { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: .8rem; }
+.brazilMarketRelative strong { margin-left: 6px; }
+@media (max-width: 420px) { .brazilMarketRow { grid-template-columns: minmax(90px,1fr) minmax(24px,.7fr) minmax(58px,auto); gap: 5px; } }
