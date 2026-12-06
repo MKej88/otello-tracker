@@ -84,7 +84,6 @@ async def build_dashboard(repository: Any, *, as_of_date: str | None = None) -> 
 
 
 async def refresh_fx_macro_snapshot(repository: Any) -> dict:
-    from datetime import date
     try:
         from .fx_macro_sources import collect_fx_macro, STATE_KEY as FX_MACRO_STATE_KEY
     except ImportError:
