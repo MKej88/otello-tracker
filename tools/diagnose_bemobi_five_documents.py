@@ -1197,6 +1197,51 @@ def compare_pdf_sources(left, right, *, render=True):
     return result
 
 
+def unicode_recovery_diagnostic(source):
+    """Reproduce the source-digit condition without model calls or publishing text."""
+    import asyncio
+    from bemobi_document_translation import _VALUE_RE
+    from bemobi_numeric_recovery import recover_numeric_text
+
+    class IdentityProvider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            # Echo the digit-free JSON exactly, exercising the real splitter,
+            # reconstruction, and row checks without an external AI provider.
+            fields = json.loads(payload)
+            if any(ch.isdigit() for value in fields.values() for ch in value):
+                raise ValueError("unexpected_digit")
+            return payload
+
+    chunks = stable_chunks(source)
+    candidates = [(chunk_id, chunk) for chunk_id, chunk in chunks
+                  if any(ch.isdigit() and not ch.isdecimal() for ch in chunk)]
+    result = {
+        "nondecimal_digit_count": sum(ch.isdigit() and not ch.isdecimal() for ch in source),
+        "candidate_chunks": len(candidates), "chunks_checked": 0,
+        "identity_roundtrips": 0, "details": [],
+    }
+    for chunk_id, chunk in candidates[:MAX_DOCUMENT_CHUNKS]:
+        provider = IdentityProvider()
+        trace = {}
+        recovered = asyncio.run(recover_numeric_text(
+            provider, chunk, value_pattern=_VALUE_RE,
+            row_signature=financial_row_signature, trace=trace,
+        ))
+        result["chunks_checked"] += 1
+        accepted = recovered == chunk
+        result["identity_roundtrips"] += int(accepted)
+        result["details"].append({
+            "chunk": chunk_id, "identity_roundtrip": accepted,
+            "local_calls": provider.calls,
+            "rejection": trace.get("numeric_recovery_rejection"),
+        })
+    result["all_candidates_verified"] = bool(candidates) and result["identity_roundtrips"] == len(candidates)
+    return result
+
+
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -1230,6 +1275,11 @@ def diagnose(folder):
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))
             if document_id in REPLAY_PARTS:
                 prepare_replay(folder, document_id, source)
+            if document_id == 292:
+                try:
+                    print(json.dumps({"document_id": document_id, "unicode_recovery": unicode_recovery_diagnostic(source)}, sort_keys=True))
+                except Exception:
+                    print(json.dumps({"document_id": document_id, "unicode_recovery": "unavailable"}))
             audit_ready_original(folder,ready_rows,document_id,raw)
         except MirrorFailure as exc:
             print(json.dumps({"document_id": document_id, "original": "not_verified_or_unreadable",
