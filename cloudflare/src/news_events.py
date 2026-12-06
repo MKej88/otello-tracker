@@ -212,7 +212,7 @@ def _event(
 
 async def news_source_freshness(repository, *, now: datetime | None = None) -> dict:
     """Measure source checks, not the age of the most recent company announcement."""
-    rows, archive, fast_newsweb = await asyncio.gather(
+    rows, state_rows = await asyncio.gather(
         repository.all(
         """SELECT s.code, sh.checked_at, sh.status
         FROM sources s
@@ -221,9 +221,15 @@ async def news_source_freshness(repository, *, now: datetime | None = None) -> d
             ORDER BY checked_at DESC, id DESC LIMIT 1
         )
         WHERE s.code IN ('NEWSWEB', 'CVM', 'BEMOBI_IR')""", ()),
-        repository.first("SELECT value FROM runtime_state WHERE key=? LIMIT 1", ("cvm_ipe_archive_freshness",)),
-        repository.first("SELECT value,updated_at FROM runtime_state WHERE key=? LIMIT 1", (NEWSWEB_FAST_CHECK_KEY,)),
+        # Read both independent indexed keys with one D1 binding call.
+        repository.all(
+            "SELECT key,value,updated_at FROM runtime_state WHERE key IN (?,?)",
+            ("cvm_ipe_archive_freshness", NEWSWEB_FAST_CHECK_KEY),
+        ),
     )
+    by_key = {row["key"]: row for row in state_rows}
+    archive = by_key.get("cvm_ipe_archive_freshness")
+    fast_newsweb = by_key.get(NEWSWEB_FAST_CHECK_KEY)
     by_code = {row["code"]: row for row in rows}
     current = now or datetime.now(UTC)
     nightly_newsweb = by_code.get("NEWSWEB", {})
