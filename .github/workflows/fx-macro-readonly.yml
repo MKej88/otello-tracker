@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/fx-macro-readonly.yml
       - tools/check_fx_macro_readonly.py
+      - cloudflare/src/fx_macro_sources.py
+      - cloudflare/tests/test_fx_macro_sources.py
 permissions:
   contents: read
 jobs:

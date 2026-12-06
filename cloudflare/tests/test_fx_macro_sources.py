@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from datetime import date
@@ -7,7 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from fx_macro_sources import collect_fx_macro, metric, parse_series, rate_spread
+from fx_macro_sources import collect_fx_macro, fetch_metric, metric, parse_policy_rate_json, parse_series, rate_spread
 
 
 class FxMacroSourcesTest(unittest.IsolatedAsyncioTestCase):
@@ -47,3 +48,46 @@ class FxMacroSourcesTest(unittest.IsolatedAsyncioTestCase):
             result = await collect_fx_macro(as_of=target)
         self.assertEqual(result["brent"]["error_kind"], "invalid_series")
         self.assertNotIn("private upstream response", str(result))
+
+
+    def policy_json(self):
+        return {"data": {"structure": {"dimensions": {
+            "series": [
+                {"id": "FREQ", "values": [{"id": "B"}]},
+                {"id": "INSTRUMENT_TYPE", "values": [{"id": "KPRA"}]},
+                {"id": "TENOR", "values": [{"id": "RR"}, {"id": "SD"}]},
+                {"id": "UNIT_MEASURE", "values": [{"id": "R"}]},
+            ],
+            "observation": [{"id": "TIME_PERIOD", "values": [
+                {"id": "2026-11-04"}, {"id": "2026-12-04"}, {"id": "2026-12-07"}
+            ]}],
+        }}, "dataSets": [{"series": {
+            "0:0:0:0": {"observations": {"1": [3.5]}},
+            "0:0:1:0": {"observations": {"0": [4.25], "1": [4.5], "2": [9]}},
+        }}]}}
+
+    def test_policy_sdmx_json_checks_exact_series_and_dates(self):
+        target = date(2026, 12, 6)
+        rows = parse_policy_rate_json(json.dumps(self.policy_json()), as_of=target)
+        self.assertEqual(rows, [(date(2026, 11, 4), 4.25), (date(2026, 12, 4), 4.5)])
+        self.assertEqual(metric(rows, key="nok_policy_rate", as_of=target)["change_30d"], 0.25)
+        root = self.policy_json()["data"]
+        del root["dataSets"][0]["series"]["0:0:1:0"]
+        with self.assertRaises(ValueError):
+            parse_policy_rate_json(json.dumps(root), as_of=target)
+
+    async def test_policy_fetch_requests_json_and_reads_json_response(self):
+        body = json.dumps(self.policy_json())
+
+        class Response:
+            ok = True
+            status = 200
+
+            async def text(self):
+                return body
+
+        fetcher = AsyncMock(return_value=Response())
+        result = await fetch_metric("nok_policy_rate", as_of=date(2026, 12, 6), fetcher=fetcher)
+        self.assertEqual(result["value"], 4.5)
+        self.assertIn("format=sdmx-json", fetcher.await_args.args[0])
+        self.assertIn("application/vnd.sdmx.data+json", fetcher.await_args.kwargs["headers"]["Accept"])
