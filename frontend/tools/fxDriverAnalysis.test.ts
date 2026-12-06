@@ -50,3 +50,8 @@ test("samme analyse støtter både 1M- og YTD-periodedata", () => {
   assert.ok(periods.m1!.totalPct < 0);
   assert.ok(periods.ytd!.totalPct > 0);
 });
+
+test("avviser ugyldige valutakryss", () => {
+  assert.equal(analyzeFxDrivers(-100, 0), null);
+  assert.equal(analyzeFxDrivers(0, -100), null);
+});
