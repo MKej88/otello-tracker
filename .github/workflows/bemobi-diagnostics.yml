@@ -47,6 +47,8 @@ on:
       - backend/tests/test_b3_index_source_probe.py
       - tools/diagnose_brazil_market.py
       - backend/tests/test_brazil_market_diagnostic.py
+      - tools/probe_brazil_fiscal_sources.py
+      - backend/tests/test_brazil_fiscal_source_probe.py
 
 permissions:
   contents: read
@@ -65,6 +67,7 @@ jobs:
       source_status: ${{ steps.route.outputs.source_status }}
       b3: ${{ steps.route.outputs.b3 }}
       market: ${{ steps.route.outputs.market }}
+      fiscal: ${{ steps.route.outputs.fiscal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -235,6 +238,18 @@ jobs:
         if: always() && !cancelled()
         run: python3 tools/diagnose_brazil_sources.py upstream
 
+
+  probe-fiscal:
+    needs: select
+    if: needs.select.outputs.fiscal == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Qualify official BCB fiscal series
+        run: python3 tools/probe_brazil_fiscal_sources.py
 
   diagnose-brazil-market:
     needs: select
