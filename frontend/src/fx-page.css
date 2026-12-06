@@ -58,7 +58,7 @@
 
 .fxKpiGrid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -637,7 +637,7 @@
 
 @media (max-width: 1280px) {
   .fxKpiGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -761,7 +761,7 @@
 
   .fxKpi:first-child,
   .fxKpi:last-child {
-    grid-column: 1 / -1;
+    grid-column: auto;
   }
 
   .fxKpi strong {
@@ -992,4 +992,40 @@
   .fxTable tbody tr {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Compact investor layout, following the responsive history-page card grid. */
+.fxPage .fxPrimaryGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.fxPrimaryGrid .fxSectionHead { flex-wrap: wrap; gap: 10px; }
+.fxPrimaryGrid .fxHistorySummary { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
+.fxPrimaryGrid .fxHistorySummary > div { min-width: 0; padding: 9px; }
+.fxPrimaryGrid .fxHistorySummary strong { overflow-wrap: anywhere; }
+.fxChartControls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 12px; }
+.fxChartControls label { font-size: 12px; color: var(--ot-text-secondary); display: flex; align-items: center; gap: 5px; }
+.fxChartReference { stroke: var(--ot-text-muted); stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.fxLegend i.reference { background: var(--ot-text-muted); }
+.fxDistributionTrack { position: relative; overflow: visible; margin: 12px 3px; }
+.fxDistributionTrack .fxDistributionBand { position: absolute; background: var(--ot-accent); opacity: .45; }
+.fxDistributionMedian, .fxDistributionSpot { position: absolute; top: -5px; height: 18px; width: 2px; background: var(--ot-text-muted); transform: translateX(-50%); }
+.fxDistributionSpot { width: 4px; background: var(--ot-accent-strong); border-radius: 2px; }
+.fxCalcHeading { display: flex; justify-content: space-between; gap: 8px; margin: 18px 0 8px; color: var(--ot-text-secondary); font-size: 13px; }
+.fxCalculatorCard input[type="range"] { width: 100%; accent-color: var(--ot-accent-strong); }
+.fxCalcPresets { display: flex; gap: 5px; flex-wrap: wrap; margin: 8px 0 16px; }
+.fxCalcPresets button { flex: 1 1 auto; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--ot-border-soft); background: var(--ot-surface); color: var(--ot-text); cursor: pointer; }
+.fxCalcPresets button.active { background: var(--ot-accent-soft); border-color: var(--ot-accent-border); }
+.fxCalcPresets button:disabled { opacity: .5; cursor: default; }
+.fxCalcResults { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.fxCalcResults > div { padding: 12px; border: 1px solid var(--ot-border-soft); border-radius: 8px; background: var(--ot-surface-muted); min-width: 0; display: grid; gap: 6px; }
+.fxCalcResults span { font-size: 12px; color: var(--ot-text-secondary); }
+.fxCalcResults strong { font-size: 22px; overflow-wrap: anywhere; }
+@media (max-width: 1120px) {
+  .fxPage .fxPrimaryGrid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 680px) {
+  .fxRangeButtons { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .fxPrimaryGrid .fxHistorySummary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .fxCalcResults strong { font-size: 18px; }
 }

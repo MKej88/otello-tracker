@@ -25,7 +25,7 @@ test("sensitivity cells keep the five original financial columns as mobile label
 test("mobile FX layout keeps filters, KPIs, history, and scenarios readable", () => {
   assert.match(css, /@media \(max-width: 680px\)/);
   assert.match(css, /\.fxRangeButtons\s*\{\s*display: grid;/);
-  assert.match(css, /\.fxKpi:first-child,\s*\.fxKpi:last-child\s*\{\s*grid-column: 1 \/ -1;/);
+  assert.match(css, /\.fxKpi:first-child,\s*\.fxKpi:last-child\s*\{\s*grid-column: auto;/);
   assert.match(css, /\.fxHistorySummary > div:last-child\s*\{\s*grid-column: 1 \/ -1;/);
   assert.match(css, /\.fxTableWrap\s*\{\s*min-width: 0;\s*overflow: visible;/);
 });
@@ -48,4 +48,13 @@ test("operational FX uses documented Q3 organic growth and preserves Q2 comparis
   assert.match(page, /d6585680-2620-41e0-af83-4d8f5c093765/);
   assert.match(page, /separat fra NOK-omregningen av Otellos Bemobi-post/);
   assert.doesNotMatch(page, /<h2>2Q26: 15 % → 20 %<\/h2>/);
+});
+
+test("FX investor layout contains chart modes, calculator, and historical price distribution", () => {
+  assert.match(page, /waitingForOsloClose\(afterOslo\)/);
+  assert.match(page, /waitingOslo \? null : displayedFxMovement/);
+  assert.match(page, /chartMode === "nav"/);
+  assert.match(page, /fxScenario\(spot, exposure, scenarioPct\)/);
+  assert.match(page, /distribution\.spotPosition/);
+  assert.match(css, /\.fxPage \.fxPrimaryGrid\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
 });
