@@ -573,3 +573,15 @@ def test_checkpoint_attribution_distinguishes_translation_and_rendering():
     assert bad["checkpoint_numeric_match"] is False
     assert checkpoint_attribution(row,source,translated,pdf,b"broken")["checkpoint_status"]=="identity_or_integrity_mismatch"
     assert checkpoint_attribution(row,source,translated,pdf,None)["checkpoint_status"]=="unavailable"
+
+
+def test_unicode_recovery_diagnostic_checks_real_splitter_without_source_output():
+    from diagnose_bemobi_five_documents import unicode_recovery_diagnostic
+    source = "Receita² margem 12,5 %\nCustos₁ 100  200\nNota³ 100"
+    result = unicode_recovery_diagnostic(source)
+    assert result["nondecimal_digit_count"] == 3
+    assert result["candidate_chunks"] == result["chunks_checked"] == 1
+    assert result["identity_roundtrips"] == 1
+    assert result["all_candidates_verified"]
+    assert "Receita" not in str(result)
+    assert not unicode_recovery_diagnostic("Receita 100")["all_candidates_verified"]
