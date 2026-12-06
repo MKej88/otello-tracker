@@ -15,6 +15,8 @@ RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
 BRAZIL = {"tools/diagnose_brazil_sources.py"}
 BRAZIL_TEST = {"backend/tests/test_brazil_source_diagnostic.py"}
+MARKET = {"tools/diagnose_brazil_market.py", "backend/tests/test_brazil_market_diagnostic.py"}
+MARKET_SCOPE = MARKET | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py"}
 B3 = {"tools/probe_b3_index_history.py", "backend/tests/test_b3_index_source_probe.py"}
 B3_SCOPE = B3 | COMMON | {"backend/tests/test_select_bemobi_diagnostics.py", "tools/production_deploy_scope.py", "backend/tests/test_production_deploy_gate.py", "docs/b3-index-source-qualification.md"}
 SOURCE_STATUS = {"tools/diagnose_bemobi_source_status.py"}
@@ -33,7 +35,7 @@ def select_source_status(event: str, choice: str = "", changed: set[str] | None 
 
 def select(event: str, choice: str = "", changed: set[str] | None = None) -> dict[str, bool]:
     if event == "workflow_dispatch":
-        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "kildestatus", "alle"}:
+        if choice not in {"fem-dokumenter", "verdi-reproduksjon", "oversettelsesarkiv", "cvm-kilder", "oppgjor-jcp", "brasil-kilder", "brasil-marked", "kildestatus", "alle"}:
             raise ValueError("Ugyldig kontrollvalg")
         return {
             "five": choice in {"fem-dokumenter", "verdi-reproduksjon", "alle"},
@@ -45,6 +47,8 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    if changed and changed & MARKET and changed <= MARKET_SCOPE:
+        return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & B3 and changed <= B3_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & SOURCE_STATUS and changed <= SOURCE_STATUS_SCOPE:
@@ -105,6 +109,7 @@ def main() -> None:
     results = select(event, choice, changed)
     results["source_status"] = select_source_status(event, choice, changed)
     results["b3"] = event == "pull_request" and changed is not None and bool(changed & B3)
+    results["market"] = (event == "workflow_dispatch" and choice == "brasil-marked") or (event == "pull_request" and changed is not None and bool(changed & MARKET))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for key, value in results.items():
             output.write(f"{key}={str(value).lower()}\n")

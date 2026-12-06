@@ -19,6 +19,7 @@ from select_bemobi_diagnostics import changed_paths, select, select_source_statu
         ("alle", (True, True, True, True, True)),
         ("oppgjor-jcp", (False, False, False, True, False)),
         ("brasil-kilder", (False, False, False, False, True)),
+        ("brasil-marked", (False, False, False, False, False)),
         ("kildestatus", (False, False, False, False, False)),
     ],
 )
@@ -140,3 +141,17 @@ def test_b3_probe_is_pr_only_and_isolated():
     assert "github.event_name == 'pull_request'" in job
     assert "secrets." not in job and "environment:" not in job
     assert "persist-credentials: false" in job
+
+
+def test_market_production_check_is_isolated():
+    paths = {"tools/diagnose_brazil_market.py", "backend/tests/test_brazil_market_diagnostic.py",
+             ".github/workflows/bemobi-diagnostics.yml", "tools/select_bemobi_diagnostics.py",
+             "tools/production_deploy_scope.py", "backend/tests/test_select_bemobi_diagnostics.py"}
+    assert not any(select("pull_request", changed=paths).values())
+    assert not any(select("push", changed=paths).values())
+    assert not any(select("workflow_dispatch", "brasil-marked").values())
+    assert select("pull_request", changed=paths | {"tools/probe_bemobi_cvm_rad.py"})["rad"]
+    workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
+    job = workflow.split("\n  diagnose-brazil-market:", 1)[1].split("\n  probe-b3:", 1)[0]
+    assert "secrets." not in job and "environment:" not in job
+    assert "--require-ready" in job
