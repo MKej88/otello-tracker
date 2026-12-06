@@ -125,3 +125,18 @@ def test_public_source_status_route_and_redaction():
     assert "secret" not in str(result)
     with pytest.raises(ValueError):
         summarize({"items": items[:-1]})
+
+
+def test_b3_probe_is_pr_only_and_isolated():
+    paths = {"tools/probe_b3_index_history.py", "backend/tests/test_b3_index_source_probe.py",
+             ".github/workflows/bemobi-diagnostics.yml", "tools/select_bemobi_diagnostics.py",
+             "tools/production_deploy_scope.py", "backend/tests/test_select_bemobi_diagnostics.py",
+             "docs/b3-index-source-qualification.md"}
+    assert not any(select("push", changed=paths).values())
+    assert not any(select("pull_request", changed=paths).values())
+    assert select("pull_request", changed=paths | {"tools/probe_bemobi_cvm_rad.py"})["rad"]
+    workflow = (ROOT / ".github/workflows/bemobi-diagnostics.yml").read_text()
+    job = workflow.split("\n  probe-b3:", 1)[1].split("\n  diagnose-source-status:", 1)[0]
+    assert "github.event_name == 'pull_request'" in job
+    assert "secrets." not in job and "environment:" not in job
+    assert "persist-credentials: false" in job
