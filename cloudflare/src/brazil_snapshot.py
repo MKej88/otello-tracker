@@ -72,7 +72,34 @@ async def build_dashboard(repository: Any, *, as_of_date: str | None = None) -> 
         from .brazil_dashboard_v2 import brazil_dashboard
     except ImportError:
         from brazil_dashboard_v2 import brazil_dashboard
-    return await brazil_dashboard(repository, as_of_date=as_of_date)
+    payload = await brazil_dashboard(repository, as_of_date=as_of_date)
+    # Only the scheduled current snapshot needs these optional FX inputs.
+    if as_of_date is not None or not payload.get("ready"):
+        return payload
+    try:
+        from datetime import date
+        try:
+            from .fx_macro_sources import collect_fx_macro, rate_spread
+        except ImportError:
+            from fx_macro_sources import collect_fx_macro, rate_spread
+        target = date.fromisoformat(payload["as_of_date"])
+        previous = {}
+        try:
+            cached = await load_snapshot(repository, allow_stale=True)
+            previous = (cached or {}).get("fx_macro") or {}
+        except Exception:
+            pass
+        optional = await collect_fx_macro(as_of=target, previous=previous)
+        selic = (payload.get("metrics") or {}).get("selic")
+        status = (payload.get("source_status") or {}).get("selic") or {}
+        optional["rate_spread_pp"] = (
+            None if status.get("fallback") else rate_spread(selic, optional.get("nok_policy_rate"), as_of=target)
+        )
+        payload["fx_macro"] = optional
+    except Exception:
+        # Optional sources never change the core Brazil snapshot readiness.
+        pass
+    return payload
 
 
 async def load_snapshot(
