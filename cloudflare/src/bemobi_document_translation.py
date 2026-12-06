@@ -747,23 +747,30 @@ def render_norwegian_pdf(title: str, published_at: str, body: str) -> bytes:
     return bytes(result)
 
 
-def verified_duplicate_pdf(original: str, payload: bytes, published_at: str) -> bool:
-    """Reject legacy READY artifacts whose body does not preserve source numbers."""
+def verified_pdf_body(payload: bytes, published_at: str) -> str | None:
+    """Extract only a readable, correctly labelled translation body."""
     try:
         reader = PdfReader(io.BytesIO(payload), strict=True)
         if reader.is_encrypted or not reader.pages:
-            return False
+            return None
         text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
         header, marker, body = text.partition("autoritative kilden.")
         if (not marker or "UOFFISIELL NORSK OVERSETTELSE" not in header
                 or "Bemobi Mobile Tech S.A." not in header
                 or not published_at[:10] or published_at[:10] not in header
-                or not original.strip() or not body.strip()):
-            return False
-        return (not validate_preserved_values(original, body)
-                and numeric_occurrences_match(original, body))
+                or not body.strip()):
+            return None
+        return body.strip()
     except Exception:
-        return False
+        return None
+
+
+def verified_duplicate_pdf(original: str, payload: bytes, published_at: str) -> bool:
+    """Reject legacy READY artifacts whose body does not preserve source numbers."""
+    body = verified_pdf_body(payload, published_at)
+    return bool(original.strip() and body is not None
+                and not validate_preserved_values(original, body)
+                and numeric_occurrences_match(original, body))
 
 
 _TRANSLATE_INSTRUCTION = """Oversett hele dokumentdelen fra portugisisk eller engelsk til norsk bokmål. Bevar overskrifter, avsnitt, nummerering og tabellstruktur. Ikke endre, utelat eller tolke tall, valuta, prosenter, datoer, selskapsnavn, personnavn eller registreringsnumre. Bruk konsekvent: juros sobre capital próprio = renter på egenkapital (JCP), programa de recompra de ações = tilbakekjøpsprogram for aksjer, fato relevante = vesentlig melding, assembleia geral = generalforsamling, conselho de administração = styret. Returner bare oversettelsen."""
@@ -1146,7 +1153,7 @@ async def process_pending_translations(
                 metadata = {}
             if not isinstance(metadata, dict):
                 metadata = {}
-            campaign = metadata.get("translation_numeric_recovery_v1")
+            campaign = metadata.get("translation_ready_repair_v1") or metadata.get("translation_numeric_recovery_v1")
             expected_pdf = campaign.get("verified_pdf_sha256") if isinstance(campaign, dict) else None
             # Reuse the exact verified mirror for CVM campaign documents.
             # A later upstream response may not have identical transport bytes.
@@ -1483,9 +1490,11 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             and not result["selected"] and (probe is None or probe["status"] == "ok")):
         stage = "import"
         try:
-            from bemobi_translation_recovery import requeue_one_verified_failure
+            from bemobi_translation_recovery import requeue_one_verified_failure, requeue_one_verified_ready
             stage = "campaign"
-            recovery = await requeue_one_verified_failure(repository, bucket, provider)
+            recovery = await requeue_one_verified_ready(repository, bucket, provider)
+            if recovery is None:
+                recovery = await requeue_one_verified_failure(repository, bucket, provider)
             if recovery is not None and recovery.get("status") == "requeued":
                 stage = "queue_health"
                 queue = await translation_queue_health(repository)
