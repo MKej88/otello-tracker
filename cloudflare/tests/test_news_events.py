@@ -23,12 +23,10 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
             nightly = "OK"
             cvm = "OK"
 
-            async def first(self, query, parameters=()):
-                if parameters == ("newsweb_fast_check_v1",):
-                    return {"value": json.dumps({"status": self.status}), "updated_at": self.stamp}
-                return None
-
             async def all(self, query, parameters):
+                if "FROM runtime_state" in query:
+                    return [{"key": "newsweb_fast_check_v1",
+                             "value": json.dumps({"status": self.status}), "updated_at": self.stamp}]
                 return [
                     {"code": "NEWSWEB", "checked_at": "2026-09-30T03:40:00Z", "status": self.nightly},
                     {"code": "CVM", "checked_at": "2026-09-30T03:41:00Z", "status": self.cvm},
@@ -60,6 +58,8 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
             async def all(self, query, parameters):
+                if "FROM runtime_state" in query:
+                    return []
                 return [
                     {"code": "NEWSWEB", "checked_at": "2026-09-30T11:00:00Z", "status": "OK"},
                     {"code": "CVM", "checked_at": "2026-09-30T03:40:00Z", "status": "OK"},
@@ -75,6 +75,8 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
             async def all(self, query, parameters):
+                if "FROM runtime_state" in query:
+                    return []
                 return [
                     {"code": "NEWSWEB", "checked_at": "2026-09-30T11:00:00Z", "status": "OK"},
                     {"code": "CVM", "checked_at": "2026-09-28T03:40:00Z", "status": "OK"},
@@ -90,6 +92,8 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
                 return None
 
             async def all(self, query, parameters):
+                if "FROM runtime_state" in query:
+                    return []
                 return [{"code": "NEWSWEB", "checked_at": "invalid", "status": "OK"}]
         result = await news_source_freshness(Repository())
         self.assertIsNone(result["checked_at"])
@@ -99,13 +103,56 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
     async def test_successful_http_check_does_not_hide_old_cvm_archive(self):
         class Repository:
             async def all(self, query, parameters):
+                if "FROM runtime_state" in query:
+                    return [{"key": "cvm_ipe_archive_freshness",
+                             "value": '{"data_date":"2026-10-11","checked_date":"2026-10-17"}'}]
                 return [{"code": code, "checked_at": "2026-10-17T08:00:00Z", "status": "OK"}
                         for code in ("NEWSWEB", "CVM", "BEMOBI_IR")]
-            async def first(self, query, parameters=()):
-                return {"value": '{"data_date":"2026-10-11","checked_date":"2026-10-17"}'}
         result = await news_source_freshness(Repository(), now=datetime(2026, 10, 17, 8, 10, tzinfo=UTC))
         self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-11", result["warning"])
 
+
+    async def test_combined_runtime_state_read_preserves_both_keys_and_missing_keys(self):
+        import json
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE runtime_state(key TEXT PRIMARY KEY,value TEXT,updated_at TEXT);
+            CREATE TABLE sources(id INTEGER PRIMARY KEY,code TEXT);
+            CREATE TABLE source_health(id INTEGER PRIMARY KEY,source_id INTEGER,checked_at TEXT,status TEXT);
+            INSERT INTO sources VALUES(1,'NEWSWEB'),(2,'CVM'),(3,'BEMOBI_IR');
+            INSERT INTO source_health VALUES
+                (1,1,'2026-10-17T03:00:00Z','OK'),
+                (2,2,'2026-10-17T07:00:00Z','OK'),
+                (3,3,'2026-10-17T07:00:00Z','OK');
+        """)
+        db.executemany("INSERT INTO runtime_state VALUES(?,?,?)", [
+            ("newsweb_fast_check_v1", json.dumps({"status": "OK"}), "2026-10-17T08:00:00Z"),
+            ("cvm_ipe_archive_freshness", json.dumps({"data_date": "2026-10-11"}), "2026-10-17T08:00:00Z"),
+            ("unrelated", "{}", "2026-10-17T08:00:00Z"),
+        ])
+
+        class Repository:
+            calls = 0
+            async def all(self, query, parameters=()):
+                self.calls += 1
+                return [dict(row) for row in db.execute(query, parameters)]
+
+        repo = Repository()
+        now = datetime(2026, 10, 17, 8, 10, tzinfo=UTC)
+        result = await news_source_freshness(repo, now=now)
+        self.assertEqual(repo.calls, 2)
+        self.assertEqual(result["checked_at"], "2026-10-17T07:00:00+00:00")
+        self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-11", result["warning"])
+        self.assertNotIn("NewsWeb:", result["warning"])
+        db.execute("DELETE FROM runtime_state WHERE key='newsweb_fast_check_v1'")
+        result = await news_source_freshness(repo, now=now)
+        self.assertIn("NewsWeb: kontrollen er forsinket", result["warning"])
+        db.execute("DELETE FROM runtime_state WHERE key='cvm_ipe_archive_freshness'")
+        result = await news_source_freshness(repo, now=now)
+        self.assertIn("CVM: kildefilens alder er ikke kontrollert ennå", result["warning"])
 
 
 class CompanyNameTest(unittest.TestCase):
@@ -231,11 +278,11 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
                 if "FROM company_news" in query:
                     await asyncio.wait_for(ir_started.wait(), timeout=0.5)
                     await asyncio.wait_for(archive_started.wait(), timeout=0.5)
+                if parameters == ("cvm_ipe_archive_freshness", "newsweb_fast_check_v1"):
+                    archive_started.set()
                 return []
 
             async def first(self, query, parameters=()):
-                if parameters == ("cvm_ipe_archive_freshness",):
-                    archive_started.set()
                 return None
 
         async def ir_read(repository, *, target_date):
@@ -279,7 +326,7 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(result["ready"])
-        self.assertGreaterEqual(max_active_reads, 8)
+        self.assertGreaterEqual(max_active_reads, 7)
 
 
 if __name__ == "__main__":
