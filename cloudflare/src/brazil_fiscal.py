@@ -73,7 +73,7 @@ def summarize(payload, now):
             "reference_date_12m": before["date"],
             "change_12m_pp": round(latest["value"]-before["value"], 6),
             "series": rows, "source": "Banco Central do Brasil / SGS",
-            "source_url": CATALOG[key], "stale": age > 65 or now-datetime.fromisoformat(payload["fetched_at"]) > timedelta(days=3),
+            "source_url": CATALOG[key], "stale": age > 80 or now-datetime.fromisoformat(payload["fetched_at"]) > timedelta(days=3),
         }
     return {"ready": bool(result), "fetched_at": payload["fetched_at"],
             "channel": CHANNEL, "metrics": result}
