@@ -1029,3 +1029,12 @@
   .fxPrimaryGrid .fxHistorySummary { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .fxCalcResults strong { font-size: 18px; }
 }
+
+/* Diverging, common-scale contribution bars (percentage points). */
+.fxPage .fxDriverRow { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(50px,1fr) auto; align-items:center; gap:10px; }
+.fxPage .fxDriverBar { display:block; position:relative; height:10px; border-radius:4px; background:var(--ot-track); }
+.fxDriverBar::after { content:""; position:absolute; top:-2px; bottom:-2px; left:50%; width:1px; background:var(--ot-text-muted); }
+.fxDriverBar i { position:absolute; top:0; bottom:0; border-radius:3px; background:var(--ot-text-muted); }
+.fxDriverBar i.positive { background:var(--ot-positive); }
+.fxDriverBar i.negative { background:var(--ot-negative); }
+@media(max-width:450px) { .fxPage .fxDriverRow { grid-template-columns:minmax(0,1fr) auto; } .fxPage .fxDriverBar { grid-column:1/-1; grid-row:2; } }
