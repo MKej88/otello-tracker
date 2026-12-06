@@ -286,7 +286,6 @@ class FullRefreshWorkflow(WorkflowEntrypoint):
         from life360_market_data import refresh_life360_market_data
         from newsweb_pdf_refresh import enrich_newsweb_buybacks_if_due
         from newsweb_reconciliation import reconcile_newsweb
-        from buyback_historical_repair import repair_historical_buyback_data
         from norges_bank_full_refresh import refresh_norges_bank_fx
         from otec_workflow_recovery import ensure_otec_eod
         from otello_report_ingestion import process_pending_otello_reports
@@ -615,19 +614,6 @@ class FullRefreshWorkflow(WorkflowEntrypoint):
             except Exception as exc:
                 source_results["newsweb"] = error_result(exc)
             await renew_lock("after NewsWeb")
-
-            @step.do(
-                "repair historical buyback evidence",
-                config={"retries": {"limit": 1, "delay": "1 minute"}, "timeout": "5 minutes"},
-            )
-            async def historical_buyback_step():
-                repository = PerformanceD1WriteRepository(self.env.DB)
-                return await repair_historical_buyback_data(repository, target_date=target_date)
-
-            try:
-                source_results["buyback_historical_repair"] = await historical_buyback_step()
-            except Exception as exc:
-                source_results["buyback_historical_repair"] = {**error_result(exc), "non_critical": True}
 
             @step.do(
                 "archive NewsWeb buyback PDFs",

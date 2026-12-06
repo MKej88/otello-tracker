@@ -130,6 +130,11 @@ innhenting, reservekilder og historisk proveniens.
 
 - Den raske oppdateringen kjører hvert 30. minutt og henter lette,
   inkrementelle data som markedspriser og NewsWeb-meldinger.
+- Historiske tilbakekjøpsmeldinger fra 20.06.2024 gjennomgås også i
+  30-minuttersjobben, etter ordinær oppdatering. Hver kjøring behandler
+  maksimalt ti manglende meldinger i ett månedsvindu, fortsetter fra lagret
+  fremdrift og stopper automatisk når den avgrensede historikken er komplett.
+  Kildedokumentasjonen påvirker ikke NAV eller transaksjonsregisteret direkte.
 - Exchangerate.dev BRL/NOK-intradag er aktivert for løpende estimert NAV
   etter at eier bekreftet tillatelse til bruk gjennom OtelloTrackers offentlige
   API-er 26.10.2026. Kilden sjekkes hvert 30. minutt via nøkkelfritt API,

@@ -69,6 +69,16 @@ class FastRefreshDiagnosticTests(unittest.TestCase):
         })
         self.assertEqual(self.assess(item)["severity"], "FAILURE")
 
+    def test_historical_buyback_warning_does_not_hide_nav_errors(self):
+        item = record("PARTIAL", errors=[{"step": "buyback_historical_repair"}],
+                      steps={"buyback_historical_repair": {"status": "partial", "non_critical": True},
+                             "dirty_nav": {"status": "ok"}})
+        self.assertEqual(self.assess(item)["severity"], "WARNING")
+        item = record("PARTIAL", errors=[{"step": "buyback_historical_repair"}, {"step": "dirty_nav"}],
+                      steps={"buyback_historical_repair": {"status": "partial", "non_critical": True},
+                             "dirty_nav": {"status": "error"}})
+        self.assertEqual(self.assess(item)["severity"], "FAILURE")
+
     def test_translation_queue_warning_does_not_hide_nav_errors(self):
         item = record("PARTIAL", errors=[{"step": "bemobi_translation"}],
                       steps={"bemobi_translation": {"status": "partial", "non_critical": True},

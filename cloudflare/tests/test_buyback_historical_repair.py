@@ -46,9 +46,8 @@ class HistoricalRepairTests(unittest.IsolatedAsyncioTestCase):
             first = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert first["written"] == 10
             assert first["next_from"] == "2024-06-20"
-            same = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
-            assert same["reason"] == "already_attempted_today"
-            second = await repair.repair_historical_buyback_data(repository,target_date="2026-12-06")
+            # Same Oslo date, next 30-minute refresh; legacy attempt_date must not block.
+            second = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert second["written"] == 2
             assert second["next_from"] == "2024-07-01"
             assert fetch.await_count == 12
@@ -60,9 +59,10 @@ class HistoricalRepairTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(repair,"discover_otec_messages",AsyncMock(side_effect=RuntimeError("offline"))):
             result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert result["status"] == "partial"
+            assert result["reason"] == "retry_next_refresh"
             assert repository.state["next_from"] == "2024-06-20"
         with patch.object(repair,"discover_otec_messages",AsyncMock(return_value=[])):
-            result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-06")
+            result = await repair.repair_historical_buyback_data(repository,target_date="2026-12-05")
             assert result["next_from"] == "2024-07-01"
 
     async def test_completed_scan_does_not_make_network_calls(self):

@@ -53,6 +53,7 @@ class ScheduledOtecActivityStatusTest(unittest.IsolatedAsyncioTestCase):
             patch.object(scheduled, "maybe_finalize_bmob3_eod", successful_step),
             patch.object(scheduled, "refresh_bmob3_intraday_price", successful_step),
             patch.object(scheduled, "collect_newsweb_fast", successful_step),
+            patch.object(scheduled, "repair_historical_buyback_data", successful_step),
             patch.object(
                 scheduled,
                 "sync_interest_income_anchors_from_report_result",
@@ -113,6 +114,7 @@ class ScheduledOtecActivityStatusTest(unittest.IsolatedAsyncioTestCase):
             patch.object(scheduled, "maybe_finalize_bmob3_eod", failing_step),
             patch.object(scheduled, "refresh_bmob3_intraday_price", successful_step),
             patch.object(scheduled, "collect_newsweb_fast", failing_step),
+            patch.object(scheduled, "repair_historical_buyback_data", successful_step),
             patch.object(scheduled, "process_pending_otello_reports", failing_step),
             patch.object(
                 scheduled,
