@@ -891,3 +891,32 @@
     flex: 1 1 85px;
   }
 }
+
+/* Investor overview: two balanced columns, with a single-column mobile flow. */
+.brazilPage { gap: 14px; min-width: 0; }
+.brazilDriverGrid, .brazilResearchGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.brazilResearchGrid > *, .brazilDriverCard { min-width: 0; }
+.brazilDriverCard { min-height: 0; }
+.brazilDriverCard:last-child { grid-column: auto; }
+.brazilDriverCard .brazilSpark, .brazilDriverCard .brazilSparkEmpty { margin: 8px 0 3px; height: 32px; }
+.brazilDriverCard p { padding-top: 8px; }
+.brazilDriverMainValue, .brazilRatePath, .brazilActivityPair { margin-top: 10px; }
+.brazilFocusHistory h2, .brazilRevisionCard h2 { margin: 4px 0 12px; font-size: 1.04rem; }
+.brazilFocusControls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.brazilFocusControls label { display: flex; flex-direction: column; gap: 4px; font-size: .72rem; color: var(--ot-text-muted); }
+.brazilFocusControls select { max-width: 100%; padding: 5px 7px; border: 1px solid var(--ot-border-strong); border-radius: 6px; color: var(--ot-text); background: var(--ot-surface-raised); font: inherit; }
+.brazilFocusCurrent { display: block; font-size: 1.5rem; }
+.brazilDataDate { font-size: .73rem; color: var(--ot-text-muted); line-height: 1.4; overflow-wrap: anywhere; }
+.brazilFocusAxis, .brazilFocusDates { display: flex; justify-content: space-between; font-size: .7rem; color: var(--ot-text-muted); }
+.brazilFocusAxis { margin-top: 12px; }
+.brazilFocusChart { width: 100%; height: 120px; color: var(--ot-chart-secondary); }
+.brazilFocusHistory details { margin-top: 8px; font-size: .75rem; }
+.brazilRevisionTable th, .brazilRevisionTable td { padding: 8px 6px; font-size: .75rem; white-space: nowrap; }
+.brazilRevisionTable .positive { color: var(--ot-positive); }
+.brazilRevisionTable .negative { color: var(--ot-negative); }
+.brazilCalendarGrid .brazilLatestCompact { grid-template-columns: minmax(0,1fr); gap: 10px; align-content: start; }
+.brazilCalendarGrid .brazilCompactEvent { grid-template-columns: 54px minmax(0,1fr); gap: 8px; }
+.brazilCalendarGrid .brazilCompactConsensus { grid-column: 2; align-items: flex-start; text-align: left; }
+.brazilCalendarGrid > :only-child { grid-column: 1 / -1; }
+@media (max-width: 900px) { .brazilResearchGrid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 760px) { .brazilDriverGrid { grid-template-columns: minmax(0,1fr); } }
