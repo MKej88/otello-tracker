@@ -111,6 +111,7 @@ jobs:
         run: python3 tools/refresh_brazil_fiscal.py publish "$RUNNER_TEMP/brazil-fiscal.json"
 
   collect-parliament:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -127,7 +128,6 @@ jobs:
 
   publish-parliament:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: collect-parliament
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: production
