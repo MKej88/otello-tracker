@@ -1502,26 +1502,40 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                         "ai_probe": probe, "queue": await translation_queue_health(repository),
                         "reason": "AI-produksjonstest feilet; dokumentforsøk ikke brukt"}
     diagnostics: list[dict[str, Any]] = []
-    result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
-    queue = await translation_queue_health(repository)
     recovery = None
-    # One bounded recovery campaign, not a series of per-document resets.
-    # Never compete with due ordinary work, an active retry or failed AI.
-    if (isinstance(provider, WorkersAIProvider) and not result["failed"]
-            and not result["selected"] and (probe is None or probe["status"] == "ok")):
+    # Reserve one existing queue slot for verified historical recovery when
+    # there is no active retry/processing claim. The campaign SELECT and CAS
+    # both enforce BUSY, and the usual queue handles the actual claim.
+    # Do not wait for every untouched backfill row to disappear: that can
+    # indefinitely starve the known defects as new documents keep arriving.
+    if isinstance(provider, WorkersAIProvider):
         stage = "import"
         try:
             from bemobi_translation_recovery import requeue_one_verified_failure, requeue_one_verified_ready
             stage = "campaign"
-            recovery = await requeue_one_verified_ready(repository, bucket, provider)
-            if recovery is None:
-                recovery = await requeue_one_verified_failure(repository, bucket, provider)
-            if recovery is not None and recovery.get("status") == "requeued":
-                stage = "queue_health"
-                queue = await translation_queue_health(repository)
+            # Even an idle invocation must pass the real AI probe before it
+            # changes an exhausted/READY row; no claim on provider failure.
+            if probe is None:
+                from bemobi_translation_recovery import SELECT_SQL, READY_SELECT_SQL
+                candidates = await repository.all(READY_SELECT_SQL, ())
+                if not candidates:
+                    candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
+                if candidates:
+                    probe = await probe_workers_ai(provider)
+            if probe is not None and probe["status"] == "ok":
+                recovery = await requeue_one_verified_ready(repository, bucket, provider)
+                if recovery is None:
+                    recovery = await requeue_one_verified_failure(repository, bucket, provider)
+            elif probe is not None:
+                return {"status": "partial", "non_critical": True, "model": provider.model,
+                        "selected": 0, "completed": 0, "failed": 0, "diagnostics": [],
+                        "ai_probe": probe, "queue": await translation_queue_health(repository),
+                        "reason": "AI-produksjonstest feilet; dokumentforsøk ikke brukt"}
         except Exception as exc:
             recovery = {"status": "unavailable", "stage": stage,
                         "error_kind": recovery_error_kind(exc)}
+    result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
+    queue = await translation_queue_health(repository)
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
         **result, "status": "partial" if warning else "ok", "non_critical": True,
