@@ -15,6 +15,7 @@ from bemobi_document_translation import (
     DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
     extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
     recovery_error_kind, verified_pdf_body, validate_preserved_values, MAX_PDF_BYTES,
+    MAX_CHECKPOINT_BYTES, is_safe_translated_key, _checkpoint_identity, _checkpoint_key,
 )
 from bemobi_cvm_rad import filing_identity
 from bemobi_ir_translation_intake import official_identity
@@ -178,11 +179,12 @@ async def requeue_one_verified_failure(repository, bucket, provider):
     return {"status": "no_verified_candidate"} if candidates else None
 
 
-# Only the three exact-source READY discrepancies confirmed on 05.12 in
-# #1133. The other two require source transport reconciliation first.
-READY_REPAIR_IDS = (7538, 7537, 5282)
+# All five discrepancies confirmed in #1133. The two transport variants
+# require a separate exact extracted-source/checkpoint proof below.
+READY_REPAIR_IDS = (7538, 7537, 5282, 1475, 292)
+TRANSPORT_REPAIR_IDS = (1475, 292)
 READY_GUARD = """
-sd.id IN (7538,7537,5282)
+sd.id IN (7538,7537,5282,1475,292)
 AND sd.translation_status='READY' AND sd.summary_status='READY'
 AND sd.translation_processed_at IS NOT NULL
 AND sd.translated_pdf_key IS NOT NULL
@@ -199,7 +201,7 @@ SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
  sd.translation_processed_at,sd.metadata_json,sd.content_sha256,sd.translated_pdf_key,
  'CVM' AS source_code
 FROM source_documents sd WHERE """ + READY_GUARD + " AND " + BUSY + """
-ORDER BY CASE sd.id WHEN 7538 THEN 0 WHEN 7537 THEN 1 ELSE 2 END
+ORDER BY CASE sd.id WHEN 7538 THEN 0 WHEN 7537 THEN 1 WHEN 5282 THEN 2 WHEN 1475 THEN 3 ELSE 4 END
 """
 READY_UPDATE_SQL = """
 UPDATE source_documents AS sd
@@ -209,6 +211,7 @@ SET translation_status='PENDING',translation_attempts=2,
  metadata_json=json_set(metadata_json,'$.translation_ready_repair_v1',
  json_object('previous_attempts',translation_attempts,
  'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'previous_pdf_key',translated_pdf_key,
  'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
 WHERE """ + READY_GUARD + " AND " + BUSY + """
 AND sd.id=? AND sd.url=? AND sd.external_id IS ?
@@ -225,8 +228,21 @@ async def verified_ready_discrepancy(bucket, row):
     if not filing_identity(row["url"]):
         return None
     raw = await read_translation_mirror(bucket, row["url"], delivery=row["published_at"][:10])
-    if not verified_pdf_hash(row, raw):
-        return None
+    digest = hashlib.sha256(raw).hexdigest()
+    exact = verified_pdf_hash(row, raw)
+    if not exact:
+        # Never infer byte equality from text. Permit only the two audited IDs,
+        # the verified current CVM mirror, a known old digest and a checkpoint
+        # bound to that digest AND the exact text of the current verified mirror.
+        if (row.get("id") not in TRANSPORT_REPAIR_IDS
+                or not is_safe_translated_key(row.get("translated_pdf_key") or "")):
+            return None
+        old_digest = row["translated_pdf_key"].split("/")[2]
+        if old_digest == digest:
+            return None
+        if not (verified_pdf_hash({**row, "translated_pdf_key": None}, raw)
+                or row.get("content_sha256") == old_digest):
+            return None
     source = extract_pdf_text(raw)
     chunks = stable_chunks(source)
     if not chunks or len(chunks) > MAX_DOCUMENT_CHUNKS or len(source.strip()) < 80:
@@ -242,7 +258,16 @@ async def verified_ready_discrepancy(bucket, row):
     body_counts = Counter(_ordered_normalized_values(body))
     if source_counts - body_counts or not body_counts - source_counts:
         return None
-    return hashlib.sha256(raw).hexdigest()
+    if not exact:
+        identity = _checkpoint_identity(old_digest, source, DEFAULT_WORKERS_AI_MODEL)
+        record = json.loads(await _read(bucket, _checkpoint_key(identity), MAX_CHECKPOINT_BYTES))
+        translated = record["translation"]
+        if (record["identity"] != identity or not isinstance(translated, str)
+                or not translated.strip()
+                or hashlib.sha256(translated.encode()).hexdigest() != record["translation_sha256"]
+                or Counter(_ordered_normalized_values(translated)) != body_counts):
+            return None
+    return digest
 
 
 async def requeue_one_verified_ready(repository, bucket, provider):
