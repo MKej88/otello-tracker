@@ -86,7 +86,7 @@ async def save_state(repository,state):
 
 
 async def repair_historical_buyback_data(repository,*,target_date,fetcher=None):
-    """Discover one calendar month and fetch at most ten missing messages per night."""
+    """Discover one calendar month and fetch at most ten missing messages per invocation."""
     row=await repository.first("SELECT value FROM runtime_state WHERE key=?",(KEY,))
     state=json.loads(row["value"]) if row else {"next_from":FIRST,"through":None,"messages":0,"review":0}
     end=state.get("end") or (date.fromisoformat(target_date)-timedelta(days=21)).isoformat()
@@ -95,8 +95,8 @@ async def repair_historical_buyback_data(repository,*,target_date,fetcher=None):
     state["next_from"]=start
     if start>end:
         return {"status":"skipped","reason":"historical_scan_complete",**state}
-    if state.get("attempt_date")==target_date:
-        return {"status":"skipped","reason":"already_attempted_today",**state}
+    # The shared refresh lock serializes invocations; the persisted cursor and
+    # stored document IDs make repeated same-day batches safe.
     state["attempt_date"]=target_date
     await save_state(repository,state)
     stop=next_window(start,end)
@@ -105,7 +105,7 @@ async def repair_historical_buyback_data(repository,*,target_date,fetcher=None):
     except Exception as exc:
         state["last_error"]=str(exc)[:400]
         await save_state(repository,state)
-        return {"status":"partial","reason":"retry_next_night",**state}
+        return {"status":"partial","reason":"retry_next_refresh",**state}
     items=[item for item in discovered if relevant(item.title)]
     existing=await repository.all(
         """SELECT sd.external_id FROM source_documents sd JOIN sources s ON s.id=sd.source_id

@@ -18,6 +18,7 @@ NON_CRITICAL_STEPS = frozenset({
     "investor_snapshots",
     "brazil_snapshot",
     "bemobi_translation",
+    "buyback_historical_repair",
 })
 _SAFE_CODE = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 

@@ -30,6 +30,7 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
     async def test_renews_lock_at_each_checkpoint_in_order(self) -> None:
         renew_lock = AsyncMock()
         successful_step = AsyncMock(return_value={"status": "ok"})
+        historical_step = AsyncMock(return_value={"status": "ok", "written": 2})
         patches = (
             patch.object(
                 scheduled,
@@ -47,6 +48,7 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
             patch.object(scheduled, "maybe_finalize_bmob3_eod", successful_step),
             patch.object(scheduled, "refresh_bmob3_intraday_price", successful_step),
             patch.object(scheduled, "collect_newsweb_fast", successful_step),
+            patch.object(scheduled, "repair_historical_buyback_data", historical_step),
             patch.object(
                 scheduled,
                 "sync_interest_income_anchors_from_report_result",
@@ -77,6 +79,8 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "SUCCESS")
         self.assertEqual(result_without_lock["status"], "SUCCESS")
+        self.assertEqual(historical_step.await_count, 2)
+        self.assertEqual(result["steps"]["buyback_historical_repair"]["written"], 2)
         self.assertEqual(
             [call.args[0] for call in renew_lock.await_args_list],
             [
@@ -85,11 +89,14 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
                 "after NewsWeb",
                 "after Otello reports",
                 "after Norges Bank FX",
+                "after Exchangerate.dev FX",
                 "after Life360 LIF repair",
                 "after Bemobi distribution cash",
                 "after dirty NAV",
                 "after dashboard snapshot",
+                "after investor snapshots",
                 "after Brazil snapshot",
+                "after buyback historical repair",
             ],
         )
 
