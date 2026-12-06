@@ -137,3 +137,33 @@ def test_dense_unique_fragments_and_strict_single_field_fallback():
     assert result==text.replace("Receita","Inntekt")
     assert trace["numeric_recovery_calls"]<=MAX_CALLS
     assert numeric_occurrences_match(text,result)
+
+
+def test_non_decimal_unicode_digits_are_copied_without_sending_to_model():
+    text = "Receita² margem 12,5 %\nCustos₁ 100  200\nNota³ 100"
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            values = json.loads(payload)
+            assert all(not any(ch.isdigit() for ch in value) for value in values.values())
+            return json.dumps({key: value.replace("Receita", "Inntekt")
+                               .replace("Custos", "Kostnader").replace("Nota", "Merknad")
+                               .replace("margem", "margin")
+                               for key, value in values.items()})
+
+    trace = {}
+    result = recover(Provider(), text, trace)
+    assert result == "Inntekt² margin 12,5 %\nKostnader₁ 100  200\nMerknad³ 100"
+    assert numeric_occurrences_match(text, result)
+    assert financial_row_signature(text) == financial_row_signature(result)
+    assert "numeric_recovery_rejection" not in trace
+
+
+def test_model_cannot_add_non_decimal_unicode_digits():
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return "Inntekt²"
+            return json.dumps({key: "Inntekt²" for key in json.loads(payload)})
+
+    assert recover(Provider(), "Receita 100", {}) is None
