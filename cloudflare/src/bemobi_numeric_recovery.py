@@ -28,8 +28,13 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     if (not source or len(source) > MAX_SOURCE_CHARS or "ZXQVALUE" in source.upper()
             or not value_pattern.search(source)):
         return reject("source_ineligible")
+    # Python's regex \\d matches decimal digits only, while isdigit() also
+    # recognizes e.g. superscript and subscript digits in PDF text. Copy all
+    # such source characters verbatim rather than sending them to the model.
+    extra_digits = "".join(sorted({ch for ch in source if ch.isdigit() and not ch.isdecimal()}))
+    digit_pattern = r"\d+" if not extra_digits else r"[\d" + re.escape(extra_digits) + "]+"
     pieces = re.split(
-        "(" + value_pattern.pattern + r"|\d+|" + _LINE_BREAKS + ")",
+        "(" + value_pattern.pattern + "|" + digit_pattern + "|" + _LINE_BREAKS + ")",
         source, flags=re.IGNORECASE,
     )
     fields = {}
@@ -142,7 +147,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     # Check exact occurrence order, per-line grouping, and signed table cells.
     if ([value_pattern.findall(line) for line in source.splitlines()]
             != [value_pattern.findall(line) for line in result.splitlines()]
-            or re.findall(r"\d+", source) != re.findall(r"\d+", result)
+            or [ch for ch in source if ch.isdigit()] != [ch for ch in result if ch.isdigit()]
             or row_signature(source) != row_signature(result)):
         return reject("reconstruction_mismatch")
     return result
