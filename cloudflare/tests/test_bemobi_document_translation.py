@@ -915,3 +915,57 @@ class PublishedPdfIntegrityTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw, b"%PDF verified")
         mirror.assert_awaited_once()
         fetcher.assert_not_awaited()
+
+
+class RecoveryQueueSchedulingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_repair_is_queued_before_untouched_ordinary_work(self):
+        from unittest.mock import AsyncMock
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repository = SimpleNamespace(first=AsyncMock(return_value={"id": 42}))
+        events = []
+
+        async def recover(*args):
+            events.append("recovery")
+            return {"status": "requeued", "document_id": 7538, "kind": "ready_repair"}
+
+        async def process(*args, **kwargs):
+            events.append("ordinary")
+            self.assertEqual(kwargs["limit"], 2)
+            return {"selected": 2, "completed": 1, "failed": 0, "deferred": 1}
+
+        with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})), \
+             patch("bemobi_translation_recovery.requeue_one_verified_ready", new=AsyncMock(side_effect=recover)), \
+             patch("bemobi_translation_recovery.requeue_one_verified_failure", new=AsyncMock()) as failed, \
+             patch("bemobi_document_translation.process_pending_translations", new=AsyncMock(side_effect=process)), \
+             patch("bemobi_document_translation.translation_queue_health", new=AsyncMock(return_value={"failed":0,"exhausted":0,"overdue":0,"retry_pending":0})):
+            result = await run_translation_queue(repository, object(), provider, limit=2)
+        self.assertEqual(events, ["recovery", "ordinary"])
+        self.assertEqual(result["numeric_recovery_campaign"]["document_id"], 7538)
+        self.assertEqual(result["selected"], 2)
+        failed.assert_not_awaited()
+
+    async def test_empty_queue_without_repair_candidate_never_probes(self):
+        from unittest.mock import AsyncMock
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repository = SimpleNamespace(first=AsyncMock(return_value=None), all=AsyncMock(return_value=[]))
+        with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock()) as probe, \
+             patch("bemobi_document_translation.process_pending_translations", new=AsyncMock(return_value={"selected":0,"completed":0,"failed":0})), \
+             patch("bemobi_document_translation.translation_queue_health", new=AsyncMock(return_value={"failed":0,"exhausted":0,"overdue":0,"retry_pending":0})):
+            result = await run_translation_queue(repository, object(), provider)
+        probe.assert_not_awaited()
+        self.assertEqual(result["ai_probe"]["status"], "not_run")
+        self.assertNotIn("numeric_recovery_campaign", result)
+
+    async def test_idle_candidate_with_failed_probe_never_requeues(self):
+        from unittest.mock import AsyncMock
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repository = SimpleNamespace(first=AsyncMock(return_value=None), all=AsyncMock(return_value=[{"id":7538}]))
+        with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":"error"})), \
+             patch("bemobi_translation_recovery.requeue_one_verified_ready", new=AsyncMock()) as recover, \
+             patch("bemobi_document_translation.process_pending_translations", new=AsyncMock()) as process, \
+             patch("bemobi_document_translation.translation_queue_health", new=AsyncMock(return_value={"failed":1})):
+            result = await run_translation_queue(repository, object(), provider)
+        recover.assert_not_awaited()
+        process.assert_not_awaited()
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["selected"], 0)
