@@ -69,20 +69,50 @@ def test_wrong_issuer_and_inactive_filing_rejected():
             validate_manifest(manifest, IDENTITY)
 
 
-def test_worker_uses_r2_only_after_both_official_routes_fail():
+def test_worker_prefers_verified_r2_before_official_routes():
     async def fetcher(*args, **kwargs):
-        return SimpleNamespace(ok=False, status=526)
+        raise AssertionError("Verified original must not depend on network transport")
     trace = {"downloads": []}
     result = asyncio.run(_download_original(official_urls(IDENTITY)[0], Bucket(fixture()),
                                            fetcher, trace=trace, delivery=DELIVERY))
     assert result == RAW
+    assert trace["downloads"] == [{"route": "queue_r2", "result": "ok"}]
+
+
+def test_worker_rejects_corrupt_mirror_and_tries_both_official_routes():
+    calls = []
+    async def fetcher(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(ok=False, status=526)
+    trace = {"downloads": []}
+    with pytest.raises(RuntimeError, match="526"):
+        asyncio.run(_download_original(official_urls(IDENTITY)[0], Bucket(fixture(), b"bad"),
+                                       fetcher, trace=trace, delivery=DELIVERY))
+    assert len(calls) == 2
+    assert all(filing_identity(url) == IDENTITY for url in calls)
     assert trace["downloads"] == [
+        {"route": "queue_r2", "result": "error"},
         {"route": "original", "result": "http_error", "http": 526},
         {"route": "official_alternative", "result": "http_error", "http": 526},
-        {"route": "queue_r2", "result": "ok"},
     ]
-    with pytest.raises(RuntimeError, match="526"):
-        asyncio.run(_download_original(official_urls(IDENTITY)[0], Bucket(fixture(), b"bad"), fetcher))
+
+
+def test_worker_uses_official_route_if_mirror_is_unavailable():
+    bucket = Bucket(fixture())
+    bucket.objects.clear()
+    async def fetcher(url, **kwargs):
+        assert filing_identity(url) == IDENTITY
+        async def read():
+            return RAW
+        return SimpleNamespace(ok=True, status=200, headers={}, arrayBuffer=read)
+    trace = {"downloads": []}
+    result = asyncio.run(_download_original(official_urls(IDENTITY)[0], bucket,
+                                           fetcher, trace=trace, delivery=DELIVERY))
+    assert result == RAW
+    assert trace["downloads"] == [
+        {"route": "queue_r2", "result": "error"},
+        {"route": "original", "result": "ok", "http": 200},
+    ]
 
 
 def test_workflow_separates_credentials_and_does_not_write_d1():
