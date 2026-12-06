@@ -9,11 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 
 from bemobi_document_translation import (
     DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider, _download_original,
     extract_pdf_text, stable_chunks, _ordered_normalized_values, MAX_DOCUMENT_CHUNKS,
-    recovery_error_kind,
+    recovery_error_kind, verified_pdf_body, validate_preserved_values, MAX_PDF_BYTES,
 )
 from bemobi_cvm_rad import filing_identity
 from bemobi_ir_translation_intake import official_identity
@@ -175,3 +176,100 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
             return {"status": "requeued", "document_id": row["id"]}
     return {"status": "no_verified_candidate"} if candidates else None
+
+
+# Only the three exact-source READY discrepancies confirmed on 05.12 in
+# #1133. The other two require source transport reconciliation first.
+READY_REPAIR_IDS = (7538, 7537, 5282)
+READY_GUARD = """
+sd.id IN (7538,7537,5282)
+AND sd.translation_status='READY' AND sd.summary_status='READY'
+AND sd.translation_processed_at IS NOT NULL
+AND sd.translated_pdf_key IS NOT NULL
+AND sd.document_type='CVM_IPE_METADATA'
+AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+AND date(sd.published_at) BETWEEN date('now','-24 months') AND date('now')
+AND CASE WHEN json_valid(sd.metadata_json) THEN
+ json_extract(sd.metadata_json,'$.is_latest_version')=1
+ AND json_extract(sd.metadata_json,'$.translation_ready_repair_v1') IS NULL
+ ELSE 0 END
+"""
+READY_SELECT_SQL = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.metadata_json,sd.content_sha256,sd.translated_pdf_key,
+ 'CVM' AS source_code
+FROM source_documents sd WHERE """ + READY_GUARD + " AND " + BUSY + """
+ORDER BY CASE sd.id WHEN 7538 THEN 0 WHEN 7537 THEN 1 ELSE 2 END
+"""
+READY_UPDATE_SQL = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_ready_repair_v1',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + READY_GUARD + " AND " + BUSY + """
+AND sd.id=? AND sd.url=? AND sd.external_id IS ?
+AND sd.published_at=? AND sd.translation_attempts=?
+AND sd.translation_processed_at=? AND sd.metadata_json=?
+AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+async def verified_ready_discrepancy(bucket, row):
+    """Reconfirm an exact-source extra-number defect before hiding a READY PDF."""
+    from bemobi_cvm_mirror import _read
+
+    if not filing_identity(row["url"]):
+        return None
+    raw = await read_translation_mirror(bucket, row["url"], delivery=row["published_at"][:10])
+    if not verified_pdf_hash(row, raw):
+        return None
+    source = extract_pdf_text(raw)
+    chunks = stable_chunks(source)
+    if not chunks or len(chunks) > MAX_DOCUMENT_CHUNKS or len(source.strip()) < 80:
+        return None
+    if _ordered_normalized_values(source) != _ordered_normalized_values(
+            "\n\n".join(chunk for _, chunk in chunks)):
+        return None
+    pdf = await _read(bucket, row["translated_pdf_key"], MAX_PDF_BYTES)
+    body = verified_pdf_body(pdf, row["published_at"])
+    if body is None or validate_preserved_values(source, body):
+        return None
+    source_counts = Counter(_ordered_normalized_values(source))
+    body_counts = Counter(_ordered_normalized_values(body))
+    if source_counts - body_counts or not body_counts - source_counts:
+        return None
+    return hashlib.sha256(raw).hexdigest()
+
+
+async def requeue_one_verified_ready(repository, bucket, provider):
+    """One verified READY repair per idle invocation; no repeated reset."""
+    if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
+        return None
+    try:
+        candidates = await repository.all(READY_SELECT_SQL, ())
+    except Exception as exc:
+        return {"status": "unavailable", "stage": "ready_select",
+                "error_kind": recovery_error_kind(exc)}
+    for row in candidates:
+        try:
+            digest = await verified_ready_discrepancy(bucket, row)
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                continue
+        except Exception:
+            continue
+        try:
+            result = await repository.run(READY_UPDATE_SQL, (
+                digest, row["id"], row["url"], row["external_id"],
+                row["published_at"], row["translation_attempts"], row["translation_processed_at"],
+                row["metadata_json"], row["content_sha256"], row["translated_pdf_key"],
+            ))
+        except Exception as exc:
+            return {"status": "unavailable", "stage": "ready_update",
+                    "error_kind": recovery_error_kind(exc)}
+        if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+            return {"status": "requeued", "document_id": row["id"], "kind": "ready_repair"}
+    return None
