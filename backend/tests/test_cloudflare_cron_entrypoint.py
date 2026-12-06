@@ -150,17 +150,17 @@ def test_post_close_cron_runs_independent_refresh_without_nightly() -> None:
     nightly.assert_not_awaited()
 
 
-def test_morning_watchdog_runs_before_fast_refresh() -> None:
+def test_retired_watchdog_is_not_called_before_fast_refresh() -> None:
     result, events, _, _ = _run_handler("*/30 * * * *", watchdog_due=True)
-    assert events == ["watchdog", "fast", "nightly"]
+    assert events == ["fast", "nightly"]
     assert result["status"] == "SUCCESS"
 
 
-def test_watchdog_failure_does_not_block_fast_refresh() -> None:
+def test_retired_watchdog_cannot_block_fast_refresh() -> None:
     result, events, _, _ = _run_handler(
         "*/30 * * * *", watchdog_due=True, watchdog_fails=True
     )
-    assert events == ["watchdog", "fast", "nightly"]
+    assert events == ["fast", "nightly"]
     assert result["nightly_trigger"]["status"] == "STARTED"
 
 
