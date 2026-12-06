@@ -195,3 +195,91 @@ def compare_returns(snapshot, bmob3, fx, start, end):
     for code in CODES:
         result[f"BMOB3_minus_{code}_pp"] = b - result[code] if b is not None and result[code] is not None else None
     return result
+
+
+def refresh_slot(now):
+    # Reuse the existing half-hour cron, with a single later retry if needed.
+    return now.minute == 0 and now.hour in (12, 16)
+
+
+async def refresh_optional(repository, *, now=None, fetcher=None):
+    now = now or datetime.now(UTC)
+    if not refresh_slot(now):
+        return {"status": "skipped"}
+    try:
+        previous = await load_snapshot(repository, now=now)
+        if previous and previous["as_of_date"] == cutoff_date(now).isoformat():
+            return {"status": "already_current", "last_trade_date": previous["last_trade_date"]}
+        payload = await asyncio.wait_for(collect_snapshot(now=now, fetcher=fetcher), timeout=45)
+        await save_snapshot(repository, payload, now=now)
+        return {"status": "ok", "last_trade_date": max(payload["series"]["IBOV"])}
+    except Exception:
+        # Do not expose upstream exception bodies or change core refresh status.
+        return {"status": "unavailable"}
+
+
+def period_starts(dates):
+    if not dates:
+        return {}
+    end = date.fromisoformat(dates[-1])
+    starts = {f"{n}d": dates[-n-1] for n in (1, 5, 20) if len(dates) > n}
+    year_start = date(end.year, 1, 1).isoformat()
+    previous_year = [d for d in dates if d < year_start]
+    if previous_year:
+        starts["ytd"] = previous_year[-1]
+    try:
+        anniversary = end.replace(year=end.year - 1)
+    except ValueError:
+        anniversary = end.replace(year=end.year - 1, day=28)
+    before = [d for d in dates if d <= anniversary.isoformat()]
+    if before and (anniversary - date.fromisoformat(before[-1])).days <= 7:
+        starts["1y"] = before[-1]
+    return starts
+
+
+def _price_map(rows, key):
+    result = {}
+    for row in rows:
+        try:
+            day = str(row["day"])
+            value = float(row[key])
+            if math.isfinite(value) and value > 0 and day not in result:
+                result[day] = value
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return result
+
+
+async def market_summary(repository, *, now=None):
+    """Public read model: only bounded D1 reads, never upstream requests."""
+    now = now or datetime.now(UTC)
+    snapshot = await load_snapshot(repository, now=now)
+    if snapshot is None:
+        return {"ready": False, "reason": "missing_or_expired_index_history"}
+    dates = validate_snapshot(snapshot, cutoff_date(now))
+    end = dates[-1]
+    starts = period_starts(dates)
+    earliest = min(starts.values(), default=end)
+    prices = await repository.all(
+        """SELECT mp.trading_date AS day, mp.price
+           FROM market_prices mp JOIN instruments i ON i.id=mp.instrument_id
+           JOIN sources s ON s.id=mp.source_id
+           WHERE i.symbol='BMOB3' AND s.code='B3' AND mp.price_type='CLOSE'
+             AND mp.trading_date BETWEEN ? AND ?
+           ORDER BY mp.trading_date, mp.observed_at DESC, mp.id DESC""", (earliest, end))
+    rates = await repository.all(
+        """SELECT substr(fr.observed_at,1,10) AS day, fr.rate
+           FROM fx_rates fr JOIN sources s ON s.id=fr.source_id
+           WHERE fr.base_currency='BRL' AND fr.quote_currency='NOK'
+             AND s.code IN ('NORGES_BANK','ECB')
+             AND substr(fr.observed_at,1,10) BETWEEN ? AND ?
+           ORDER BY day, CASE s.code WHEN 'NORGES_BANK' THEN 0 ELSE 1 END,
+                    fr.observed_at DESC, fr.id DESC""", (earliest, end))
+    bmob3, fx = _price_map(prices, "price"), _price_map(rates, "rate")
+    return {
+        "ready": True, "end_date": end, "fetched_at": snapshot["fetched_at"],
+        "source": "B3", "as_of_date": snapshot["as_of_date"],
+        "stale": snapshot["as_of_date"] != cutoff_date(now).isoformat(),
+        "periods": {key: {"start_date": start, **compare_returns(snapshot, bmob3, fx, start, end)}
+                    for key, start in starts.items()},
+    }
