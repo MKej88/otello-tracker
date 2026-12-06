@@ -234,6 +234,18 @@ class Default(WorkerEntrypoint):
             result["nightly_trigger"] = await ensure_nightly_refresh(
                 D1Repository(bindings.DB), bindings.FULL_REFRESH, now=now
             )
+            # This optional source is isolated from the locked fast writer and
+            # the nightly trigger. Failures never change the core job outcome.
+            from brazil_b3_indices import refresh_optional, refresh_slot
+            if refresh_slot(now):
+                try:
+                    from repository import D1WriteRepository
+                    result["brazil_b3_indices"] = await refresh_optional(
+                        D1WriteRepository(bindings.DB), now=now
+                    )
+                    print("Brazil B3 index refresh: " + result["brazil_b3_indices"]["status"])
+                except Exception:
+                    print("Brazil B3 index refresh: unavailable")
         return result
 
 
