@@ -657,3 +657,17 @@ def test_verified_r2_release_used_only_after_dual_http526(monkeypatch) -> None:
     official_result = next(x for x in repo.facts if x["fact_type"] == "RESULT")
     assert official_result["source_name"] == "CVM"
     assert official_result["source_url"] == web_refresh.Q3_RELEASE_URL
+
+
+def test_organic_fx_explicit_same_scope_pair():
+    extract = web_refresh._extract_organic_fx_pair
+    phrase = "DESTAQUES DO TRIMESTRE Organicamente (excluindo Paytime), a receita líquida cresceu 16% a/a (19% a/a FXN)."
+    assert extract(phrase) == {
+        "reported_yoy_pct": 16.0, "constant_currency_yoy_pct": 19.0,
+        "scope": "excluindo Paytime", "quality": "OFFICIAL_RESULT_EXPLICIT_PAIR",
+    }
+    assert extract("DESTAQUES DO TRIMESTRE Receita líquida cresceu 31% a/a (32% a/a FXN).") is None
+    assert extract("DESTAQUES DO TRIMESTRE Organicamente, o EBITDA cresceu 15% a/a (17% a/a FXN).") is None
+    assert extract(phrase + " Organicamente, a receita líquida cresceu 10% a/a (12% a/a FXN).") is None
+    assert extract(phrase.replace("cresceu", "caiu")) is None
+    assert extract("QUARTER HIGHLIGHTS Organically (excluding acquisition), net revenue grew 8% YoY (10% YoY FXN).")["constant_currency_yoy_pct"] == 10

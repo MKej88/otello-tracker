@@ -10,6 +10,7 @@ import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
 import { fxDistribution, fxExposurePerRate, fxScenario } from "./fxInvestorModel";
+import BemobiOperationalFxCard from "./BemobiOperationalFxCard";
 import "./fx-page.css";
 
 const REFRESH_MS = 10 * 60 * 1000;
@@ -584,12 +585,7 @@ export default function FxPage() {
           <p>{finite(isolatedYtdFxM) ? `${isolatedYtdFxM > 0 ? "+" : ""}${number(isolatedYtdFxM, 1)} MNOK på Bemobi-posten` : "Ikke nok historikk til å beregne YTD-effekten."}</p>
           <small>Isolert beregning med dagens BMOB3-kurs og beholdning. Dette er ikke symmetrisk NAV-attribusjon.</small>
         </article>
-        <article className="card fxContextCard">
-          <span className="label">BEMOBI · OPERASJONELL FX</span>
-          <h2>3Q26: 15 % → 17 %</h2>
-          <p>Organisk omsetningsvekst (ekskl. Paytime) var 15 % rapportert og 17 % på valutajustert basis, sammenlignet med samme kvartal året før. Valutamotvinden var om lag 2 prosentpoeng, ned fra 5 prosentpoeng i 2Q26 (15 % → 20 %).</p>
-          <small>Kilde: <a href="https://filemanager-cdn.mziq.com/published/deed72f2-beae-4c6f-b423-db57178bae31/d6585680-2620-41e0-af83-4d8f5c093765" target="_blank" rel="noreferrer">Bemobis resultatrapport 3Q26, 12.11.2026, side 1</a>. Denne effekten er separat fra NOK-omregningen av Otellos Bemobi-post.</small>
-        </article>
+        <BemobiOperationalFxCard />
       </section>
 
       <section className="card fxMethodCard">
