@@ -12,7 +12,7 @@ def test_brazil_page_prioritizes_investor_impact_over_macro_terminal_detail() ->
         "RENTER",
         "BRL / NOK",
         "AKTIVITET",
-        "HVA HAR ENDRET SEG?",
+        "PROGNOSEREVISJONER",
         "SISTE VIKTIGE MAKROTALL",
         "NESTE VIKTIGE HENDELSER",
         "MARKEDSFORVENTNINGER",
@@ -41,9 +41,9 @@ def test_brazil_page_shows_current_and_next_year_rate_path_and_focus_changes() -
     assert "innen årsslutt" in source
     assert "til utgangen av {nextYear}" in source
     assert "points_by_year" in source
-    assert 'trendPoint(data, "30d", "selic", currentYear)' in source
-    assert 'trendPoint(data, "30d", "selic", nextYear)' in source
-    assert "<th>{currentYear}E</th><th>{nextYear}E</th>" in source
+    assert "[currentYear,nextYear].map" in source
+    assert "setSelectedYear(value)" in source
+    assert "focusSeries(data,year,item.key)" in source
 
 
 def test_brazil_page_keeps_technical_source_errors_out_of_primary_view() -> None:
@@ -56,27 +56,20 @@ def test_brazil_page_keeps_technical_source_errors_out_of_primary_view() -> None
     assert "AI-score" in source
 
 
-def test_brazil_page_shows_both_forecast_levels_with_monthly_change() -> None:
+def test_brazil_page_shows_one_revision_table_with_previous_levels() -> None:
     source = PAGE.read_text(encoding="utf-8")
-
-    assert "Endringer i markedsforventningene siste måned" in source
+    assert "Utvikling i prognosene for {year}" in source
     assert "Endringene gjelder prognosene, ikke utviklingen fra dagens nivå" in source
     assert "medianen av markedsaktørenes prognoser, ikke sentralbankens egne forventninger" in source
-    assert source.index("BRL/NOK · siste måned") < source.index("Om <a href=") < source.index("{data.latest_high_importance_release ? (")
-    assert "{forecast(point?.previous)} → {forecast(point?.current)}" in source
-    assert 'unit === "bp" ? point?.change_bp : point?.change' in source
-    assert 'value == null || !Number.isFinite(value) ? "–"' in source
-
-    for indicator, unit, positive_when_lower in (
-        ("selic", "bp", "true"),
-        ("ipca", "bp", "true"),
-        ("gdp", "pp", "false"),
-    ):
-        for period in ("Current", "Next"):
-            assert (
-                '<FocusChangeCell point={' + indicator + period + '30d} ' +
-                f'unit="{unit}" positiveWhenLower=' + "{" + positive_when_lower + "} />"
-            ) in source
+    assert "BRL/NOK · faktisk endring siste måned" in source
+    assert "Ikke en Focus-prognose" in source
+    assert "Fra {number(revision.previous)} {item.unit}" in source
+    assert "focusComparison(series,days)" in source
+    assert "deltaLabel(revision.delta,item.key)" in source
+    assert "deltaTone(revision.delta,item.key)" in source
+    assert source.count('className="brazilTable brazilRevisionTable"') == 1
+    for removed in ("brazilChangeCard", "brazilChangeTable", "FocusChangeCell", "HVA HAR ENDRET SEG?"):
+        assert removed not in source
 
 
 def test_brazil_history_and_compact_layout_reuse_existing_sources() -> None:

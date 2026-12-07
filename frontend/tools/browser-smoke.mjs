@@ -238,7 +238,7 @@ async function checkRichMobileViews(session) {
     const richViews = [
       ["historikk", "Historisk NAV-rabatt", HISTORY_PATH, ".historyAxisCard svg", ".historyKpiGrid .historyKpi", 4],
       ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackProgressChart svg", ".buybackHero .buybackHeroFacts > div", 6],
-      ["brasil", "Brasil", BRAZIL_PATH, ".brazilChangeTable", ".brazilDriverGrid .brazilDriverCard", 4],
+      ["brasil", "Brasil", BRAZIL_PATH, ".brazilRevisionTable", ".brazilDriverGrid .brazilDriverCard", 4],
     ];
     const failures = [];
     for (const width of [390, 320, 768]) {
@@ -275,8 +275,16 @@ async function checkRichMobileViews(session) {
             document.querySelector('.brazilFocusChart')?.getBoundingClientRect().width >= document.querySelector('.brazilFocusPlot')?.getBoundingClientRect().width - 2 &&
             document.querySelectorAll('.brazilRevisionTable tbody tr').length === 4 &&
             document.querySelectorAll('.brazilRevisionTable thead th').length === 5 &&
+            document.querySelectorAll('.brazilRevisionCard').length === 1 &&
+            !document.querySelector('.brazilChangeCard') &&
+            Boolean(document.querySelector('.brazilRevisionFx')) &&
+            document.querySelector('.brazilRevisionTable tbody tr td:nth-child(4)')?.textContent.includes('Fra') &&
             document.querySelector('.brazilDriverCard:last-child')?.textContent?.includes('INFLASJON (IPCA)')`,
             "Focus-historikk, prognoserevisjoner og fire makrokort");
+          await session.evaluate("document.querySelector('.brazilRevisionYears button:first-child').click()");
+          await waitFor(session, "document.querySelectorAll('.brazilFocusControls select')[1].value === '2026' && document.querySelector('.brazilRevisionCard h2').textContent.includes('2026') && document.querySelector('.brazilRevisionTable tbody tr td:nth-child(2)').textContent.includes('14,50')", "prognoseår synkroniseres fra tabellen");
+          await session.evaluate(`(() => { const select = document.querySelectorAll('.brazilFocusControls select')[1]; select.value='2027'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
+          await waitFor(session, "document.querySelector('.brazilRevisionYears button:last-child').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilRevisionCard h2').textContent.includes('2027') && document.querySelector('.brazilRevisionTable tbody tr td:nth-child(2)').textContent.includes('12,00')", "prognoseår synkroniseres fra grafen");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))");
           await waitFor(session, "Boolean(document.querySelector('.brazilFocusCrosshair')) && document.querySelector('.brazilFocusReadout')?.textContent?.includes('Valgt måling')", "Focus-kryss og valgt måleverdi");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");

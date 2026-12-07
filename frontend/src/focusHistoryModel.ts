@@ -27,10 +27,15 @@ export function nearestFocusIndex(points: FocusObservation[], timestamp: number)
   if (!points.length) return -1;
   return points.reduce((best,p,i) => Math.abs(Date.parse(p.date)-timestamp) < Math.abs(Date.parse(points[best].date)-timestamp) ? i : best, 0);
 }
-export function focusChange(points: FocusObservation[], days: number) {
+export function focusComparison(points: FocusObservation[], days: number) {
   const latest = points[points.length-1];
   if (!latest) return null;
   const target = Date.parse(latest.date)-days*DAY;
   const previous = points.filter(p => Date.parse(p.date)<=target && Date.parse(p.date)>=target-7*DAY).at(-1);
-  return previous ? {delta:latest.value-previous.value,date:previous.date} : null;
+  return previous ? {delta:latest.value-previous.value,date:previous.date,previous:previous.value,current:latest.value} : null;
+}
+
+export function focusChange(points: FocusObservation[], days: number) {
+  const result = focusComparison(points, days);
+  return result ? {delta:result.delta,date:result.date} : null;
 }

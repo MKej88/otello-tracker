@@ -4,7 +4,7 @@ import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { focusPublicationDates } from "./focusPublicationSchedule";
 import { FocusHistoryChart } from "./FocusHistoryChart";
-import { focusChange } from "./focusHistoryModel";
+import { focusChange, focusComparison } from "./focusHistoryModel";
 import "./brazil-page.css";
 
 type Tone = "positive" | "negative" | "neutral";
@@ -322,38 +322,6 @@ function trendPoint(data: BrazilPayload, period: string, key: string, year?: num
   return comparison?.points?.[key];
 }
 
-function trendTone(point: FocusTrendPoint | undefined, positiveWhenLower: boolean) {
-  const change = point?.change;
-  if (change == null || !Number.isFinite(change) || change === 0) return "";
-  const positive = positiveWhenLower ? change < 0 : change > 0;
-  return positive ? "positive" : "negative";
-}
-
-function FocusChangeCell({ point, unit, positiveWhenLower }: {
-  point?: FocusTrendPoint;
-  unit: "bp" | "pp";
-  positiveWhenLower: boolean;
-}) {
-  const forecast = (value?: number | null) =>
-    value == null || !Number.isFinite(value) ? "–" : `${number(value, 2)} %`;
-  const change = unit === "bp" ? point?.change_bp : point?.change;
-  const delta = change == null || !Number.isFinite(change)
-    ? "–"
-    : unit === "bp" ? signedBp(change) : `${signed(change, 2)} pp`;
-  return (
-    <td>
-      <div className="brazilFocusChangeValues numeric">
-        <span className="brazilFocusForecasts">
-          {forecast(point?.previous)} → {forecast(point?.current)}
-        </span>
-        <strong className={trendTone(point, positiveWhenLower)}>
-          {delta === "–" ? delta : `(${delta})`}
-        </strong>
-      </div>
-    </td>
-  );
-}
-
 function Sparkline({ points }: { points?: SeriesPoint[] }) {
   const path = useMemo(() => {
     const values = (points ?? [])
@@ -489,17 +457,6 @@ function focusSeries(data: BrazilPayload, year: number, key: string): Array<{dat
   return [...points].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
 }
 
-function focusRevision(data: BrazilPayload, year: number, key: string, days: number) {
-  const current = data.focus?.values?.[key]?.[String(year)];
-  if (current?.median == null || !Number.isFinite(current.median) || !current.survey_date) return null;
-  const target = focusCutoff(current.survey_date, days);
-  if (!target) return null;
-  const earliest = focusCutoff(target, 7);
-  const candidates = focusSeries(data, year, key).filter(p => p.date <= target && p.date >= earliest);
-  const previous = candidates[candidates.length - 1];
-  return previous ? { delta: current.median - previous.value, date: previous.date } : null;
-}
-
 function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayload; currentYear: number; nextYear: number }) {
   const [selectedYear, setSelectedYear] = useState(nextYear);
   const [indicator, setIndicator] = useState<string>("selic");
@@ -516,8 +473,9 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
     {label:"Siste måned", value:focusChange(all,30)},
     {label:"Vist periode", value:points.length>=2&&latest ? {delta:latest.value-points[0].value,date:points[0].date}:null},
   ];
-  const deltaLabel = (delta:number) => selected.key === "selic" || selected.key === "ipca" ? signedBp(delta*100) : signed(delta,2)+(selected.key === "gdp" ? " pp" : " BRL");
-  const deltaTone = (delta:number) => delta === 0 || selected.key === "usd_brl" ? "" : (selected.key === "gdp" ? delta > 0 : delta < 0) ? "positive" : "negative";
+  const deltaLabel = (delta:number, key:string = selected.key) => key === "selic" || key === "ipca" ? signedBp(delta*100) : signed(delta,2)+(key === "gdp" ? " pp" : " BRL");
+  const deltaTone = (delta:number, key:string = selected.key) => delta === 0 || key === "usd_brl" ? "" : (key === "gdp" ? delta > 0 : delta < 0) ? "positive" : "negative";
+  const fxChange = data.metrics?.brl_nok?.change_1m_pct;
   return (
     <section className="brazilResearchGrid">
       <article className="card brazilFocusHistory">
@@ -536,21 +494,28 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
           <FocusHistoryChart key={selected.key+"-"+year+"-"+range} points={points} unit={selected.unit} label={selected.label} year={year}/>
           <small className="brazilDataDate">{points.length} faktiske observasjoner. {points[0].date > focusCutoff(start, -7) ? "Historikken dekker ikke hele valgt periode." : "Viser tilgjengelige måledatoer."}</small>
         </> : <p className="brazilDataDate">For lite historikk for valgt indikator og prognoseår.</p>}
-        <p className="brazilDataDate">Kilde: Banco Central do Brasil – Focus. Median av markedsaktørenes prognoser. Endringer gjelder forventninger, ikke faktiske makrotall.</p>
         <details><summary>Vis måleverdier</summary><div className="brazilTableWrap"><table className="brazilTable"><thead><tr><th>Dato</th><th>Median</th></tr></thead><tbody>{points.map(p => <tr key={p.date}><td>{dateLabel(p.date)}</td><td>{number(p.value)} {selected.unit}</td></tr>)}</tbody></table></div></details>
       </article>
       <article className="card brazilRevisionCard">
         <span className="label">PROGNOSEREVISJONER</span>
-        <h2>Endringer for {year}</h2>
-        <div className="brazilTableWrap"><table className="brazilTable brazilRevisionTable"><thead><tr><th>Indikator</th><th>Nå</th><th>7d</th><th>30d</th><th>90d</th></tr></thead><tbody>
-          {FOCUS_INDICATORS.map(item => <tr key={item.key}><td>{item.label}</td><td className="numeric">{number(data.focus?.values?.[item.key]?.[String(year)]?.median)} {item.unit}</td>{[7,30,90].map(days => {
-            const revision = focusRevision(data, year, item.key, days);
-            const tone = !revision || revision.delta === 0 || item.key === "usd_brl" ? "" : (item.key === "gdp" ? revision.delta > 0 : revision.delta < 0) ? "positive" : "negative";
-            return <td key={days} className={"numeric " + tone} title={revision ? "Sammenlignet med " + dateLabel(revision.date) : "Mangler sammenlignbar måling"}>{revision ? item.key === "selic" || item.key === "ipca" ? signedBp(revision.delta * 100) : signed(revision.delta, 2) + (item.key === "gdp" ? " pp" : " BRL") : "–"}</td>;
-          })}</tr>)}
+        <h2>Utvikling i prognosene for {year}</h2>
+        <div className="brazilRevisionYears" role="group" aria-label="Prognoseår for graf og tabell">
+          {[currentYear,nextYear].map(value=><button key={value} type="button" aria-pressed={year===value} onClick={()=>setSelectedYear(value)}>{value}</button>)}
+        </div>
+        <p className="brazilDataDate">Focus · Referansedato {dateLabel(data.focus?.focus_meta?.ref_date ?? data.focus_trend?.current_ref_date)}</p>
+        <div className="brazilTableWrap" role="region" tabIndex={0} aria-label="Prognoserevisjoner – rullbar tabell"><table className="brazilTable brazilRevisionTable"><thead><tr><th>Indikator</th><th>Nå</th><th>7d</th><th>30d</th><th>90d</th></tr></thead><tbody>
+          {FOCUS_INDICATORS.map(item => {
+            const series = focusSeries(data,year,item.key);
+            const latestPoint = series.at(-1);
+            return <tr key={item.key}><td>{item.label}</td><td className="numeric"><strong>{latestPoint ? number(latestPoint.value)+" "+item.unit : "–"}</strong><small className="brazilRevisionPrevious">{latestPoint ? dateLabel(latestPoint.date) : ""}</small></td>{[7,30,90].map(days => {
+              const revision = focusComparison(series,days);
+              return <td key={days} className="numeric" title={revision ? "Sammenlignet med "+dateLabel(revision.date) : "Mangler sammenlignbar måling"}>{revision ? <><strong className={deltaTone(revision.delta,item.key)}>{deltaLabel(revision.delta,item.key)}</strong><small className="brazilRevisionPrevious">Fra {number(revision.previous)} {item.unit}</small><small className="brazilRevisionPrevious">{dateLabel(revision.date)}</small></> : "–"}</td>;
+            })}</tr>;
+          })}
         </tbody></table></div>
-        <p className="brazilDataDate">Nærmeste måling på eller inntil 7 dager før referansedatoen. Manglende historikk vises med tankestrek. USD/BRL er ikke BRL/NOK.</p>
-        <p className="brazilDataDate">Focus viser markedsaktørenes medianprognoser, ikke sentralbankens egne forventninger. bp = basispunkter, pp = prosentpoeng.</p>
+        <div className="brazilRevisionFx"><div><span>BRL/NOK · faktisk endring siste måned</span><small className="brazilDataDate">Målt {dateLabel(data.metrics?.brl_nok?.date)} · Ikke en Focus-prognose</small></div><strong className={"numeric "+((fxChange??0)>0?"positive":(fxChange??0)<0?"negative":"")}>{fxChange!=null&&Number.isFinite(fxChange) ? signed(fxChange,1)+" %" : "–"}</strong></div>
+        <p className="brazilDataDate">Nærmeste måling på eller inntil 7 dager før referansedatoen. Manglende historikk vises med tankestrek. USD/BRL er ikke BRL/NOK. bp = basispunkter, pp = prosentpoeng.</p>
+        <p className="brazilDataDate">Kilde: <a href="https://www.bcb.gov.br/en/publications/focusmarketreadout" target="_blank" rel="noopener noreferrer">Banco Central do Brasil – Focus</a>. Tallene viser medianen av markedsaktørenes prognoser, ikke sentralbankens egne forventninger. Endringene gjelder prognosene, ikke utviklingen fra dagens nivå.</p>
       </article>
     </section>
   );
@@ -746,13 +711,6 @@ export default function BrazilPage() {
   const nextYear = data.focus?.focus_meta?.next_year ?? currentYear + 1;
   const currentFocusDate = data.focus?.focus_meta?.ref_date;
   const focusDates = focusPublicationDates(currentFocusDate, data.as_of_date);
-  const comparisonFocusDate = data.focus_trend?.comparisons?.["30d"]?.ref_date;
-  const selicCurrent30d = trendPoint(data, "30d", "selic", currentYear);
-  const selicNext30d = trendPoint(data, "30d", "selic", nextYear);
-  const ipcaCurrent30d = trendPoint(data, "30d", "ipca", currentYear);
-  const ipcaNext30d = trendPoint(data, "30d", "ipca", nextYear);
-  const gdpCurrent30d = trendPoint(data, "30d", "gdp", currentYear);
-  const gdpNext30d = trendPoint(data, "30d", "gdp", nextYear);
   const bemobiNavComponent = economicNav?.composition?.find((item) => item.key === "bemobi");
   const bemobiPerShare = bemobiNavComponent?.per_share_nok ?? null;
   const brlNavImpact10 = bemobiPerShare != null && Number.isFinite(bemobiPerShare) ? bemobiPerShare * 0.10 : null;
@@ -849,47 +807,6 @@ export default function BrazilPage() {
       <BrazilMarketCard />
       <BrazilFiscalCard />
       <BrazilTreasuryYieldCard />
-
-      <section className="card brazilChangeCard">
-        <div className="sectionHeading compactHeading">
-          <div><span className="label">HVA HAR ENDRET SEG?</span><h2>Endringer i markedsforventningene siste måned</h2></div>
-          <small className="numeric">{comparisonFocusDate ? `Sammenlignet med Focus ${dateLabel(comparisonFocusDate)}` : "Sammenlignet med siste komplette måling rundt 30 dager tidligere."}</small>
-        </div>
-        <p className="brazilChangeExplanation">
-          For hvert prognoseår vises tidligere prognose → ny prognose (endring siste måned), basert på Brasils sentralbanks <a href="https://www.bcb.gov.br/en/publications/focusmarketreadout" target="_blank" rel="noopener noreferrer">Focus-undersøkelsen</a>. Endringene gjelder prognosene, ikke utviklingen fra dagens nivå. bp = basispunkter, pp = prosentpoeng.
-        </p>
-        <div className="brazilChangeLayout">
-          <div className="brazilChangeTableWrap">
-            <table className="brazilChangeTable">
-              <thead><tr><th>Indikator</th><th>{currentYear}E</th><th>{nextYear}E</th></tr></thead>
-              <tbody>
-                <tr>
-                  <td>Styringsrente</td>
-                  <FocusChangeCell point={selicCurrent30d} unit="bp" positiveWhenLower={true} />
-                  <FocusChangeCell point={selicNext30d} unit="bp" positiveWhenLower={true} />
-                </tr>
-                <tr>
-                  <td>Prisvekst</td>
-                  <FocusChangeCell point={ipcaCurrent30d} unit="bp" positiveWhenLower={true} />
-                  <FocusChangeCell point={ipcaNext30d} unit="bp" positiveWhenLower={true} />
-                </tr>
-                <tr>
-                  <td>BNP-vekst</td>
-                  <FocusChangeCell point={gdpCurrent30d} unit="pp" positiveWhenLower={false} />
-                  <FocusChangeCell point={gdpNext30d} unit="pp" positiveWhenLower={false} />
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div className="brazilChangeFx">
-            <span>BRL/NOK · siste måned</span>
-            <strong className={`numeric ${(metrics.brl_nok?.change_1m_pct ?? 0) > 0 ? "positive" : (metrics.brl_nok?.change_1m_pct ?? 0) < 0 ? "negative" : ""}`}>{signed(metrics.brl_nok?.change_1m_pct, 1)} %</strong>
-          </div>
-        </div>
-        <p className="brazilChangeExplanation">
-          <strong>Om <a href="https://www.bcb.gov.br/en/publications/focusmarketreadout" target="_blank" rel="noopener noreferrer">Focus-undersøkelsen</a>:</strong> Brasils sentralbank publiserer ukentlig en undersøkelse som sammenfatter markedsanalytikernes forventninger til blant annet styringsrente, inflasjon, BNP-vekst og valutakurs. Tallene viser medianen av markedsaktørenes prognoser, ikke sentralbankens egne forventninger.
-        </p>
-      </section>
 
       <section className="brazilResearchGrid brazilCalendarGrid">
       {data.latest_high_importance_release ? (
