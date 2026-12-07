@@ -32,7 +32,10 @@ _LAST_ATTEMPT_KEY = "bemobi_cvm_financials_last_attempt"
 _LAST_SUCCESS_KEY = "bemobi_cvm_financials_last_success"
 # One controlled catch-up after quarter-upsert and liquidity-calculation upgrades.
 _REPAIR_VERSION_KEY = "bemobi_cvm_financials_backfill_version"
-_REPAIR_VERSION = "2026-11-22-quarter-upsert-liquid-assets-v1"
+_PREVIOUS_REPAIR_VERSION = "2026-11-22-quarter-upsert-liquid-assets-v1"
+_REPAIR_VERSION = "2026-12-07-buyback-history-v1"
+BUYBACK_FIELD = "reported_share_buybacks_mbrl"
+BUYBACK_YTD_FIELD = "reported_share_buybacks_ytd_mbrl"
 _COMMON_REQUIRED_COLUMNS = {
     "CD_CVM",
     "VERSAO",
@@ -448,6 +451,83 @@ def parse_capex_accounts_archive(
     return result
 
 
+def parse_buyback_accounts_archive(
+    payload: bytes, *, year: int, document_type: str
+) -> list[CVMIncomeObservation]:
+    """Gross own-share acquisitions in consolidated financing cash flows.
+
+    Account codes can change. Never include sales of treasury shares, cancellation,
+    subsidiary acquisitions, or financing totals. Only explicit rows supply zero.
+    """
+    archive, stream, reader = _statement_reader(
+        payload, year=year, document_type=document_type, statement="DFC"
+    )
+    observations = []
+    latest_versions = {}
+    try:
+        for row in reader:
+            if _clean_cvm_code(row.get("CD_CVM")) != BEMOBI_CVM_CODE:
+                continue
+            if _norm(row.get("ORDEM_EXERC")) != "ultimo":
+                continue
+            if _date_text(row.get("DT_INI_EXERC")) != f"{year}-01-01":
+                continue
+            end = _date_text(row.get("DT_FIM_EXERC"))
+            try:
+                version = int(str(row.get("VERSAO") or "1").strip())
+            except ValueError:
+                continue
+            latest_versions[end] = max(latest_versions.get(end, 0), version)
+            if not str(row.get("CD_CONTA") or "").startswith("6.03."):
+                continue
+            label = _norm(row.get("DS_CONTA"))
+            if label not in {
+                "acoes em tesouraria adquiridas", "aquisicao de acoes em tesouraria",
+                "recompra de acoes proprias", "recompra de acoes",
+                "aquisicao de acoes proprias", "aquisicao de acoes de propria emissao",
+            }:
+                continue
+            item = _row_to_observation(row, year=year, document_type=document_type, statement="DFC")
+            if item is not None:
+                observations.append(item)
+    finally:
+        stream.close()
+        archive.close()
+    by_end = {}
+    for item in _dedupe_observations(observations, label="DFC own-share acquisitions"):
+        if item.version == latest_versions.get(item.period_end):
+            by_end.setdefault(item.period_end, []).append(item)
+    # Multiple eligible lines are ambiguous; never sum overlapping lines.
+    return [rows[0] for _, rows in sorted(by_end.items())
+            if len(rows) == 1 and rows[0].value_mbrl <= 0]
+
+
+def derive_buyback_quarters(*, year, itr_observations, dfp_observations=None):
+    rows = [*itr_observations, *(dfp_observations or [])]
+    result = {}
+    for label, (value, sources, _) in _derive_point_in_time_quarters(year=year, observations=rows).items():
+        if value > 0:
+            continue
+        item = sources[-1]
+        period = f"{label}{str(year)[-2:]}"
+        result[period] = {
+            "period": period, BUYBACK_YTD_FIELD: round(-value, 6),
+            "reported_share_buybacks_source_url": (
+                CVM_DFP_URL if label == "4Q" else CVM_ITR_URL
+            ).format(year=year),
+            "reported_share_buybacks_account": item.account_code,
+            "reported_share_buybacks_account_label": item.account_label,
+            "reported_share_buybacks_as_of_date": item.period_end,
+            "reported_share_buybacks_version": item.version,
+            "reported_share_buybacks_quality": "CVM_OFFICIAL_DFC_CON",
+        }
+    for label, (value, _, _) in _derive_metric_quarters(year=year, observations=rows).items():
+        period = f"{label}{str(year)[-2:]}"
+        if value <= 0 and period in result:
+            result[period][BUYBACK_FIELD] = round(-value, 6)
+    return result
+
+
 def parse_dre_accounts_archive(
     payload: bytes,
     *,
@@ -800,7 +880,8 @@ async def _latest_quarters_missing_reported(repository) -> bool:
 async def _refresh_due(repository, *, target_date: str) -> tuple[bool, str]:
     today = date.fromisoformat(target_date)
     missing = await _latest_quarters_missing_reported(repository)
-    if missing and await _runtime_value(repository, _REPAIR_VERSION_KEY) != _REPAIR_VERSION:
+    repair_version = await _runtime_value(repository, _REPAIR_VERSION_KEY)
+    if (missing and repair_version != _REPAIR_VERSION) or repair_version == _PREVIOUS_REPAIR_VERSION:
         # The prior 2-day retry throttle may hide a newly fixed upsert bug.
         # Force exactly one controlled catch-up on the first full refresh after
         # this code is deployed. Keep subsequent retries throttled as before.
@@ -837,6 +918,8 @@ async def _needs_previous_year(repository, year: int) -> bool:
         except json.JSONDecodeError:
             return True
         if any(payload.get(field) is None for field in _REQUIRED_QUARTER_FIELDS):
+            return True
+        if payload.get(BUYBACK_YTD_FIELD) is None:
             return True
     return False
 
@@ -989,6 +1072,15 @@ def _parse_year_financials(
         record_error("DFC", exc)
 
     try:
+        _merge_period_payloads(result, derive_buyback_quarters(
+            year=year,
+            itr_observations=parse_buyback_accounts_archive(itr_payload, year=year, document_type="itr"),
+            dfp_observations=parse_buyback_accounts_archive(dfp_payload, year=year, document_type="dfp") if dfp_payload is not None else [],
+        ))
+    except Exception as exc:
+        record_error("BUYBACKS", exc)
+
+    try:
         itr_bpa = parse_statement_accounts_archive(
             itr_payload,
             year=year,
@@ -1058,7 +1150,7 @@ async def refresh_bemobi_reported_net_income(
     current_year = date.fromisoformat(target_date).year
     previous_year = current_year - 1
     years: list[int] = [current_year]
-    if await _needs_previous_year(repository, previous_year):
+    if reason == "quarter_backfill_upgrade" or await _needs_previous_year(repository, previous_year):
         years.insert(0, previous_year)
 
     derived: dict[str, dict[str, Any]] = {}

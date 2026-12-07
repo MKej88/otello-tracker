@@ -14,6 +14,8 @@ if str(CLOUDFLARE_SRC) not in sys.path:
 from bemobi_cvm_financials import (  # noqa: E402
     BEMOBI_CVM_CODE,
     derive_reported_quarters,
+    derive_buyback_quarters,
+    parse_buyback_accounts_archive,
     parse_parent_net_income_archive,
 )
 
@@ -188,3 +190,44 @@ def test_scale_conversion_supports_cvm_unit_scale() -> None:
         document_type="itr",
     )
     assert rows[0].value_mbrl == 34.21
+
+
+def test_buybacks_use_consolidated_financing_cash_flow_and_keep_explicit_zero():
+    def archive(rows):
+        text = io.StringIO()
+        writer = csv.DictWriter(text, fieldnames=FIELDS, delimiter=";", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped:
+            zipped.writestr("itr_cia_aberta_dfc_mi_con_2026.csv", text.getvalue().encode("cp1252"))
+        return buffer.getvalue()
+
+    def buyback(end, value, **overrides):
+        defaults = {"CD_CONTA": "6.03.04", "DS_CONTA": "Ações em tesouraria adquiridas"}
+        defaults.update(overrides)
+        return _row(year=2026, period_end=end, value=value, **defaults)
+
+    rows = [
+        buyback("2026-03-31", "0"),
+        buyback("2026-06-30", "-40000"),
+        buyback("2026-06-30", "-44259", version=2, CD_CONTA="6.03.06"),
+        buyback("2026-09-30", "-44259", CD_CONTA="6.03.06"),
+        buyback("2026-09-30", "2500", CD_CONTA="6.03.07", DS_CONTA="Venda de ações em tesouraria"),
+        buyback("2026-09-30", "-99999", CD_CVM="99999"),
+        buyback("2026-09-30", "-55555", CD_CONTA="6.02.01"),
+    ]
+    observations = parse_buyback_accounts_archive(archive(rows), year=2026, document_type="itr")
+    result = derive_buyback_quarters(year=2026, itr_observations=observations)
+    assert result["1Q26"]["reported_share_buybacks_mbrl"] == 0
+    assert result["2Q26"]["reported_share_buybacks_mbrl"] == 44.259
+    assert result["3Q26"]["reported_share_buybacks_mbrl"] == 0
+    assert result["3Q26"]["reported_share_buybacks_ytd_mbrl"] == 44.259
+    assert result["2Q26"]["reported_share_buybacks_account"] == "6.03.06"
+    # No zero imputation when a previous quarter is missing.
+    missing = derive_buyback_quarters(year=2026, itr_observations=observations[1:])
+    assert "reported_share_buybacks_mbrl" not in missing["2Q26"]
+    assert missing["2Q26"]["reported_share_buybacks_ytd_mbrl"] == 44.259
+    # If a newer filing has no corresponding buyback line, an obsolete line cannot win.
+    revised = rows + [buyback("2026-09-30", "100", version=2, CD_CONTA="6.03.07", DS_CONTA="Venda de ações em tesouraria")]
+    assert all(item.period_end != "2026-09-30" for item in parse_buyback_accounts_archive(archive(revised), year=2026, document_type="itr"))

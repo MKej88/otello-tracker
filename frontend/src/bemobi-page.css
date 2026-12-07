@@ -603,3 +603,5 @@
 .bemobiCapitalEvents { overflow-x:auto; margin-top:10px; }
 .bemobiCapitalEvents table { min-width:570px; }
 @media(max-width:820px){.bemobiCapitalGrid {grid-template-columns:1fr;}}
+
+.bemobiBuybackPanel { margin-top:12px; }

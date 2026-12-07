@@ -66,7 +66,57 @@ def _window(rows, start, end, market_price):
     }
 
 
-def capital_allocation(rows, as_of_date, market_price, reported_ttm):
+
+def reported_buybacks(quarters, as_of, distributions, market_price):
+    """Compare like-for-like windows ending at a reported quarter, never extend into Q4."""
+    by_end = {}
+    for q in quarters:
+        end = parse_date(q.get("reported_share_buybacks_as_of_date"))
+        if (end is not None and end <= as_of and q.get("reported_share_buybacks_quality") == "CVM_OFFICIAL_DFC_CON"
+                and q.get("reported_share_buybacks_source_url")
+                and amount(q.get("reported_share_buybacks_ytd_mbrl")) is not None):
+            by_end[end] = q
+    if not by_end:
+        return {"status": "NOT_VERIFIED", "gross_mbrl": None}
+    end = max(by_end)
+    latest = by_end[end]
+    ytd = amount(latest["reported_share_buybacks_ytd_mbrl"])
+    previous_end = end.replace(year=end.year - 1)
+    prior_ytd = by_end.get(previous_end)
+    prior_fy = by_end.get(date(end.year - 1, 12, 31))
+    ttm = None
+    if end.month == 12:
+        ttm = ytd
+    elif prior_ytd and prior_fy:
+        prior = amount(prior_ytd["reported_share_buybacks_ytd_mbrl"])
+        fy = amount(prior_fy["reported_share_buybacks_ytd_mbrl"])
+        if prior is not None and fy is not None and fy >= prior:
+            ttm = ytd + fy - prior
+    ytd_dist = _window(distributions, end.replace(month=1, day=1), end, market_price)
+    ttm_dist = _window(distributions, previous_end + timedelta(days=1), end, market_price)
+    def total(buyback, dist):
+        gross = amount(dist["gross_mbrl"])
+        return float(buyback + gross) if buyback is not None and gross is not None else None
+    return {
+        "status": "REPORTED_QUARTER", "gross_mbrl": float(ytd),
+        "ttm_gross_mbrl": float(ttm) if ttm is not None else None,
+        "as_of_date": end.isoformat(), "period": latest.get("period"),
+        "source_url": latest["reported_share_buybacks_source_url"],
+        "ytd_distributions_mbrl": ytd_dist["gross_mbrl"],
+        "ttm_distributions_mbrl": ttm_dist["gross_mbrl"],
+        "ytd_total_mbrl": total(ytd, ytd_dist),
+        "ttm_total_mbrl": total(ttm, ttm_dist),
+        "quarters": [
+            {"period": q.get("period"), "date": d.isoformat(),
+             "gross_mbrl": float(amount(q["reported_share_buybacks_mbrl"])) if amount(q.get("reported_share_buybacks_mbrl")) is not None else None,
+             "ytd_mbrl": float(amount(q["reported_share_buybacks_ytd_mbrl"])),
+             "source_url": q["reported_share_buybacks_source_url"]}
+            for d, q in sorted(by_end.items(), reverse=True)
+        ],
+    }
+
+
+def capital_allocation(rows, as_of_date, market_price, reported_ttm, quarters=()):
     as_of = parse_date(as_of_date)
     if as_of is None:
         return {"ready": False, "reason": "missing_date"}
@@ -118,5 +168,5 @@ def capital_allocation(rows, as_of_date, market_price, reported_ttm):
         "observed_distribution_to_reported_ttm_pct": ratio,
         "reported_income_ttm_mbrl": float(earnings) if earnings is not None else None,
         "events": events, "coverage": "DOCUMENTED_ROWS_ONLY",
-        "buybacks": {"status": "NOT_VERIFIED", "gross_mbrl": None},
+        "buybacks": reported_buybacks(quarters, as_of, clean, market_price),
     }
