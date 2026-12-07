@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import BemobiCapitalAllocation, { type CapitalAllocation } from "./BemobiCapitalAllocation";
 import BemobiValuationHistory, { type ValuationHistory } from "./BemobiValuationHistory";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
@@ -56,6 +57,7 @@ type BemobiDashboard = {
     price_source?: string | null;
   };
   otello?: { bemobi_total_shares?: number | null };
+  capital_allocation?: CapitalAllocation;
   valuation?: {
     period?: string | null;
     market_cap_mbrl?: number | null;
@@ -507,6 +509,7 @@ export default function BemobiPageBase() {
       </section>
 
       <BemobiValuationHistory history={valuation?.historical_valuation} />
+      <BemobiCapitalAllocation data={data.capital_allocation} netCash={netCashMbrl} netCashPeriod={latestQuarter?.period} />
 
       <section className="card cardStandard bemobiCleanHistory">
         <div className="cardHeader">
