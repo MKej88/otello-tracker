@@ -7,6 +7,7 @@ from app.bemobi.consensus_history import build_consensus_history
 from app.bemobi.dashboard import bemobi_dashboard
 from app.bemobi.facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from app.bemobi.quarter_comparison import build_quarter_comparison
+from app.bemobi.result_surprise import build_result_surprise
 from app.db.connection import get_connection
 
 
@@ -167,6 +168,7 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
         ]
         beat_miss_facts = load_bemobi_facts(connection, "BEAT_MISS")
         next_quarter_fact = latest_bemobi_fact(connection, "NEXT_QUARTER")
+        preview_facts = load_bemobi_facts(connection, "NEXT_QUARTER")
         reference_model_fact = latest_bemobi_fact(connection, "REFERENCE_MODEL")
         result_facts = load_bemobi_facts(connection, "RESULT")
         reviewed_rows = [dict(row) for row in connection.execute("SELECT broker, published_date, source_url, payload_json FROM bemobi_reviewed_broker_models ORDER BY published_date DESC, broker").fetchall()]
@@ -189,6 +191,15 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
     analysts = [public_fact(item) or {} for item in analyst_facts]
     coverage = _target_payload(price_brl, analyst_facts)
 
+    # Use the report fact's own source and publication date, not a separate
+    # latest-news lookup, which could refer to a different release.
+    report_period = (bemobi.get("latest_result") or {}).get("period")
+    report_fact = next((fact for fact in result_facts if fact.get("period") == report_period), {})
+    report = {
+        **report_fact,
+        "published_date": report_fact.get("_published_date") or report_fact.get("published_date"),
+        "source_url": report_fact.get("_source_url"),
+    }
     next_quarter = public_fact(next_quarter_fact) or {}
     reference_model = public_fact(reference_model_fact) or {}
     reference_model["source_url"] = reference_model.get("source_url") or reference_model_fact.get("_source_url")
@@ -225,6 +236,7 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
         "next_quarter": next_quarter,
         "quarter_comparison": build_quarter_comparison(result_facts, actual_rows, next_quarter.get("period")),
         "beat_miss": beat_miss,
+        "result_surprise": build_result_surprise(report, preview_facts, beat_miss_facts),
         "history_link": build_consensus_history(
             beat_miss,
             database_path,
