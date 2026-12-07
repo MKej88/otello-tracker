@@ -9,7 +9,7 @@ import {
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
-import { fxDistribution, fxExposurePerRate, fxScenario } from "./fxInvestorModel";
+import { fxDistribution, fxExposurePerRate, fxScenario, fxHistoricalInsight } from "./fxInvestorModel";
 import FxMacroCard from "./FxMacroCard";
 import BemobiOperationalFxCard from "./BemobiOperationalFxCard";
 import "./fx-page.css";
@@ -363,6 +363,24 @@ export default function FxPage() {
   const yearSeries = historyEnd ? periodSeries(series, "1Y", historyEnd) : [];
   const distribution = fxDistribution(yearSeries.map(point => point.brl_nok), spot);
   const scenario = fxScenario(spot, exposure, scenarioPct);
+  const positionInsight = fxHistoricalInsight(distribution, spot, fxRefreshFailed ? null : exposure);
+  const fullYear = !!historyEnd && !!yearSeries[0] && Date.parse(historyEnd)-Date.parse(yearSeries[0].date) >= 350*86400000;
+  const positionTitle = positionInsight ? ({
+    below:"Under historisk bunn", veryLow:"Svært svak BRL mot NOK", low:"Svak BRL mot NOK",
+    normal:"BRL innenfor normalområdet", high:"Sterk BRL mot NOK", veryHigh:"Svært sterk BRL mot NOK",
+    above:"Over historisk topp", flat:"Uendret historisk kursnivå",
+  })[positionInsight.level] : "Historisk posisjon utilgjengelig";
+  const positionDescription = positionInsight && distribution ? ({
+    below:"Dagens kurs er lavere enn alle observerte dagskurser.",
+    above:"Dagens kurs er høyere enn alle observerte dagskurser.",
+    veryLow:"Dagens kurs ligger blant de laveste nivåene i perioden.",
+    low:"Dagens kurs ligger i nedre kvartil av observerte dagskurser.",
+    normal:"Dagens kurs ligger mellom nedre og øvre kvartil, basert på historisk rangering.",
+    high:"Dagens kurs ligger i øvre kvartil av observerte dagskurser.",
+    veryHigh:"Dagens kurs ligger blant de høyeste nivåene i perioden.",
+    flat:"Alle observerte dagskurser er like.",
+  })[positionInsight.level] : "Mangler tilstrekkelige kursdata eller dagens kurs.";
+  const positionTone = (value:number|null|undefined) => !finite(value)||value===0 ? "neutral" : value>0 ? "positive" : "negative";
   const officialRate = series.at(-1)?.brl_nok;
   const priorOfficial = fx.periods?.d1?.reference_date
     ? series.find(point => point.date === fx.periods?.d1?.reference_date)?.brl_nok
@@ -461,27 +479,40 @@ export default function FxPage() {
         <FxChart range={range} series={series} mode={chartMode} exposure={exposure} showReferences={showReferences} median={distribution?.median ?? null} />
         <p className="fxFootnote">Norges Banks dagskurser. {chartMode === "nav" ? "Isolert valutaeffekt fra periodens første observasjon med dagens Bemobi-kurs, beholdning og OTEC-aksjetall; ikke historisk full NAV. Øvrige nøkkeltall viser valutakurs." : "Indikativ intradagkurs er ikke lagt inn i den offisielle historikken."}</p>
       </section>
-        <article className="card fxPositionCard">
-          <span className="label">DAGENS NIVÅ</span>
-          <h2>Historisk posisjon · 1 år</h2>
+        <article className="card fxPositionCard fxHistoricalPositionCard">
+          <span className="label">DAGENS NIVÅ · HISTORISK POSISJON</span>
+          <h2>{positionTitle}</h2>
+          <div className="fxPositionHeadline"><strong className="numeric">{number(spot,4)}</strong>{distribution?.percentile != null && <span className={"fxPositionRank "+positionInsight?.tone}>{number(distribution.percentile,1)}. persentil</span>}</div>
+          <p className="fxPositionConclusion">{positionDescription}</p>
+          {fxRefreshFailed && <p className="fxFootnote">Viser sist tilgjengelige kursdata. NAV-scenario er midlertidig utilgjengelig.</p>}
           {distribution ? <div className="fxPositionGauge">
-            <div className="fxPositionTrack fxDistributionTrack" role="img" aria-label={`Dagens kurs på ${number(distribution.percentile, 0)}. persentil. Markøren viser kursens plassering mellom laveste og høyeste dagskurs.`}>
-              <span className="fxDistributionBand" style={{left:`${distribution.p25Position}%`, width:`${distribution.p75Position-distribution.p25Position}%`}} />
-              <i className="fxDistributionMedian" style={{left:`${distribution.medianPosition}%`}} />
-              {distribution.spotPosition != null && <i className="fxDistributionSpot" style={{left:`${distribution.spotPosition}%`}} />}
+            <div className="fxPositionTrack fxDistributionTrack" role="img" aria-label={`Kursakse fra ${number(distribution.low,4)} til ${number(distribution.high,4)}. Median ${number(distribution.median,4)}. Dagens kurs ${number(spot,4)}. Markører for 10. og 90. persentil.`}>
+              <span className="fxDistributionLowZone" style={{left:"0%",width:`${distribution.p10Position}%`}}/>
+              <span className="fxDistributionBand" style={{left:`${distribution.p25Position}%`,width:`${distribution.p75Position-distribution.p25Position}%`}}/>
+              <span className="fxDistributionHighZone" style={{left:`${distribution.p90Position}%`,width:`${100-distribution.p90Position}%`}}/>
+              <i className="fxDistributionMedian" style={{left:`${distribution.medianPosition}%`}}/>
+              {distribution.spotPosition != null && <i className="fxDistributionSpot" style={{left:`${distribution.spotPosition}%`}}/>}
             </div>
-            <div><span className="numeric">{number(distribution.low, 4)}</span><strong className="numeric">{distribution.percentile == null ? "–" : `${number(distribution.percentile, 0)}. persentil`}</strong><span className="numeric">{number(distribution.high, 4)}</span></div>
-            <p className="fxFootnote">Midterste 50 % av dagskursene · median og dagens kurs. {distribution.outside ? "Dagens kurs ligger utenfor historisk intervall." : ""}</p>
+            <div className="fxPositionEndpoints"><span>Laveste <strong className="numeric">{number(distribution.low,4)}</strong></span><span>Høyeste <strong className="numeric">{number(distribution.high,4)}</strong></span></div>
+            <div className="fxPositionLegend"><span><i className="spot"/>Dagens kurs</span><span><i className="median"/>Median {number(distribution.median,4)}</span><span><i className="band"/>Midterste 50 %</span></div>
+            <p className="fxFootnote">{distribution.count} dagskurser · {dateLabel(yearSeries[0]?.date)}–{dateLabel(historyEnd)}. {fullYear ? "Siste år." : "Tilgjengelig historikk dekker ikke et helt år."} {isIndicativeSpot ? "Dagens kurs er indikativ intradagkurs." : ""}</p>
           </div> : <p className="fxFootnote">For lite kurshistorikk.</p>}
-          <div className="fxPositionRows">
-            <div><span>Dagens kurs</span><strong className="numeric">{number(spot, 4)}</strong></div>
-            <div><span>1-årsmedian</span><strong className="numeric">{number(distribution?.median, 4)}</strong></div>
-            <div><span>1-årssnitt</span><strong className="numeric">{number(distribution?.average, 4)}</strong></div>
-            <div><span>10. / 90. persentil</span><strong className="numeric">{number(distribution?.p10, 4)} / {number(distribution?.p90, 4)}</strong></div>
-            <div><span>50 dagers snitt</span><strong className="numeric">{number(ma50, 4)}</strong></div>
-            <div><span>200 dagers snitt</span><strong className="numeric">{number(ma200, 4)}</strong></div>
-            <div><span>Spot vs. 200d</span><strong className="numeric">{signedPct(pctChange(spot, ma200))}</strong></div>
+          <div className="fxPositionKpis">
+            <div><span>Mot {fullYear ? "1-årsmedian" : "historisk median"}</span><strong className={"numeric "+positionTone(positionInsight?.vsMedian)}>{signedPct(positionInsight?.vsMedian)}</strong></div>
+            <div><span>Mot 50-dagers snitt</span><strong className={"numeric "+positionTone(pctChange(spot,ma50))}>{signedPct(pctChange(spot,ma50))}</strong></div>
+            <div><span>Mot 200-dagers snitt</span><strong className={"numeric "+positionTone(pctChange(spot,ma200))}>{signedPct(pctChange(spot,ma200))}</strong></div>
+            <div><span>Endring til median</span><strong className="numeric">{signedPct(positionInsight?.toMedian)}</strong></div>
           </div>
+          <div className="fxPositionNav"><div><span className="label">BETYDNING FOR OTELLO</span><strong className={"numeric "+positionTone(positionInsight?.navDelta)}>{signedNok(positionInsight?.navDelta)}</strong><small>Per OTEC-aksje ved kurs lik historisk median</small></div><p>{positionInsight && positionInsight.navDelta != null ? `Bemobi-postens NOK-verdi endres isolert med ${signedPct(positionInsight.toMedian)}, gitt uendret Bemobi-kurs, beholdning og OTEC-aksjetall.` : "NAV-effekt kan ikke beregnes uten oppdaterte kurs- og beholdningsdata."}</p></div>
+          <p className="fxFootnote">Historisk posisjon er ikke et mål på virkelig verdi eller en prognose. Kilde: Norges Banks dagskurser og samme Bemobi-grunnlag som valutakalkulatoren.</p>
+          <details className="fxPositionDetails"><summary>Vis detaljert statistikk</summary><div className="fxPositionRows">
+            <div><span>Dagens kurs</span><strong className="numeric">{number(spot,4)}</strong></div>
+            <div><span>Historisk median</span><strong className="numeric">{number(distribution?.median,4)}</strong></div>
+            <div><span>Historisk snitt</span><strong className="numeric">{number(distribution?.average,4)}</strong></div>
+            <div><span>10. / 90. persentil</span><strong className="numeric">{number(distribution?.p10,4)} / {number(distribution?.p90,4)}</strong></div>
+            <div><span>50 dagers snitt</span><strong className="numeric">{number(ma50,4)}</strong></div>
+            <div><span>200 dagers snitt</span><strong className="numeric">{number(ma200,4)}</strong></div>
+          </div></details>
         </article>
       </section>
 

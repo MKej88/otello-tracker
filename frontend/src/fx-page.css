@@ -1038,3 +1038,38 @@
 .fxDriverBar i.positive { background:var(--ot-positive); }
 .fxDriverBar i.negative { background:var(--ot-negative); }
 @media(max-width:450px) { .fxPage .fxDriverRow { grid-template-columns:minmax(0,1fr) auto; } .fxPage .fxDriverBar { grid-column:1/-1; grid-row:2; } }
+
+
+/* Historical position: labels are in normal flow, never positioned on the price track. */
+.fxHistoricalPositionCard { min-width:0; }
+.fxPositionHeadline { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 12px; margin:12px 0 5px; }
+.fxPositionHeadline > strong { font-size:1.9rem; }
+.fxPositionRank { border:1px solid var(--ot-border-soft); border-radius:6px; padding:4px 7px; font-size:.78rem; }
+.fxHistoricalPositionCard .positive { color:var(--ot-positive); }
+.fxHistoricalPositionCard .negative { color:var(--ot-negative); }
+.fxPositionConclusion { font-size:.87rem; margin:5px 0; color:var(--ot-text-secondary); }
+.fxHistoricalPositionCard .fxPositionGauge { margin:20px 0 12px; }
+.fxHistoricalPositionCard .fxDistributionTrack { height:12px; margin:12px 5px; }
+.fxHistoricalPositionCard .fxDistributionTrack .fxDistributionLowZone,.fxHistoricalPositionCard .fxDistributionTrack .fxDistributionHighZone { position:absolute; opacity:.3; }
+.fxHistoricalPositionCard .fxDistributionTrack .fxDistributionLowZone { background:var(--ot-negative); }
+.fxHistoricalPositionCard .fxDistributionTrack .fxDistributionHighZone { background:var(--ot-positive); }
+.fxHistoricalPositionCard .fxDistributionMedian,.fxHistoricalPositionCard .fxDistributionSpot { top:-5px; height:22px; }
+.fxPositionEndpoints { display:flex; justify-content:space-between; gap:8px; font-size:.72rem; color:var(--ot-text-muted); }
+.fxPositionEndpoints > span { display:grid; gap:3px; }
+.fxPositionEndpoints > span:last-child { text-align:right; }
+.fxPositionLegend { display:flex; flex-wrap:wrap; gap:8px 14px; margin:12px 0 5px; font-size:.73rem; color:var(--ot-text-secondary); }
+.fxPositionLegend > span { display:flex; align-items:center; gap:5px; }
+.fxPositionLegend i { width:10px; height:10px; display:inline-block; border-radius:2px; }
+.fxPositionLegend .spot { background:var(--ot-accent-strong); }
+.fxPositionLegend .median { background:var(--ot-text-muted); width:3px; }
+.fxPositionLegend .band { background:var(--ot-accent); opacity:.5; }
+.fxPositionKpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.fxPositionKpis > div { display:grid; gap:5px; min-width:0; border:1px solid var(--ot-border-soft); padding:10px; border-radius:8px; background:var(--ot-surface-muted); }
+.fxPositionKpis span,.fxPositionNav small { color:var(--ot-text-muted); font-size:.75rem; overflow-wrap:anywhere; }
+.fxPositionKpis strong { font-size:1.2rem; overflow-wrap:anywhere; }
+.fxPositionNav { margin:12px 0; border:1px solid var(--ot-border-soft); padding:12px; border-radius:8px; }
+.fxPositionNav > div { display:grid; gap:5px; }
+.fxPositionNav strong { font-size:1.5rem; }
+.fxPositionNav p { margin:8px 0 0; font-size:.8rem; color:var(--ot-text-secondary); }
+.fxPositionDetails { margin-top:12px; }
+.fxPositionDetails summary { cursor:pointer; font-size:.8rem; }
