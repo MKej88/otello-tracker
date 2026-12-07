@@ -470,10 +470,10 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
     capital = {"ready": False, "reason": "missing_date"}
     capital_date = summary.get("as_of_date") or history_end
     if capital_date:
-        capital_start = (date.fromisoformat(capital_date) - timedelta(days=366)).isoformat()
+        capital_start = (date.fromisoformat(capital_date) - timedelta(days=460)).isoformat()
         with get_connection(database_path) as connection:
             capital_rows = [dict(row) for row in connection.execute(CAPITAL_SQL, (capital_start,)).fetchall()]
-        capital = capital_allocation(capital_rows, capital_date, bmob3_price, valuation.get("reported_net_income_ttm_mbrl"))
+        capital = capital_allocation(capital_rows, capital_date, bmob3_price, valuation.get("reported_net_income_ttm_mbrl"), all_ttm_quarters)
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
     valuation["history_quarters"] = [
         {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
