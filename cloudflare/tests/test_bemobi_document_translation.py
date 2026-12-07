@@ -969,3 +969,45 @@ class RecoveryQueueSchedulingTest(unittest.IsolatedAsyncioTestCase):
         process.assert_not_awaited()
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["selected"], 0)
+
+
+class TargetedIdleRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_targeted_candidate_in_idle_queue_gets_probe_and_retry(self):
+        from unittest.mock import AsyncMock
+        from bemobi_translation_recovery import UNICODE_292_SELECT
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        for probe_status in ("ok", "error"):
+            repository = SimpleNamespace(first=AsyncMock(return_value=None))
+            async def all_rows(sql, params):
+                return [{"id": 292}] if sql == UNICODE_292_SELECT else []
+            repository.all = AsyncMock(side_effect=all_rows)
+            with patch("bemobi_translation_recovery.unicode_292_retry_open", return_value=True), \
+                 patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":probe_status})) as probe, \
+                 patch("bemobi_translation_recovery.requeue_one_verified_ready", new=AsyncMock(return_value=None)), \
+                 patch("bemobi_translation_recovery.requeue_one_verified_failure", new=AsyncMock(return_value={"status":"requeued","document_id":292,"kind":"unicode_retry_1181"})) as recover, \
+                 patch("bemobi_document_translation.process_pending_translations", new=AsyncMock(return_value={"selected":1,"completed":0,"failed":0})) as process, \
+                 patch("bemobi_document_translation.translation_queue_health", new=AsyncMock(return_value={"failed":1,"exhausted":1,"overdue":0,"retry_pending":0})):
+                result = await run_translation_queue(repository, object(), provider, limit=1)
+            probe.assert_awaited_once()
+            repository.all.assert_any_await(UNICODE_292_SELECT, ())
+            if probe_status == "ok":
+                recover.assert_awaited_once()
+                process.assert_awaited_once()
+                self.assertEqual(result["numeric_recovery_campaign"]["document_id"],292)
+            else:
+                recover.assert_not_awaited()
+                process.assert_not_awaited()
+                self.assertEqual(result["selected"],0)
+
+    async def test_expired_targeted_retry_does_not_trigger_idle_probe(self):
+        from unittest.mock import AsyncMock
+        from bemobi_translation_recovery import UNICODE_292_SELECT
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repository = SimpleNamespace(first=AsyncMock(return_value=None), all=AsyncMock(return_value=[]))
+        with patch("bemobi_translation_recovery.unicode_292_retry_open", return_value=False), \
+             patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock()) as probe, \
+             patch("bemobi_document_translation.process_pending_translations", new=AsyncMock(return_value={"selected":0,"completed":0,"failed":0})), \
+             patch("bemobi_document_translation.translation_queue_health", new=AsyncMock(return_value={"failed":1,"exhausted":1,"overdue":0,"retry_pending":0})):
+            await run_translation_queue(repository, object(), provider)
+        probe.assert_not_awaited()
+        self.assertFalse(any(call.args[0] == UNICODE_292_SELECT for call in repository.all.await_args_list))

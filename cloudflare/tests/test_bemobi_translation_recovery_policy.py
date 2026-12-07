@@ -282,3 +282,34 @@ def test_unicode_292_retry_rejects_changed_failure_or_unverified_original():
             assert verify.await_count == 1
         assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=292").fetchone()[0] == "FAILED"
     asyncio.run(scenario())
+
+
+def test_unicode_292_source_gate_checks_real_value_boundaries_and_roundtrips():
+    import hashlib
+    from bemobi_translation_recovery import unicode_292_source_digest
+    from bemobi_document_translation import _ordered_normalized_values
+
+    # Synthetic eight-chunk source with the observed length and digit shape.
+    pieces = ["123 receita " + ("texto " * 580) + " 456" for _ in range(8)]
+    for i in (1, 5):
+        pieces[i] = pieces[i].replace("receita", "receita²²²²²", 1)
+    missing = 28064 - len("\n\n".join(pieces))
+    assert 0 <= missing < 500
+    pieces[0] = pieces[0].replace("receita", "receita" + "a" * missing, 1)
+    source = "\n\n".join(pieces)
+    chunks = [(f"chunk-{i:04d}", piece) for i, piece in enumerate(pieces, 1)]
+    assert len(source) == 28064
+    assert all(len(piece) <= 4000 for piece in pieces)
+    assert _ordered_normalized_values(source) != _ordered_normalized_values(r"\n\n".join(pieces))
+    raw = b"manifest-verified fixture"
+    url = "https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&Tela=ext&descTipo=IPE&numProtocolo=12&numSequencia=34&numVersao=2"
+    async def scenario():
+        with patch("bemobi_translation_recovery.read_translation_mirror", new=AsyncMock(return_value=raw)), \
+             patch("bemobi_translation_recovery.extract_pdf_text", return_value=source), \
+             patch("bemobi_translation_recovery.stable_chunks", return_value=chunks):
+            assert await unicode_292_source_digest(None, {"url":url}) == hashlib.sha256(raw).hexdigest()
+        with patch("bemobi_translation_recovery.read_translation_mirror", new=AsyncMock(return_value=raw)), \
+             patch("bemobi_translation_recovery.extract_pdf_text", return_value=source), \
+             patch("bemobi_translation_recovery.stable_chunks", return_value=chunks[:-1]):
+            assert await unicode_292_source_digest(None, {"url":url}) is None
+    asyncio.run(scenario())
