@@ -9,6 +9,7 @@ import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison"
 import "./consensus-page.css";
 import { navAtTarget, annualGrowth } from "./consensusValuation";
 import AnalystUpdates from "./AnalystUpdates";
+import ReviewedBrokerModels, { type ReviewedBrokerModel } from "./ReviewedBrokerModels";
 import QuarterInsightPanel, { type QuarterSnapshot } from "./QuarterInsightPanel";
 
 type Analyst = {
@@ -60,6 +61,7 @@ type ConsensusPayload = {
     price_date?: string | null;
     price_source?: string | null;
   };
+  reviewed_broker_models?: ReviewedBrokerModel[];
   nav_sensitivity?: { bemobi_value_per_otello_share_nok?: number | null; brl_nok?: number | null; brl_nok_date?: string | null };
   coverage?: {
     analyst_count?: number | null;
@@ -478,6 +480,8 @@ export default function ConsensusPage() {
         </div>
         {broker?.note && <p className="consensusNote">{broker.note}</p>}
       </section>
+
+      <ReviewedBrokerModels models={data.reviewed_broker_models ?? []} />
 
       <ConsensusHistoryPanel history={data.history_link} />
 
