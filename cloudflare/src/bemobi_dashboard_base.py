@@ -487,7 +487,7 @@ async def bemobi_dashboard(repository) -> dict[str, Any]:
     capital = {"ready": False, "reason": "missing_date"}
     capital_date = summary.get("as_of_date") or history_end
     if capital_date:
-        capital_start = (date.fromisoformat(capital_date) - timedelta(days=460)).isoformat()
+        capital_start = "2021-01-01"
         capital_rows = await repository.all(CAPITAL_SQL, (capital_start,))
         capital = capital_allocation(capital_rows, capital_date, bmob3_price, valuation.get("reported_net_income_ttm_mbrl"), all_ttm_quarters)
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
