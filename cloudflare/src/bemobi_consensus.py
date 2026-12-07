@@ -8,6 +8,7 @@ from bemobi_consensus_history import build_consensus_history
 from bemobi_dashboard import bemobi_dashboard
 from bemobi_facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from bemobi_quarter_comparison import build_quarter_comparison
+from bemobi_result_surprise import build_result_surprise
 
 
 def _number(value: Any) -> float | None:
@@ -119,6 +120,7 @@ async def bemobi_consensus(
         all_broker_facts,
         beat_miss_facts,
         next_quarter_fact,
+        preview_facts,
         reference_model_fact,
         result_facts,
         reviewed_rows,
@@ -128,6 +130,7 @@ async def bemobi_consensus(
         load_bemobi_facts(repository, "FORWARD_CONSENSUS"),
         load_bemobi_facts(repository, "BEAT_MISS"),
         latest_bemobi_fact(repository, "NEXT_QUARTER"),
+        load_bemobi_facts(repository, "NEXT_QUARTER"),
         latest_bemobi_fact(repository, "REFERENCE_MODEL"),
         load_bemobi_facts(repository, "RESULT"),
         repository.all("SELECT broker, published_date, source_url, payload_json FROM bemobi_reviewed_broker_models ORDER BY published_date DESC, broker"),
@@ -156,6 +159,15 @@ async def bemobi_consensus(
     beat_miss = _beat_miss_payload(beat_miss_facts)
     analysts = [public_fact(item) or {} for item in analyst_facts]
     coverage = _target_payload(price_brl, analyst_facts)
+    # Use the report fact's own source and publication date, not a separate
+    # latest-news lookup, which could refer to a different release.
+    report_period = (bemobi.get("latest_result") or {}).get("period")
+    report_fact = next((fact for fact in result_facts if fact.get("period") == report_period), {})
+    report = {
+        **report_fact,
+        "published_date": report_fact.get("_published_date") or report_fact.get("published_date"),
+        "source_url": report_fact.get("_source_url"),
+    }
     next_quarter = public_fact(next_quarter_fact) or {}
     reference_model = public_fact(reference_model_fact) or {}
     reference_model["source_url"] = reference_model.get("source_url") or reference_model_fact.get("_source_url")
@@ -189,6 +201,7 @@ async def bemobi_consensus(
         "next_quarter": next_quarter,
         "quarter_comparison": build_quarter_comparison(result_facts, actual_rows, next_quarter.get("period")),
         "beat_miss": beat_miss,
+        "result_surprise": build_result_surprise(report, preview_facts, beat_miss_facts),
         "history_link": await build_consensus_history(beat_miss, repository, current_forward=broker_years),
         "reference_model": reference_model,
         "sources": [
