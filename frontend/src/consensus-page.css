@@ -1147,3 +1147,10 @@
   .consensusUpdateList article { grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; }
   .consensusUpdateList time { grid-column: 1 / -1; }
 }
+
+.consensusReviewedGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
+.consensusReviewedGrid article { min-width:0; padding:12px; border:1px solid var(--ot-border-soft); border-radius:8px; }
+.consensusReviewedGrid h3 { margin:0 0 4px; }
+.consensusReviewedGrid article > a { color:var(--ot-accent-strong); font-size:12px; }
+.consensusReviewedGrid .consensusTableWrap { margin-top:10px; }
+@media(max-width:850px) { .consensusReviewedGrid { grid-template-columns:minmax(0,1fr); } }
