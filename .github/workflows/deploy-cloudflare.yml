@@ -409,6 +409,8 @@ jobs:
           curl "${curl_retry[@]}" \
             "$base/api/buybacks/dashboard?${q}" -o /tmp/otello-buyback-dashboard.json
           curl "${curl_retry[@]}" \
+            "$base/api/buybacks/forecast-archive?${q}" -o /tmp/otello-buyback-archive.json
+          curl "${curl_retry[@]}" \
             "$base/api/bemobi/dashboard?${q}" -o /tmp/otello-bemobi-dashboard.json
           curl "${curl_retry[@]}" \
             "$base/api/bemobi/consensus?${q}" -o /tmp/otello-bemobi-consensus.json
@@ -439,6 +441,7 @@ jobs:
           fx_backtest = json.loads(Path('/tmp/otello-fx-backtest.json').read_text())
           forecast = json.loads(Path('/tmp/otello-forecast.json').read_text())
           buyback_dashboard = json.loads(Path('/tmp/otello-buyback-dashboard.json').read_text())
+          buyback_archive = json.loads(Path('/tmp/otello-buyback-archive.json').read_text())
           bemobi_dashboard = json.loads(Path('/tmp/otello-bemobi-dashboard.json').read_text())
           bemobi_consensus = json.loads(Path('/tmp/otello-bemobi-consensus.json').read_text())
           bemobi_source_status = json.loads(Path('/tmp/otello-bemobi-source-status.json').read_text())
@@ -575,12 +578,40 @@ jobs:
           buyback_program = buyback_dashboard.get('program') or {}
           buyback_latest = buyback_dashboard.get('latest_week') or {}
           buyback_shares = buyback_dashboard.get('shares') or {}
-          buyback_backtest = buyback_dashboard.get('backtest') or {}
           assert int(buyback_program.get('max_shares') or 0) > 0, buyback_dashboard
           assert int(buyback_latest.get('shares') or 0) > 0, buyback_dashboard
           assert int(buyback_shares.get('treasury_shares') or 0) > 0, buyback_dashboard
           assert int(buyback_shares.get('outstanding_shares') or 0) > 0, buyback_dashboard
-          assert isinstance(buyback_backtest.get('weeks'), list), buyback_dashboard
+          # The permanent forecast archive replaces the retired dashboard backtest.
+          assert buyback_archive.get('ready') is True, buyback_archive
+          archived = buyback_archive.get('weeks')
+          reconstructed = buyback_archive.get('reconstructed_weeks')
+          archive_metrics = buyback_archive.get('metrics')
+          assert isinstance(archived, list), buyback_archive
+          assert isinstance(reconstructed, list) and len(reconstructed) <= 8, buyback_archive
+          assert isinstance(archive_metrics, dict), buyback_archive
+          assert all(row.get('captured_at') and row.get('state') in {
+              'MATCHED', 'PENDING', 'UNVERIFIED', 'AMBIGUOUS'
+          } for row in archived), buyback_archive
+          assert all(row.get('state') == 'RECONSTRUCTED'
+                     and row.get('captured_at') is None
+                     and row.get('low_shares') is None
+                     and row.get('high_shares') is None
+                     and row.get('within_range') is None
+                     for row in reconstructed), buyback_archive
+          matched = [row for row in archived if row.get('actual_shares') is not None]
+          assert archive_metrics.get('archived_weeks') == len(archived), buyback_archive
+          assert archive_metrics.get('matched_weeks') == len(matched), buyback_archive
+          assert all(row.get('state') == 'MATCHED' and type(row.get('actual_shares')) is int
+                     and row['actual_shares'] >= 0 and row.get('actual_url')
+                     and row.get('error_shares') == row['base_shares'] - row['actual_shares']
+                     and row.get('within_range') == (row['low_shares'] <= row['actual_shares'] <= row['high_shares'])
+                     for row in matched), buyback_archive
+          actual_total = sum(row['actual_shares'] for row in matched)
+          expected_wmape = round(sum(abs(row['error_shares']) for row in matched) / actual_total * 100, 2) if actual_total else None
+          expected_range = round(sum(row['within_range'] for row in matched) / len(matched) * 100, 1) if matched else None
+          assert archive_metrics.get('wmape_pct') == expected_wmape, buyback_archive
+          assert archive_metrics.get('within_range_pct') == expected_range, buyback_archive
           assert bemobi_dashboard.get('ready') is True, bemobi_dashboard
           assert bemobi_consensus.get('ready') is True, bemobi_consensus
           next_quarter = bemobi_consensus.get('next_quarter') or {}

@@ -51,7 +51,7 @@ def test_production_acceptance_retries_all_temporary_cloudflare_errors() -> None
     # lenger tid enn selve utrullingen. Det overvåkes separat og skal ikke kunne
     # rulle tilbake en frisk Worker når en tredjepart er treg.
     assert '"$base/api/brazil/dashboard?${q}"' not in step
-    assert step.count('curl "${curl_retry[@]}"') == 17
+    assert step.count('curl "${curl_retry[@]}"') == 18
 
 
 def test_production_acceptance_validates_bootstrap_payload() -> None:
@@ -146,3 +146,40 @@ def test_acceptance_allows_only_reconciled_intraday_life360_snapshot_fallback() 
     bad_policy["composition_display_policy"] = "UNKNOWN"
     with pytest.raises(AssertionError):
         _execute_history_acceptance(bad_policy)
+
+
+def _execute_buyback_archive_acceptance(archive: dict) -> None:
+    step = _acceptance_step()
+    begin = step.index("          # The permanent forecast archive replaces")
+    end = step.index("          assert bemobi_dashboard.get('ready')", begin)
+    exec(compile(dedent(step[begin:end]), "<production-buyback-archive-acceptance>", "exec"),
+         {"buyback_archive": archive})
+
+
+def test_production_acceptance_uses_archive_instead_of_removed_backtest() -> None:
+    step = _acceptance_step()
+    assert '"$base/api/buybacks/forecast-archive?${q}"' in step
+    assert "buyback_archive = json.loads(Path('/tmp/otello-buyback-archive.json').read_text())" in step
+    assert "buyback_dashboard.get('backtest')" not in step
+    archived = {"captured_at": "2026-12-05T12:00:00Z", "state": "MATCHED",
+                "actual_shares": 80, "base_shares": 100, "low_shares": 50,
+                "high_shares": 150, "error_shares": 20, "within_range": True,
+                "actual_url": "https://newsweb.oslobors.no/message/1"}
+    reconstructed = {"state": "RECONSTRUCTED", "captured_at": None,
+                     "low_shares": None, "high_shares": None, "within_range": None,
+                     "actual_shares": 200, "base_shares": 100, "error_shares": -100}
+    metrics = {"archived_weeks": 1, "matched_weeks": 1, "wmape_pct": 25,
+               "within_range_pct": 100}
+    payload = {"ready": True, "weeks": [archived], "reconstructed_weeks": [reconstructed],
+               "metrics": metrics}
+    _execute_buyback_archive_acceptance(payload)
+    _execute_buyback_archive_acceptance({"ready": True, "weeks": [], "reconstructed_weeks": [],
+        "metrics": {"archived_weeks": 0, "matched_weeks": 0, "wmape_pct": None, "within_range_pct": None}})
+    with pytest.raises(AssertionError):
+        _execute_buyback_archive_acceptance({**payload, "metrics": {**metrics, "matched_weeks": 2}})
+    with pytest.raises(AssertionError):
+        _execute_buyback_archive_acceptance({**payload, "metrics": {**metrics, "wmape_pct": 42.86}})
+    with pytest.raises(AssertionError):
+        _execute_buyback_archive_acceptance({**payload, "reconstructed_weeks": [{**reconstructed, "captured_at": "2026-12-01"}]})
+    with pytest.raises(AssertionError):
+        _execute_buyback_archive_acceptance({**payload, "weeks": [{**archived, "state": "RECONSTRUCTED"}]})
