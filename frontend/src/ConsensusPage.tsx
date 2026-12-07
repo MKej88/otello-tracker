@@ -7,6 +7,8 @@ import { usePageUpdate } from "./pageUpdateStatus";
 import { buildNextQuarterConsensus, MAIN_QUARTER_METRICS, type NextQuarterEstimate, type QuarterColumn } from "./nextQuarterConsensus";
 import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison";
 import "./consensus-page.css";
+import { navAtTarget, annualGrowth } from "./consensusValuation";
+import AnalystUpdates from "./AnalystUpdates";
 import QuarterInsightPanel, { type QuarterSnapshot } from "./QuarterInsightPanel";
 
 type Analyst = {
@@ -58,6 +60,7 @@ type ConsensusPayload = {
     price_date?: string | null;
     price_source?: string | null;
   };
+  nav_sensitivity?: { bemobi_value_per_otello_share_nok?: number | null; brl_nok?: number | null; brl_nok_date?: string | null };
   coverage?: {
     analyst_count?: number | null;
     buy_count?: number | null;
@@ -166,6 +169,7 @@ function forwardMetricValue(metric: string, year: BrokerYear) {
   if (metric === "net_income") return finite(year.net_income_mbrl) ? `R$ ${value(year.net_income_mbrl, 1)}m` : "–";
   if (metric === "eps") return finite(year.eps_brl) ? `R$ ${value(year.eps_brl, 2)}` : "–";
   if (metric === "pe") return finite(year.pe) ? `${value(year.pe, 1)}x` : "–";
+  if (metric === "earnings_yield") return finite(year.earnings_yield_pct) ? `${value(year.earnings_yield_pct, 1)} %` : "–";
   if (metric === "ev_ebitda") return finite(year.ev_ebitda) ? `${value(year.ev_ebitda, 1)}x` : "–";
   return "–";
 }
@@ -306,9 +310,12 @@ export default function ConsensusPage() {
   const targetRangeReady = finite(targetLow) && finite(targetHigh) && targetHigh > targetLow;
   const rangePosition = (input?: number | null) => {
     if (!targetRangeReady || !finite(input)) return null;
-    return Math.max(0, Math.min(100, (input - targetLow) / (targetHigh - targetLow) * 100));
+    const low = finite(marketPrice) ? Math.min(targetLow, marketPrice) : targetLow;
+    const high = finite(marketPrice) ? Math.max(targetHigh, marketPrice) : targetHigh;
+    return (input - low) / (high - low) * 100;
   };
 
+  const targetContribution = navAtTarget(marketPrice, targetAverage, data.nav_sensitivity?.bemobi_value_per_otello_share_nok);
   const forwardRows = [
     ["revenue", "Omsetning"],
     ["ebitda", "EBITDA"],
@@ -316,6 +323,7 @@ export default function ConsensusPage() {
     ["net_income", "Resultat"],
     ["eps", "EPS"],
     ["pe", "P/E"],
+    ["earnings_yield", "Resultatavkastning"],
     ["ev_ebitda", "EV/EBITDA"],
   ] as const;
 
@@ -444,15 +452,20 @@ export default function ConsensusPage() {
           <div><span className="label">FORWARD ESTIMATER</span><h2>{broker?.source ?? "Meglerestimat"}</h2></div>
           <SourceLink url={broker?.source_url}><span className="pill numeric">{broker?.published_date ? dateLabel(broker.published_date) : "KILDE"}</span></SourceLink>
         </div>
-        <p className="consensusNote">Kildeverifisert modell fra ett meglerhus. Dette er ikke et anonymt aggregat.</p>
+        <p className="consensusNote">Kildeverifisert årsmodell fra ett meglerhus, ikke markedskonsensus. Vekst er beregnet fra sammenhengende prognoseår. Multipler bruker vist BMOB3-kurs. Manglende gjelds- eller kontantstrømsestimater er ikke erstattet med antakelser.</p>
         <div className="consensusTableWrap consensusForwardMatrixWrap">
           <table className="consensusTable consensusForwardMatrix">
-            <thead><tr><th>Metric</th>{brokerYears.map((year) => <th key={year.year}>{year.year}E</th>)}</tr></thead>
+            <thead><tr><th>Måltall</th>{brokerYears.map((year) => <th key={year.year}>{year.year}E</th>)}</tr></thead>
             <tbody>
               {forwardRows.map(([metric, label]) => (
                 <tr key={metric}>
                   <td><strong>{label}</strong></td>
-                  {brokerYears.map((year) => <td key={`${metric}-${year.year}`}>{forwardMetricValue(metric, year)}</td>)}
+                  {brokerYears.map((year, index) => {
+                    const field = metric === "revenue" ? "revenue_mbrl" : metric === "ebitda" ? "ebitda_mbrl" : metric === "net_income" ? "net_income_mbrl" : null;
+                    const previous = brokerYears[index - 1];
+                    const growth = field && previous && previous.year + 1 === year.year ? annualGrowth(previous[field], year[field]) : null;
+                    return <td key={`${metric}-${year.year}`}>{forwardMetricValue(metric, year)}{growth != null && <small className={`consensusAnnualGrowth ${tone(growth)}`}>{signedPct(growth)} år/år</small>}</td>;
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -460,7 +473,7 @@ export default function ConsensusPage() {
         </div>
         <div className="consensusNetCashRow">
           {brokerYears.map((year) => (
-            <span className="numeric" key={year.year}>{year.year}E: {finite(year.net_debt_mbrl) ? (year.net_debt_mbrl <= 0 ? `netto cash R$ ${value(Math.abs(year.net_debt_mbrl), 0)}m` : `netto gjeld R$ ${value(year.net_debt_mbrl, 0)}m`) : "netto gjeld/cash –"}</span>
+            <span className="numeric" key={year.year}>{year.year}E: {finite(year.net_debt_mbrl) ? (year.net_debt_mbrl <= 0 ? `netto kontanter R$ ${value(Math.abs(year.net_debt_mbrl), 0)}m` : `netto gjeld R$ ${value(year.net_debt_mbrl, 0)}m`) : "netto gjeld/kontanter –"}</span>
           ))}
         </div>
         {broker?.note && <p className="consensusNote">{broker.note}</p>}
@@ -477,13 +490,22 @@ export default function ConsensusPage() {
           <div className="targetRangeVisual">
             <div className="targetRangeNumbers"><span className="numeric">Lav R$ {value(targetLow, 2)}</span><span className="numeric">Snitt R$ {value(targetAverage, 2)}</span><span className="numeric">Høy R$ {value(targetHigh, 2)}</span></div>
             <div className="targetRangeTrack">
-              <i className="targetRangeAverage" style={{ left: `${rangePosition(targetAverage) ?? 50}%` }} />
+              <span className="consensusTargetBand" style={{ left: `${rangePosition(targetLow)}%`, width: `${(rangePosition(targetHigh) ?? 100) - (rangePosition(targetLow) ?? 0)}%` }} />
+              {rangePosition(targetAverage) != null && <i className="targetRangeAverage" style={{ left: `${rangePosition(targetAverage)}%` }} />}
               {rangePosition(marketPrice) != null && <i className="targetRangeMarket" style={{ left: `${rangePosition(marketPrice)}%` }} />}
             </div>
             <div className="targetRangeLegend"><span><i className="averageDot" />Konsensusmål</span><span className="numeric"><i className="marketDot" />BMOB3 R$ {value(marketPrice, 2)}</span></div>
           </div>
         ) : <div className="consensusEmptyInline">Kursmålsspenn mangler.</div>}
+        <div className="quarterInsightKpis consensusNavEffect">
+          <div><span>Oppside mot BMOB3</span><strong className={tone(coverage?.upside_to_average_pct)}>{signedPct(coverage?.upside_to_average_pct)}</strong></div>
+          <div><span>Bemobi-verdi per OTEC-aksje ved snittmål</span><strong className="numeric">{value(targetContribution?.contribution, 2)} kr</strong></div>
+          <div><span>Isolert endring i NAV per OTEC-aksje</span><strong className={tone(targetContribution?.delta)}>{finite(targetContribution?.delta) && targetContribution.delta > 0 ? "+" : ""}{value(targetContribution?.delta, 2)} kr</strong></div>
+        </div>
+        <p className="consensusNote">Scenario, ikke prognose: kun Bemobi-kurs endres. Eierandel, øvrige eiendeler, OTEC-aksjeantall og BRL/NOK ({value(data.nav_sensitivity?.brl_nok, 4)}, {dateLabel(data.nav_sensitivity?.brl_nok_date)}) holdes uendret. Kursmål kan være fra ulike datoer.</p>
       </section>
+
+      <AnalystUpdates analysts={analysts} coverageUrl={coverage?.source_url} estimates={nextQuarterEstimates} history={data.history_link} />
 
       <section className="consensusDetailsStack">
         <details className="card cardStandard consensusDisclosure">
