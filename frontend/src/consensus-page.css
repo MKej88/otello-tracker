@@ -1131,3 +1131,19 @@
   .quarterInsightChanges { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
 @media(max-width: 360px) { .quarterInsightKpis:not(.quarterInsightChanges) { grid-template-columns: minmax(0,1fr); } }
+
+/* Kursmål, årsmodell og datert oppdateringsliste. */
+.consensusAnnualGrowth { display: block; margin-top: 4px; font-size: var(--ot-type-label); }
+.consensusTargetBand { position: absolute; height: 100%; border-radius: 999px; background: var(--ot-accent-soft); }
+.consensusNavEffect { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.consensusUpdateList { display: grid; margin-top: 12px; }
+.consensusUpdateList article { display: grid; grid-template-columns: minmax(90px,auto) minmax(0,1fr) auto; align-items: start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--ot-border-soft); }
+.consensusUpdateList article:last-child { border-bottom: 0; }
+.consensusUpdateList article div { display: grid; gap: 3px; }
+.consensusUpdateList time, .consensusUpdateList span { color: var(--ot-text-muted); font-size: var(--ot-type-meta); }
+.consensusUpdateList a { color: var(--ot-accent-strong); font-size: var(--ot-type-meta); white-space: nowrap; }
+@media(max-width: 640px) {
+  .consensusNavEffect { grid-template-columns: minmax(0,1fr); }
+  .consensusUpdateList article { grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; }
+  .consensusUpdateList time { grid-column: 1 / -1; }
+}
