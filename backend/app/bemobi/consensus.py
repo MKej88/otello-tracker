@@ -199,6 +199,11 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
             "price_date": market.get("price_date"),
             "price_source": market.get("price_source"),
         },
+        "nav_sensitivity": {
+            "bemobi_value_per_otello_share_nok": otello.get("value_per_otello_share_nok"),
+            "brl_nok": market.get("brl_nok"),
+            "brl_nok_date": market.get("brl_nok_date"),
+        },
         "coverage": coverage,
         "analysts": analysts,
         "broker_estimates": {
