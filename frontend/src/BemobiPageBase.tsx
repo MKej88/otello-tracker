@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import BemobiResultSurprise, { type ResultSurprise } from "./BemobiResultSurprise";
 import BemobiCapitalAllocation, { type CapitalAllocation } from "./BemobiCapitalAllocation";
 import BemobiValuationHistory, { type ValuationHistory } from "./BemobiValuationHistory";
 import { fetchPreloadedJson } from "./navigationDataPreload";
@@ -39,6 +40,7 @@ type ForwardEstimate = {
 
 type BemobiConsensus = {
   ready: boolean;
+  result_surprise?: ResultSurprise;
   broker_estimates?: {
     source?: string | null;
     source_url?: string | null;
@@ -467,6 +469,8 @@ export default function BemobiPageBase() {
           </div>
         </article>
       </section>
+
+      <BemobiResultSurprise comparison={consensus?.ready ? consensus.result_surprise : undefined} period={result?.period} failed={consensusFailed} />
 
       <section className="bemobiCleanTwinGrid">
         <article className="card cardStandard bemobiCleanValuation">
