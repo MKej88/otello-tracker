@@ -196,64 +196,16 @@
   margin-bottom: 10px;
 }
 
-.brazilChangeCard {
-  overflow: hidden;
-}
 
-.brazilChangeCard .sectionHeading {
-  align-items: flex-end;
-}
 
-.brazilChangeCard .sectionHeading small {
-  max-width: 420px;
-  text-align: right;
-  color: var(--ot-text-muted);
-  font-size: .72rem;
-}
 
-.brazilChangeExplanation {
-  margin: 0 0 12px;
-  color: var(--ot-text-muted);
-  font-size: var(--ot-type-help);
-  line-height: 1.5;
-}
 
-.brazilChangeLayout + .brazilChangeExplanation {
-  margin: 12px 0 0;
-}
 
-.brazilChangeGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
 
-.brazilChangeGrid > div {
-  padding: 12px 14px;
-  border: 1px solid var(--ot-border-soft);
-  border-radius: 10px;
-  background: var(--ot-surface-raised);
-}
 
-.brazilChangeGrid span {
-  display: block;
-  font-size: .72rem;
-  color: var(--ot-text-muted);
-}
 
-.brazilChangeGrid strong {
-  display: block;
-  font-size: 1.16rem;
-  margin-top: 5px;
-}
 
-.brazilChangeGrid strong.positive {
-  color: var(--ot-positive);
-}
 
-.brazilChangeGrid strong.negative {
-  color: var(--ot-negative);
-}
 
 .brazilLatestCompact {
   display: grid;
@@ -607,107 +559,23 @@
   font-size: .8rem;
 }
 
-.brazilChangeLayout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
-  gap: 12px;
-  align-items: stretch;
-}
 
-.brazilChangeTableWrap {
-  overflow-x: auto;
-  border: 1px solid var(--ot-border-soft);
-  border-radius: 10px;
-}
 
-.brazilChangeTable {
-  width: 100%;
-  border-collapse: collapse;
-}
 
-.brazilChangeTable th,
-.brazilChangeTable td {
-  padding: 10px 13px;
-  text-align: left;
-  border-bottom: 1px solid var(--ot-border-soft);
-}
 
-.brazilChangeTable tr:last-child td {
-  border-bottom: 0;
-}
 
-.brazilChangeTable th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  font-size: .68rem;
-  letter-spacing: .06em;
-  color: var(--ot-text-muted);
-  font-weight: 700;
-  background: var(--ot-surface-raised);
-}
 
-.brazilChangeTable td {
-  font-size: .78rem;
-}
 
-.brazilChangeTable td:not(:first-child) {
-  width: 28%;
-}
 
-.brazilChangeTable strong {
-  font-size: 1rem;
-}
 
-.brazilFocusChangeValues {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px 8px;
-}
 
-.brazilFocusForecasts,
-.brazilFocusChangeValues strong {
-  white-space: nowrap;
-}
 
-.brazilFocusForecasts {
-  font-weight: 600;
-}
 
-.brazilFocusChangeValues strong {
-  font-size: .82rem;
-}
 
-.brazilChangeTable strong.positive,
-.brazilChangeFx strong.positive {
-  color: var(--ot-positive);
-}
 
-.brazilChangeTable strong.negative,
-.brazilChangeFx strong.negative {
-  color: var(--ot-negative);
-}
 
-.brazilChangeFx {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 14px;
-  border: 1px solid var(--ot-border-soft);
-  border-radius: 10px;
-  background: var(--ot-surface-raised);
-}
 
-.brazilChangeFx span {
-  font-size: .72rem;
-  color: var(--ot-text-muted);
-}
 
-.brazilChangeFx strong {
-  font-size: 1.25rem;
-  margin-top: 6px;
-}
 
 @media (max-width: 1100px) {
   .brazilDriverGrid {
@@ -718,9 +586,6 @@
     grid-column: 1 / -1;
   }
 
-  .brazilChangeGrid {
-    grid-template-columns: 1fr 1fr;
-  }
 
   .brazilLatestCompact {
     grid-template-columns: 1fr;
@@ -734,9 +599,6 @@
     font-size: 1.45rem;
   }
 
-  .brazilChangeLayout {
-    grid-template-columns: 1fr 180px;
-  }
 }
 
 @media (max-width: 760px) {
@@ -757,15 +619,7 @@
     grid-column: auto;
   }
 
-  .brazilChangeCard .sectionHeading {
-    display: block;
-  }
 
-  .brazilChangeCard .sectionHeading small {
-    display: block;
-    text-align: left;
-    margin-top: 6px;
-  }
 
   .brazilCompactEvent {
     grid-template-columns: 62px minmax(0, 1fr);
@@ -781,13 +635,7 @@
     grid-template-columns: 1fr;
   }
 
-  .brazilChangeLayout {
-    grid-template-columns: 1fr;
-  }
 
-  .brazilChangeFx {
-    min-height: 72px;
-  }
 
   .brazilRatePathThree {
     flex-wrap: wrap;
@@ -799,9 +647,6 @@
 }
 
 @media (max-width: 520px) {
-  .brazilChangeGrid {
-    grid-template-columns: 1fr;
-  }
 
   .brazilLatestCompactValues {
     grid-template-columns: 1fr;
@@ -847,10 +692,6 @@
     gap: 5px;
   }
 
-  .brazilChangeTable th,
-  .brazilChangeTable td {
-    padding: 9px 8px;
-  }
 }
 
 
@@ -970,3 +811,16 @@
 .brazilFocusCrosshair line { stroke:var(--ot-text-muted); stroke-dasharray:4 3; }
 .brazilFocusCrosshair circle { fill:currentColor; stroke:var(--ot-surface-raised); stroke-width:1.5; }
 @media (min-width:1200px) { .brazilFocusKpis { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+
+.brazilRevisionYears { display:flex; gap:6px; margin:0 0 8px; }
+.brazilRevisionYears button { font:inherit; font-size:.78rem; padding:6px 12px; border:1px solid var(--ot-border-strong); border-radius:6px; background:var(--ot-surface-raised); color:var(--ot-text); cursor:pointer; }
+.brazilRevisionYears button[aria-pressed="true"] { font-weight:700; border-color:var(--ot-chart-secondary); }
+.brazilRevisionTable td { vertical-align:top; }
+.brazilRevisionTable td strong { display:block; }
+.brazilRevisionPrevious { display:block; font-size:.69rem; color:var(--ot-text-muted); margin-top:3px; font-weight:400; }
+.brazilRevisionFx { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; border:1px solid var(--ot-border-soft); border-radius:8px; padding:10px; margin:12px 0; background:var(--ot-surface-raised); }
+.brazilRevisionFx span,.brazilRevisionFx small { display:block; }
+.brazilRevisionFx span { font-size:.78rem; }
+.brazilRevisionFx strong { font-size:1.15rem; }
+.brazilRevisionFx .positive { color:var(--ot-positive); }
+.brazilRevisionFx .negative { color:var(--ot-negative); }
