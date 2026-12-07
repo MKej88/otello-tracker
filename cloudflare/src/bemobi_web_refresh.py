@@ -936,6 +936,26 @@ async def _store_web_document(
     )
 
 
+def _quarter_estimate_history(previous: dict[str, Any], current: dict[str, Any], observation_date: str) -> list[dict[str, Any]]:
+    """Retain actual dated observations, never reconstruct historical consensus."""
+    history = list(previous.get("estimate_history") or [])
+    estimates = current.get("estimates") or []
+    if current.get("status") != "PUBLIC_ESTIMATES_AVAILABLE" or not estimates:
+        return history
+    # A refresh date is an observation date, not an inferred publication date.
+    # Repeated unchanged observations do not create artificial revisions.
+    if history and history[-1].get("date", "") > observation_date:
+        return history
+    if history and history[-1].get("estimates") == estimates:
+        return history
+    snapshot = {"date": observation_date, "estimates": estimates}
+    if history and history[-1].get("date") == observation_date:
+        history[-1] = snapshot
+    else:
+        history.append(snapshot)
+    return history
+
+
 async def _upsert_fact(
     repository,
     *,
@@ -950,6 +970,13 @@ async def _upsert_fact(
     quality: str,
     notes: str,
 ) -> None:
+    if fact_type == "NEXT_QUARTER" and as_of_date:
+        previous_row = await repository.first(
+            "SELECT payload_json FROM bemobi_investor_facts WHERE fact_type='NEXT_QUARTER' AND fact_key=?",
+            (fact_key,),
+        )
+        previous = json.loads(previous_row["payload_json"]) if previous_row else {}
+        payload = {**payload, "estimate_history": _quarter_estimate_history(previous, payload, as_of_date)}
     await repository.run(
         """
         INSERT INTO bemobi_investor_facts(

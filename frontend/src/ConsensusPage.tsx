@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
@@ -7,6 +7,7 @@ import { usePageUpdate } from "./pageUpdateStatus";
 import { buildNextQuarterConsensus, MAIN_QUARTER_METRICS, type NextQuarterEstimate, type QuarterColumn } from "./nextQuarterConsensus";
 import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison";
 import "./consensus-page.css";
+import QuarterInsightPanel, { type QuarterSnapshot } from "./QuarterInsightPanel";
 
 type Analyst = {
   institution: string;
@@ -87,6 +88,7 @@ type ConsensusPayload = {
     status?: string | null;
     estimates?: NextQuarterEstimate[];
     tracked_metrics?: string[];
+    estimate_history?: QuarterSnapshot[];
     note?: string | null;
   };
   beat_miss?: BeatMissPeriod[];
@@ -96,14 +98,6 @@ type ConsensusPayload = {
   };
   history_link?: ConsensusHistoryLink;
   sources?: Array<{ label: string; source: string; url?: string | null }>;
-};
-
-type BeatSummary = {
-  key: string;
-  label: string;
-  beats: number;
-  total: number;
-  averagePct: number | null;
 };
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
@@ -152,46 +146,6 @@ function tone(input: number | null | undefined) {
 function SourceLink({ url, children }: { url?: string | null; children: ReactNode }) {
   if (!url) return <span>{children}</span>;
   return <a href={url} target="_blank" rel="noreferrer">{children}</a>;
-}
-
-function pctChange(start: number | null | undefined, end: number | null | undefined) {
-  if (!finite(start) || !finite(end) || start === 0) return null;
-  return (end / start - 1) * 100;
-}
-
-function metricPriority(label: string) {
-  const normalized = label.toLowerCase();
-  if (normalized.includes("omset") || normalized.includes("revenue")) return 0;
-  if (normalized.includes("ebitda")) return 1;
-  if (normalized.includes("result") || normalized.includes("net income")) return 2;
-  return 3;
-}
-
-function beatSummary(periods: BeatMissPeriod[]): BeatSummary[] {
-  const grouped = new Map<string, { label: string; beats: number; total: number; sum: number; count: number }>();
-  for (const period of periods) {
-    for (const metric of period.metrics ?? []) {
-      const key = metric.metric || metric.label;
-      const current = grouped.get(key) ?? { label: metric.label, beats: 0, total: 0, sum: 0, count: 0 };
-      current.total += 1;
-      if (finite(metric.beat_miss_pct)) {
-        if (metric.beat_miss_pct > 0) current.beats += 1;
-        current.sum += metric.beat_miss_pct;
-        current.count += 1;
-      }
-      grouped.set(key, current);
-    }
-  }
-  return [...grouped.entries()]
-    .map(([key, item]) => ({
-      key,
-      label: item.label,
-      beats: item.beats,
-      total: item.total,
-      averagePct: item.count > 0 ? item.sum / item.count : null,
-    }))
-    .sort((left, right) => metricPriority(left.label) - metricPriority(right.label) || left.label.localeCompare(right.label))
-    .slice(0, 4);
 }
 
 function quarterChangeLabel(change: number | null, isPercent: boolean) {
@@ -314,8 +268,6 @@ export default function ConsensusPage() {
     };
   }, []);
 
-  const summary = useMemo(() => beatSummary(data?.beat_miss ?? []), [data?.beat_miss]);
-
   if (data == null && !failed) return <LoadingPlaceholder className="loadingPlaceholderPage" label="Laster konsensusdata" />;
   if (failed && data == null) return <ResourceNotice kind="error">Kunne ikke hente konsensusdata.</ResourceNotice>;
   if (!data?.ready) return <div className="consensusNotice"><strong>Konsensus er ikke klar.</strong><span>{data?.reason}</span></div>;
@@ -381,6 +333,14 @@ export default function ConsensusPage() {
           <small className="numeric">{dateLabel(market?.price_date)} · {market?.price_source ?? "marked"}</small>
         </div>
       </section>
+
+      <QuarterInsightPanel
+        period={nextQuarter?.period}
+        preview={hasPublicPreview ? previewMatrix : buildNextQuarterConsensus([])}
+        priorYear={priorYearReport}
+        snapshots={nextQuarter?.estimate_history ?? []}
+        beatMiss={beatMiss}
+      />
 
       <section className="consensusKpis consensusKpisV2">
         <article className="card cardPrimary">
@@ -478,24 +438,6 @@ export default function ConsensusPage() {
           </section>
         )}
       </div>
-
-      <section className="card cardStandard consensusBeatSummary">
-        <div className="cardHeader">
-          <div><span className="label">HISTORISK TREFF</span><h2>Har estimatene vært konservative?</h2></div>
-          <small>{beatMiss.length} rapportperioder med verifisert preview</small>
-        </div>
-        {summary.length > 0 ? (
-          <div className="consensusBeatSummaryGrid">
-            {summary.map((metric) => (
-              <div key={metric.key}>
-                <span>{metric.label}</span>
-                <strong className="numeric">{metric.beats}/{metric.total} beat</strong>
-                <small className={`numeric ${tone(metric.averagePct)}`}>Snitt {signedPct(metric.averagePct)}</small>
-              </div>
-            ))}
-          </div>
-        ) : <div className="consensusEmptyInline">Ingen verifisert beat/miss-historikk ennå.</div>}
-      </section>
 
       <section className="card cardStandard consensusForward consensusForwardV2">
         <div className="cardHeader">
