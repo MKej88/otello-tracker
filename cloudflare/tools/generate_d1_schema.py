@@ -26,6 +26,7 @@ ADDITIVE_SCHEMA_MIGRATIONS = (
     MIGRATIONS / "0039_buyback_program_cap_history.sql",
     MIGRATIONS / "0044_bemobi_translation_attempts.sql",
     MIGRATIONS / "0046_buyback_forecast_archive.sql",
+    MIGRATIONS / "0047_bemobi_reviewed_broker_models.sql",
 )
 
 sys.path.insert(0, str(BACKEND))
