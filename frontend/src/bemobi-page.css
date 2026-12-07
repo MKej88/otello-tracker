@@ -610,6 +610,6 @@
 .bemobiSurpriseOverview { font-size:var(--ot-type-body); margin:8px 0 2px; color:var(--ot-text); }
 .bemobiSurpriseOverview span { color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
 .bemobiSurpriseTable th:first-child { min-width:135px; }
-.bemobiSurpriseTable td.positive { color:var(--ot-positive, #159a75); }
-.bemobiSurpriseTable td.negative { color:var(--ot-negative, #dc6868); }
+.bemobiSurpriseTable td.positive { color:var(--ot-positive); }
+.bemobiSurpriseTable td.negative { color:var(--ot-negative); }
 .bemobiSurpriseLink { display:inline-block; margin-top:4px; color:var(--ot-accent-strong); font-size:var(--ot-type-body); }
