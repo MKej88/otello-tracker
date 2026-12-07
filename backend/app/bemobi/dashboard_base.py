@@ -5,6 +5,7 @@ from typing import Any
 
 from datetime import date, timedelta
 from app.bemobi.valuation_history import PRICE_SQL, valuation_history
+from app.bemobi.capital_allocation import CAPITAL_SQL, capital_allocation
 from app.bemobi.facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from app.dashboard import dashboard_summary
 from app.dashboard_freshness import enrich_dashboard_summary
@@ -466,6 +467,13 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
         valuation["historical_valuation"] = valuation_history(
             historical_prices, all_ttm_quarters, ownership_history, anchor_history, history_end
         )
+    capital = {"ready": False, "reason": "missing_date"}
+    capital_date = summary.get("as_of_date") or history_end
+    if capital_date:
+        capital_start = (date.fromisoformat(capital_date) - timedelta(days=366)).isoformat()
+        with get_connection(database_path) as connection:
+            capital_rows = [dict(row) for row in connection.execute(CAPITAL_SQL, (capital_start,)).fetchall()]
+        capital = capital_allocation(capital_rows, capital_date, bmob3_price, valuation.get("reported_net_income_ttm_mbrl"))
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
     valuation["history_quarters"] = [
         {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
@@ -560,6 +568,7 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
             "value_per_otello_share_nok": value_per_otello_share,
         },
         "valuation": valuation,
+        "capital_allocation": capital,
         "latest_result": latest_result,
         "distribution_estimate": distribution_estimate,
         "latest_distribution": distribution,
