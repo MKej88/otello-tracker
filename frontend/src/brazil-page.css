@@ -907,9 +907,6 @@
 .brazilFocusControls select { max-width: 100%; padding: 5px 7px; border: 1px solid var(--ot-border-strong); border-radius: 6px; color: var(--ot-text); background: var(--ot-surface-raised); font: inherit; }
 .brazilFocusCurrent { display: block; font-size: 1.5rem; }
 .brazilDataDate { font-size: .73rem; color: var(--ot-text-muted); line-height: 1.4; overflow-wrap: anywhere; }
-.brazilFocusAxis, .brazilFocusDates { display: flex; justify-content: space-between; font-size: .7rem; color: var(--ot-text-muted); }
-.brazilFocusAxis { margin-top: 12px; }
-.brazilFocusChart { width: 100%; height: 120px; color: var(--ot-chart-secondary); }
 .brazilFocusHistory details { margin-top: 8px; font-size: .75rem; }
 .brazilRevisionTable th, .brazilRevisionTable td { padding: 8px 6px; font-size: .75rem; white-space: nowrap; }
 .brazilRevisionTable .positive { color: var(--ot-positive); }
@@ -961,3 +958,25 @@
 .brazilYieldChanges { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
 .brazilYieldChanges div { display:flex; flex-direction:column; gap:3px; border:1px solid var(--ot-border-strong); border-radius:8px; padding:8px; }
 .brazilYieldChart { display:block; width:100%; height:auto; max-height:260px; }
+
+/* Focus: sized to its actual plot width, with unit-aware axes and a stable readout. */
+.brazilFocusKpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:8px 0 12px; }
+.brazilFocusKpis > div { min-width:0; display:flex; flex-direction:column; gap:4px; padding:9px; border:1px solid var(--ot-border-soft); border-radius:8px; background:var(--ot-surface-raised); overflow-wrap:anywhere; }
+.brazilFocusKpis span,.brazilFocusKpis small { font-size:.73rem; color:var(--ot-text-muted); }
+.brazilFocusKpis strong { font-size:1.12rem; }
+.brazilFocusKpis .brazilFocusCurrent { font-size:1.35rem; }
+.brazilFocusKpis .positive { color:var(--ot-positive); }
+.brazilFocusKpis .negative { color:var(--ot-negative); }
+.brazilFocusPlot { min-width:0; width:100%; }
+.brazilFocusReadout { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:7px 9px; margin:4px 0; border:1px solid var(--ot-border-soft); border-radius:6px; font-size:.78rem; color:var(--ot-text-muted); }
+.brazilFocusReadout strong { color:var(--ot-text); }
+.brazilFocusChart { display:block; width:100%; height:auto; color:var(--ot-chart-secondary); touch-action:pan-y; }
+.brazilFocusChart:focus-visible { outline:2px solid var(--ot-accent-strong); outline-offset:2px; }
+.brazilFocusTick,.brazilFocusAxisLabel { fill:var(--ot-text-muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.brazilFocusGridLine { stroke:var(--ot-border-soft); stroke-dasharray:3 3; }
+.brazilFocusAxisLine { stroke:var(--ot-border-strong); }
+.brazilFocusLine { stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.brazilFocusLatestDot { fill:currentColor; stroke:var(--ot-surface-raised); stroke-width:1; }
+.brazilFocusCrosshair line { stroke:var(--ot-text-muted); stroke-dasharray:4 3; }
+.brazilFocusCrosshair circle { fill:currentColor; stroke:var(--ot-surface-raised); stroke-width:1.5; }
+@media (min-width:1200px) { .brazilFocusKpis { grid-template-columns:repeat(4,minmax(0,1fr)); } }

@@ -269,10 +269,17 @@ async function checkRichMobileViews(session) {
         if (slug === "brasil") {
           await waitFor(session, `Boolean(document.querySelector('.brazilFocusChart')) &&
             document.querySelectorAll('.brazilFocusControls select').length === 3 &&
+            document.querySelectorAll('.brazilFocusYTick').length >= 3 &&
+            document.querySelectorAll('.brazilFocusXTick').length >= 2 &&
+            document.querySelectorAll('.brazilFocusKpis > div').length === 4 &&
+            document.querySelector('.brazilFocusChart')?.getBoundingClientRect().width >= document.querySelector('.brazilFocusPlot')?.getBoundingClientRect().width - 2 &&
             document.querySelectorAll('.brazilRevisionTable tbody tr').length === 4 &&
             document.querySelectorAll('.brazilRevisionTable thead th').length === 5 &&
             document.querySelector('.brazilDriverCard:last-child')?.textContent?.includes('INFLASJON (IPCA)')`,
             "Focus-historikk, prognoserevisjoner og fire makrokort");
+          await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))");
+          await waitFor(session, "Boolean(document.querySelector('.brazilFocusCrosshair')) && document.querySelector('.brazilFocusReadout')?.textContent?.includes('Valgt måling')", "Focus-kryss og valgt måleverdi");
+          await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");
           await session.evaluate("document.querySelectorAll('.brazilDetailBlock').forEach(el => el.open = true)");
           await waitFor(session, "document.querySelectorAll('.brazilDetailMetric').length === 5", "fem utfylte Brasil-indikatorer");
           await waitFor(session, `document.querySelectorAll('.brazilMarketRow').length === 5 &&

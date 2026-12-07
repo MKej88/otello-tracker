@@ -3,6 +3,8 @@ import LoadingPlaceholder from "./LoadingPlaceholder";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { focusPublicationDates } from "./focusPublicationSchedule";
+import { FocusHistoryChart } from "./FocusHistoryChart";
+import { focusChange } from "./focusHistoryModel";
 import "./brazil-page.css";
 
 type Tone = "positive" | "negative" | "neutral";
@@ -508,38 +510,33 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   const end = all[all.length - 1]?.date;
   const start = end ? focusCutoff(end, range) : "";
   const points = all.filter(point => point.date >= start);
-  const current = data.focus?.values?.[selected.key]?.[String(year)];
-  const min = points.length ? Math.min(...points.map(p => p.value)) : 0;
-  const max = points.length ? Math.max(...points.map(p => p.value)) : 0;
-  const x0 = points.length ? Date.parse(points[0].date) : 0;
-  const x1 = points.length ? Date.parse(points[points.length - 1].date) : 0;
-  const coords = points.map(p => ({
-    x: 10 + (Date.parse(p.date) - x0) / Math.max(x1 - x0, 1) * 280,
-    y: max === min ? 50 : 88 - (p.value - min) / (max - min) * 76,
-    ...p,
-  }));
+  const latest = all[all.length-1];
+  const changes = [
+    {label:"Siste uke", value:focusChange(all,7)},
+    {label:"Siste måned", value:focusChange(all,30)},
+    {label:"Vist periode", value:points.length>=2&&latest ? {delta:latest.value-points[0].value,date:points[0].date}:null},
+  ];
+  const deltaLabel = (delta:number) => selected.key === "selic" || selected.key === "ipca" ? signedBp(delta*100) : signed(delta,2)+(selected.key === "gdp" ? " pp" : " BRL");
+  const deltaTone = (delta:number) => delta === 0 || selected.key === "usd_brl" ? "" : (selected.key === "gdp" ? delta > 0 : delta < 0) ? "positive" : "negative";
   return (
     <section className="brazilResearchGrid">
       <article className="card brazilFocusHistory">
         <span className="label">FOCUS-HISTORIKK</span>
-        <h2>Utvikling i markedsforventningene</h2>
+        <h2>{selected.label} – forventning for {year}</h2>
         <div className="brazilFocusControls">
           <label>Indikator <select value={selected.key} onChange={e => setIndicator(e.target.value)}>{FOCUS_INDICATORS.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
           <label>Prognoseår <select value={year} onChange={e => setSelectedYear(Number(e.target.value))}><option value={currentYear}>{currentYear}</option><option value={nextYear}>{nextYear}</option></select></label>
           <label>Periode <select value={range} onChange={e => setRange(Number(e.target.value))}>{FOCUS_RANGES.map((days, index) => <option key={days} value={days}>{[1, 3, 6, 12, 24][index]} mnd.</option>)}</select></label>
         </div>
-        <strong className="brazilFocusCurrent numeric">{number(current?.median)} {selected.unit}</strong>
-        <small className="brazilDataDate">Målt {dateLabel(current?.survey_date)}</small>
-        {coords.length >= 2 ? <>
-          <div className="brazilFocusAxis numeric"><span>{number(max)} {selected.unit}</span><span>{number(min)} {selected.unit}</span></div>
-          <svg className="brazilFocusChart" viewBox="0 0 300 100" role="img" aria-label={selected.label + " – historiske Focus-medianer for " + year}>
-            <path d="M10 12 H290 M10 50 H290 M10 88 H290" stroke="currentColor" strokeOpacity=".15" fill="none"/>
-            <polyline points={coords.map(p => p.x + "," + p.y).join(" ")} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke"/>
-            {coords.map(p => <circle key={p.date} cx={p.x} cy={p.y} r="1.7" fill="currentColor"><title>{dateLabel(p.date)}: {number(p.value)} {selected.unit}</title></circle>)}
-          </svg>
-          <div className="brazilFocusDates numeric"><span>{dateLabel(points[0].date)}</span><span>{dateLabel(end)}</span></div>
+        <div className="brazilFocusKpis">
+          <div><span>Siste forventning</span><strong className="brazilFocusCurrent numeric">{latest ? number(latest.value)+" "+selected.unit : "–"}</strong><small>Målt {dateLabel(latest?.date)}</small></div>
+          {changes.map(item=><div key={item.label}><span>{item.label}</span><strong className={"numeric "+(item.value?deltaTone(item.value.delta):"")}>{item.value?deltaLabel(item.value.delta):"–"}</strong><small>{item.value?"Fra "+dateLabel(item.value.date):"Mangler måling"}</small></div>)}
+        </div>
+        {points.length >= 2 ? <>
+          <FocusHistoryChart key={selected.key+"-"+year+"-"+range} points={points} unit={selected.unit} label={selected.label} year={year}/>
           <small className="brazilDataDate">{points.length} faktiske observasjoner. {points[0].date > focusCutoff(start, -7) ? "Historikken dekker ikke hele valgt periode." : "Viser tilgjengelige måledatoer."}</small>
         </> : <p className="brazilDataDate">For lite historikk for valgt indikator og prognoseår.</p>}
+        <p className="brazilDataDate">Kilde: Banco Central do Brasil – Focus. Median av markedsaktørenes prognoser. Endringer gjelder forventninger, ikke faktiske makrotall.</p>
         <details><summary>Vis måleverdier</summary><div className="brazilTableWrap"><table className="brazilTable"><thead><tr><th>Dato</th><th>Median</th></tr></thead><tbody>{points.map(p => <tr key={p.date}><td>{dateLabel(p.date)}</td><td>{number(p.value)} {selected.unit}</td></tr>)}</tbody></table></div></details>
       </article>
       <article className="card brazilRevisionCard">
