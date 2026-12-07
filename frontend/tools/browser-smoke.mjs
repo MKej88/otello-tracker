@@ -286,19 +286,17 @@ async function checkRichMobileViews(session) {
             document.querySelectorAll('.brazilFiscalMetric').length === 2 &&
             document.querySelector('.brazilFiscalCard')?.textContent.includes('Primæroverskudd') &&
             document.querySelectorAll('.brazilYieldChart circle').length === 4 &&
-            document.querySelectorAll('.brazilParliamentList article').length === 5 &&
-            ['/api/brazil/market','/api/brazil/fiscal','/api/brazil/treasury-yield','/api/brazil/parliament'].every(path => window.__otelloTestFixtureHits[path]>0)`,
-            "fire nye Brasil-kort med utfylte syntetiske data");
+            ['/api/brazil/market','/api/brazil/fiscal','/api/brazil/treasury-yield'].every(path => window.__otelloTestFixtureHits[path]>0)`,
+            "tre supplerende Brasil-kort med utfylte syntetiske data");
+          await waitFor(session, `Boolean(document.querySelector('.brazilDriverGrid + .brazilResearchGrid .brazilFocusHistory')) &&
+            Boolean(document.querySelector('.brazilDriverGrid + .brazilResearchGrid .brazilRevisionCard')) &&
+            Boolean(document.querySelector('.brazilDriverGrid + .brazilResearchGrid + .brazilMarketCard')) &&
+            !document.querySelector('.brazilParliamentCard') &&
+            !window.__otelloTestFixtureHits['/api/brazil/parliament']`, "Focus rett etter makrokortene, uten parlamentariske hendelser eller polling");
           await session.evaluate("document.querySelector('.brazilMarketCard button').click()");
           await waitFor(session, "document.querySelector('.brazilMarketCard button').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilMarketRow strong').textContent.includes('5,00')", "markedskort bytter periode");
           await session.evaluate("document.querySelector('.brazilYieldCard button').click()");
           await waitFor(session, "document.querySelectorAll('.brazilYieldChart circle').length === 3", "rentegraf bytter periode");
-          await session.evaluate("document.querySelector('.brazilParliamentCard > button').click()");
-          await waitFor(session, "document.querySelectorAll('.brazilParliamentList article').length === 6", "utvid sakslisten");
-          await session.evaluate(`(() => { const select = document.querySelector('.brazilParliamentFilter select'); select.value='40'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-          await waitFor(session, "document.querySelectorAll('.brazilParliamentList article').length === 1", "filtrer parlamentssaker");
-          await session.evaluate("document.querySelector('.brazilParliamentVotes').open = true");
-          await waitFor(session, "Boolean(document.querySelector('.brazilParliamentVotes a'))", "relatert avstemning med kildelenke");
         }
         await session.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
         const dimensions = await session.evaluate(`(() => ({

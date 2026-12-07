@@ -93,3 +93,18 @@ def test_brazil_history_and_compact_layout_reuse_existing_sources() -> None:
     assert "metrics.ibc_br?.series" in source
     assert "repeat(2,minmax(0,1fr))" in style
     assert "max-width: 760px" in style
+
+
+def test_focus_is_prioritized_and_parliament_section_removed() -> None:
+    source = PAGE.read_text(encoding="utf-8")
+    style = (PAGE.parent / "brazil-page.css").read_text(encoding="utf-8")
+    driver = source.index('<section className="brazilDriverGrid">')
+    focus = source.index("<FocusHistoryPanel data={data}")
+    market = source.index("<BrazilMarketCard />")
+    fiscal = source.index("<BrazilFiscalCard />")
+    yield_card = source.index("<BrazilTreasuryYieldCard />")
+    assert driver < focus < market < fiscal < yield_card
+    assert source.count("<FocusHistoryPanel data={data}") == 1
+    for removed in ("BrazilParliamentCard", "LOVBEHANDLING", "Parlamentariske hendelser", "/api/brazil/parliament"):
+        assert removed not in source
+    assert ".brazilParliament" not in style
