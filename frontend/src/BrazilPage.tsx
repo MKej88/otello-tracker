@@ -662,52 +662,6 @@ function BrazilFiscalCard() {
   </section>;
 }
 
-const PARLIAMENT_THEMES: Record<number,string> = {
-  40: "Økonomi", 70: "Offentlige finanser og budsjett", 66: "Industri, handel og tjenester",
-  55: "Internasjonale relasjoner og utenrikshandel", 52: "Pensjon og sosiale ytelser",
-};
-type ParliamentProposal = {
-  id: number; type: string; number: number; year: number; themes: number[];
-  date: string; kind: "presented" | "procedure"; summary_pt: string; description_pt: string; url: string;
-};
-type ParliamentVote = {id: string; date: string; description_pt: string; url: string};
-type ParliamentPayload = {
-  ready: boolean; stale?: boolean; fetched_at?: string; as_of_date?: string;
-  proposals?: ParliamentProposal[]; votes?: ParliamentVote[];
-};
-
-function BrazilParliamentCard() {
-  const {data, refreshFailed} = usePollingResource<ParliamentPayload>("/api/brazil/parliament", REFRESH_MS);
-  const [theme, setTheme] = useState("all");
-  const [expanded, setExpanded] = useState(false);
-  const proposals = (data?.proposals || []).filter(row => theme === "all" || row.themes.includes(Number(theme)));
-  const votes = data?.votes || [];
-  const officialBase = "https://dadosabertos.camara.leg.br/api/v2/";
-  return <section className="card brazilParliamentCard">
-    <div className="sectionHeading compactHeading"><div><span className="label">LOVBEHANDLING</span><h2>Parlamentariske hendelser</h2></div></div>
-    <p className="brazilDataDate">Utvalg fra Deputertkammeret: siste 30 dager, inntil tre saker per tema, prioritert etter saks-ID. Ikke en fullstendig oversikt.</p>
-    {!data?.ready ? <p className="brazilDataDate">{data || refreshFailed ? "Parlamentariske data er foreløpig utilgjengelige." : "Henter mellomlagrede parlamentariske data…"}</p> : <>
-      <p className="brazilDataDate">{data.stale || refreshFailed ? "Sist tilgjengelige utvalg" : "Utvalg kontrollert"}: {dateLabel(data.as_of_date)}</p>
-      <label className="brazilParliamentFilter">Tema <select value={theme} onChange={event => {setTheme(event.target.value); setExpanded(false);}}><option value="all">Alle temaer</option>{Object.entries(PARLIAMENT_THEMES).map(([code,label])=><option key={code} value={code}>{label}</option>)}</select></label>
-      {proposals.length === 0 ? <p>Ingen saker i dette utvalget.</p> : <div className="brazilParliamentList">
-        {(expanded ? proposals : proposals.slice(0,5)).map(row=><article key={row.id}>
-          <div className="brazilParliamentMeta"><span>{dateLabel(row.date)}</span><span>{row.kind === "presented" ? "Forslag fremlagt" : "Registrert saksbehandling"}</span></div>
-          <a href={officialBase+"proposicoes/"+row.id} target="_blank" rel="noreferrer"><strong>{row.type} {row.number}/{row.year}</strong></a>
-          <small>{row.themes.map(code=>PARLIAMENT_THEMES[code]).filter(Boolean).join(" · ")}</small>
-          <p lang="pt-BR">{row.summary_pt}</p>
-          {row.kind === "procedure" && <small lang="pt-BR">{row.description_pt}</small>}
-        </article>)}
-      </div>}
-      {proposals.length>5 && <button type="button" onClick={()=>setExpanded(!expanded)}>{expanded ? "Vis færre saker" : "Vis alle "+proposals.length+" saker"}</button>}
-      <details className="brazilParliamentVotes"><summary>Registrerte avstemninger knyttet til hele utvalget ({votes.length})</summary>
-        <p className="brazilDataDate">Avstemningene kan gjelde tilknyttede forslag eller saksbehandling. De er ikke bevis på at en lov er vedtatt. Temafilteret gjelder ikke denne listen.</p>
-        {votes.length===0 ? <p>Ingen avstemninger i dette utvalget.</p> : votes.map(row=><div key={row.id}><small>{dateLabel(row.date)}</small> <a href={officialBase+"votacoes/"+encodeURIComponent(row.id)} target="_blank" rel="noreferrer" lang="pt-BR">{row.description_pt}</a></div>)}
-      </details>
-    </>}
-    <p className="brazilDataDate">Kilde: <a href="https://dadosabertos.camara.leg.br/" target="_blank" rel="noreferrer">Câmara dos Deputados – Dados Abertos</a>. Saksbeskrivelsene er originaltekst på portugisisk, eventuelt avkortet. Ingen vurdering av politisk risiko eller markedseffekt.</p>
-  </section>;
-}
-
 type YieldQuote = {maturity: string; buy: number; sell: number};
 type YieldRow = {date: string; value: number; lower: YieldQuote; upper: YieldQuote};
 type YieldPayload = {
@@ -891,11 +845,10 @@ export default function BrazilPage() {
         </article>
       </section>
 
+      <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
       <BrazilMarketCard />
       <BrazilFiscalCard />
       <BrazilTreasuryYieldCard />
-      <BrazilParliamentCard />
-      <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
 
       <section className="card brazilChangeCard">
         <div className="sectionHeading compactHeading">
