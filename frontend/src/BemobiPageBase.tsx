@@ -4,13 +4,8 @@ import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { kpiResultPeriod, resolveAdjustedEbitdaMargin } from "./bemobiKpiMetrics";
+import { historyWindow, scenarioValue, positiveRatio, estimateYears } from "./bemobiAnalysisMetrics";
 import "./bemobi-page.css";
-
-type ValuationScenario = {
-  multiple: number;
-  implied_price_brl: number;
-  upside_pct: number;
-};
 
 type ValuationSourceQuarter = {
   period: string;
@@ -59,6 +54,7 @@ type BemobiDashboard = {
     price_date?: string | null;
     price_source?: string | null;
   };
+  otello?: { bemobi_total_shares?: number | null };
   valuation?: {
     period?: string | null;
     market_cap_mbrl?: number | null;
@@ -66,7 +62,10 @@ type BemobiDashboard = {
     pe_ttm?: number | null;
     adjusted_fcf_yield_pct?: number | null;
     ev_ebit_ttm?: number | null;
-    scenarios?: ValuationScenario[];
+    history_quarters?: ValuationSourceQuarter[];
+    adjusted_eps_ttm_brl?: number | null;
+    ev_anchor_period?: string | null;
+    ev_anchor_is_current?: boolean | null;
     source_quarters?: ValuationSourceQuarter[];
   };
   latest_result?: {
@@ -142,28 +141,29 @@ function metricTone(input: number | null | undefined) {
   return input > 0 ? "positive" : "negative";
 }
 
-function selectForwardEstimates(
-  years: ForwardEstimate[],
-  asOfDate?: string | null,
-) {
-  const sorted = years
-    .filter((item) => typeof item.year === "number" && Number.isFinite(item.year))
-    .sort((a, b) => Number(a.year) - Number(b.year));
-  if (!sorted.length) return { primary: null, secondary: null };
-
-  const asOfYear = Number(String(asOfDate ?? "").slice(0, 4));
-  const primary = Number.isFinite(asOfYear) && asOfYear > 2000
-    ? sorted.find((item) => Number(item.year) === asOfYear)
-      ?? sorted.find((item) => Number(item.year) > asOfYear)
-      ?? sorted.at(-1)
-      ?? null
-    : sorted[0] ?? null;
-  const primaryYear = typeof primary?.year === "number" ? primary.year : null;
-  const secondary = primaryYear == null
-    ? null
-    : sorted.find((item) => Number(item.year) > primaryYear) ?? null;
-
-  return { primary, secondary };
+function QuarterChart({ title, unit, points }: { title: string; unit: string; points: { period: string; amount: number | null }[] }) {
+  const amounts = points.flatMap((p) => p.amount == null || !Number.isFinite(p.amount) ? [] : [p.amount]);
+  if (!amounts.length) return <div className="bemobiTrendPanel"><h3>{title}</h3><p className="bemobiCleanNote">Ingen sammenlignbare kvartalstall tilgjengelig.</p></div>;
+  const low = Math.min(0, ...amounts);
+  const high = Math.max(0, ...amounts);
+  const range = high - low || 1;
+  const top = 12, bottom = 112, left = 46, right = 320;
+  const y = (amount: number) => bottom - (amount - low) / range * (bottom - top);
+  const step = (right - left) / Math.max(1, points.length);
+  const ticks = [low, (low + high) / 2, high].filter((n, i, arr) => arr.indexOf(n) === i);
+  return <div className="bemobiTrendPanel">
+    <h3>{title} <small>{unit}</small></h3>
+    <svg viewBox="0 0 330 145" role="img" aria-label={`${title}, ${unit}. ${points.map(p => `${p.period}: ${value(p.amount)}`).join(", ")}`}>
+      {ticks.map(tick => <g key={tick}><line className="bemobiChartGrid" x1={left} y1={y(tick)} x2={right} y2={y(tick)} /><text className="bemobiChartAxis" x={left - 5} y={y(tick) + 3} textAnchor="end">{value(tick, 0)}</text></g>)}
+      {points.map((point, index) => {
+        const x = left + index * step + step / 2;
+        return <g key={point.period}>
+          {point.amount == null || !Number.isFinite(point.amount) ? <text className="bemobiChartAxis" x={x} y={bottom - 5} textAnchor="middle">–</text> : <rect className="bemobiChartBar" x={x - step * .31} y={Math.min(y(point.amount), y(0))} width={step * .62} height={Math.max(1, Math.abs(y(point.amount) - y(0)))} rx={2}><title>{`${point.period}: ${value(point.amount)} ${unit}`}</title></rect>}
+          <text className="bemobiChartAxis" x={x} y={130} textAnchor="middle">{point.period}</text>
+        </g>;
+      })}
+    </svg>
+  </div>;
 }
 
 export default function BemobiPageBase() {
@@ -171,6 +171,8 @@ export default function BemobiPageBase() {
   const [consensus, setConsensus] = useState<BemobiConsensus | null>(null);
   const [failed, setFailed] = useState(false);
   const [consensusFailed, setConsensusFailed] = useState(false);
+  const [scenarioYear, setScenarioYear] = useState("auto");
+  const [multiple, setMultiple] = useState(14);
   usePageUpdate(data?.market?.price_date ?? data?.latest_result?.published_date, "daily");
 
   useEffect(() => {
@@ -260,55 +262,50 @@ export default function BemobiPageBase() {
   const reportedNetIncomeTtm = completeTtm(quarters, "reported_net_income_parent_mbrl");
   const adjustedEbitdaTtm = completeTtm(quarters, "adjusted_ebitda_mbrl");
   const latestNetDebt = latestQuarter?.reported_net_debt_mbrl;
-  const netCashMbrl = typeof latestNetDebt === "number"
+  const netCashMbrl = typeof latestNetDebt === "number" && Number.isFinite(latestNetDebt)
     ? -latestNetDebt
-    : valuation?.net_cash_mbrl ?? null;
-  const enterpriseValueMbrl = valuation?.market_cap_mbrl == null || latestNetDebt == null
-    ? null
-    : valuation.market_cap_mbrl + latestNetDebt;
-  const peTtm = valuation?.market_cap_mbrl != null && reportedNetIncomeTtm != null && reportedNetIncomeTtm > 0
-    ? valuation.market_cap_mbrl / reportedNetIncomeTtm
-    : valuation?.pe_ttm ?? null;
-  const evEbitdaTtm = enterpriseValueMbrl != null && adjustedEbitdaTtm != null && adjustedEbitdaTtm > 0
-    ? enterpriseValueMbrl / adjustedEbitdaTtm
-    : null;
-  const opFcfYield = valuation?.adjusted_fcf_yield_pct ?? null;
+    : valuation?.ev_anchor_is_current === true ? valuation.net_cash_mbrl ?? null : null;
+  const enterpriseValueMbrl = valuation?.market_cap_mbrl == null || netCashMbrl == null
+    ? null : valuation.market_cap_mbrl - netCashMbrl;
+  const peTtm = positiveRatio(valuation?.market_cap_mbrl, reportedNetIncomeTtm);
+  const evEbitdaTtm = positiveRatio(enterpriseValueMbrl, adjustedEbitdaTtm);
+  const opFcfYield = adjustedEbitdaTtm == null || completeTtm(quarters, "adjusted_cash_generation_mbrl") == null
+    ? null : valuation?.adjusted_fcf_yield_pct ?? null;
   const netCashToMarketCap = valuation?.market_cap_mbrl != null && valuation.market_cap_mbrl > 0 && netCashMbrl != null
-    ? netCashMbrl / valuation.market_cap_mbrl * 100
-    : null;
-
+    ? netCashMbrl / valuation.market_cap_mbrl * 100 : null;
   const brokerEstimates = consensus?.ready ? consensus.broker_estimates : null;
-  const { primary: forwardEstimate, secondary: nextEstimate } = selectForwardEstimates(
-    brokerEstimates?.years ?? [],
-    market?.price_date,
-  );
-  const forwardYear = typeof forwardEstimate?.year === "number" ? forwardEstimate.year : null;
-  const nextYear = typeof nextEstimate?.year === "number" ? nextEstimate.year : null;
-  const forwardLabel = forwardYear == null ? "TTM" : `${forwardYear}E`;
-  const forwardPe = forwardEstimate?.pe ?? peTtm;
-  const forwardEvEbitda = forwardEstimate?.ev_ebitda ?? evEbitdaTtm;
-  const payoutYield = forwardEstimate?.earnings_yield_pct ?? null;
-  const nextPe = nextEstimate?.pe ?? null;
-  const nextEvEbitda = nextEstimate?.ev_ebitda ?? null;
-  const nextPayoutYield = nextEstimate?.earnings_yield_pct ?? null;
-  const valuationPeriodLabel = forwardYear == null
-    ? valuation?.period ?? "TTM"
-    : nextYear == null
-      ? `TTM + ${forwardYear}E`
-      : `${forwardYear}E + ${nextYear}E`;
-  const forwardEps = market?.price_brl != null && market.price_brl > 0 && forwardPe != null && forwardPe > 0
-    ? market.price_brl / forwardPe
-    : null;
-  const forwardScenarios = forwardEps == null || market?.price_brl == null || market.price_brl <= 0
-    ? valuation?.scenarios ?? []
-    : [12, 14, 16].map((multiple) => {
-        const impliedPrice = forwardEps * multiple;
-        return {
-          multiple,
-          implied_price_brl: impliedPrice,
-          upside_pct: (impliedPrice / market.price_brl! - 1) * 100,
-        };
-      });
+  const years = estimateYears(brokerEstimates?.years ?? [], market?.price_date);
+  const activeYear = scenarioYear === "auto"
+    ? (years.length ? String(years[0].year) : "TTM")
+    : scenarioYear;
+  const activeEstimate = years.find(item => String(item.year) === activeYear);
+  const scenarioEps = activeYear === "TTM"
+    ? (completeTtm(quarters, "adjusted_net_income_mbrl") == null ? null : valuation?.adjusted_eps_ttm_brl ?? null)
+    : positiveRatio(activeEstimate?.net_income_mbrl, data.otello?.bemobi_total_shares == null ? null : data.otello.bemobi_total_shares / 1_000_000);
+  const scenario = scenarioValue(scenarioEps, multiple, market?.price_brl);
+  const history = historyWindow(valuation?.history_quarters ?? quarters, 8);
+  const revenue = (q: ValuationSourceQuarter) => q.harmonized_net_revenue_mbrl ?? null;
+  const margin = (q: ValuationSourceQuarter) => {
+    const sales = revenue(q);
+    return sales != null && sales > 0 && q.adjusted_ebitda_mbrl != null
+      ? q.adjusted_ebitda_mbrl / sales * 100 : null;
+  };
+  const historyMetrics = [
+    { title: "Omsetning (harmonisert)", unit: "mill. BRL", read: revenue },
+    { title: "Justert EBITDA", unit: "mill. BRL", read: (q: ValuationSourceQuarter) => q.adjusted_ebitda_mbrl ?? null },
+    { title: "Beregnet EBITDA-margin", unit: "%", read: margin },
+    { title: "Justert nettoresultat", unit: "mill. BRL", read: (q: ValuationSourceQuarter) => q.adjusted_net_income_mbrl ?? null },
+  ];
+  const valuationRows: { label: string; ttm: number | null | undefined; read: (q: ForwardEstimate) => number | null | undefined; suffix: string }[] = [
+    { label: "P/E (rapportert / estimat)", ttm: peTtm, read: q => q.pe, suffix: "x" },
+    { label: "EV / EBITDA (justert / estimat)", ttm: evEbitdaTtm, read: q => q.ev_ebitda, suffix: "x" },
+    { label: "Resultatavkastning", ttm: peTtm == null ? null : 100 / peTtm, read: q => q.earnings_yield_pct, suffix: " %" },
+    { label: "Operasjonell FCF yield", ttm: opFcfYield, read: () => null, suffix: " %" },
+    { label: "Nettoresultat (mill. BRL)", ttm: reportedNetIncomeTtm, read: q => q.net_income_mbrl, suffix: "" },
+    { label: "EBITDA (mill. BRL)", ttm: adjustedEbitdaTtm, read: q => q.ebitda_mbrl, suffix: "" },
+  ];
+  const metricLabel = (amount: number | null | undefined, suffix: string) =>
+    amount == null || !Number.isFinite(amount) ? "–" : value(amount) + suffix;
 
   return (
     <div className="bemobiPage bemobiPageClean">
@@ -316,12 +313,25 @@ export default function BemobiPageBase() {
         <div>
           <span className="label">BEMOBI</span>
           <h2>Hvordan går Bemobi operasjonelt?</h2>
-          <p>Siste resultat, vekst, kontantgenerering og verdsettelse – uten Otello/NAV-detaljer som finnes på egne sider.</p>
+          <p>Siste resultat, vekst, kontantgenerering og verdsettelse. Se NAV-siden for Otellos verdiandel.</p>
         </div>
-        <div className="bemobiHeroQuote">
-          <span>BMOB3</span>
-          <strong className="numeric">{market?.price_brl == null ? "–" : `R$ ${value(market.price_brl, 2)}`}</strong>
-          <small className="numeric">{dateLabel(market?.price_date)}</small>
+        <div className="bemobiHeroStats">
+          <div className="bemobiHeroQuote">
+            <span>BMOB3</span>
+            <strong className="numeric">{market?.price_brl == null ? "–" : `R$ ${value(market.price_brl, 2)}`}</strong>
+            <small className="numeric">{dateLabel(market?.price_date)} · {market?.price_source ?? "Kilde ukjent"}</small>
+          </div>
+          <div className="bemobiHeroQuote">
+            <span>Markedsverdi</span>
+            <strong className="numeric">{metricLabel(valuation?.market_cap_mbrl, " mill.")}</strong>
+            <small>BRL</small>
+          </div>
+          <div className="bemobiHeroQuote">
+            <span>Neste rapport · {nextReport?.period ?? "–"}</span>
+            <strong className="numeric">{nextReport?.date ? dateLabel(nextReport.date) : "Ikke bekreftet"}</strong>
+            <small>{nextReport?.date && nextReport.date_quality !== "CONFIRMED" ? "Se rapportkalender for status" : "Rapportkalender"}</small>
+            {nextReport?.source_url && <a href={nextReport.source_url} target="_blank" rel="noreferrer">Kalender →</a>}
+          </div>
         </div>
       </section>
 
@@ -417,84 +427,65 @@ export default function BemobiPageBase() {
             <div>
               <span>Netto cash</span>
               <strong className="numeric">R$ {value(netCashMbrl, 1)}m</strong>
-              <small className="numeric">{latestQuarter?.period ?? valuation?.period ?? "TTM"}</small>
+              <small className="numeric">{netCashMbrl == null ? "Mangler gyldig kvartalstall" : latestQuarter?.period ?? valuation?.ev_anchor_period ?? "–"} · {metricLabel(netCashToMarketCap, " %")} av markedsverdi</small>
             </div>
           </div>
         </article>
       </section>
 
-      <section className="card cardStandard bemobiCleanValuation">
-        <div className="cardHeader">
-          <div>
-            <span className="label">VERDSETTELSE</span>
-            <h2>Hva betaler markedet?</h2>
+      <section className="bemobiCleanTwinGrid">
+        <article className="card cardStandard bemobiCleanValuation">
+          <div className="cardHeader">
+            <div><span className="label">VERDSETTELSE</span><h2>Hva betaler markedet?</h2></div>
           </div>
-          <span className="pill">{valuationPeriodLabel}</span>
-        </div>
-
-        <div className="bemobiCleanValuationGrid bemobiCleanValuationGridFive">
-          <div>
-            <span>P/E {forwardLabel}</span>
-            <strong className="numeric">{value(forwardPe, 1)}x</strong>
-            <small className="numeric">{nextYear == null ? `TTM ${value(peTtm, 1)}x` : `${nextYear}E ${value(nextPe, 1)}x · TTM ${value(peTtm, 1)}x`}</small>
+          <div className="bemobiAnalysisTableWrap">
+            <table className="bemobiAnalysisTable">
+              <thead><tr><th scope="col">Nøkkeltall</th><th scope="col">TTM</th>{years.map(item => <th scope="col" key={item.year}>{item.year}E</th>)}</tr></thead>
+              <tbody>{valuationRows.map(row => <tr key={row.label}><th scope="row">{row.label}</th><td className="numeric">{metricLabel(row.ttm, row.suffix)}</td>{years.map(item => <td className="numeric" key={item.year}>{metricLabel(row.read(item), row.suffix)}</td>)}</tr>)}</tbody>
+            </table>
           </div>
-          <div>
-            <span>EV / EBITDA {forwardLabel}</span>
-            <strong className="numeric">{value(forwardEvEbitda, 1)}x</strong>
-            <small className="numeric">{nextYear == null ? `TTM ${value(evEbitdaTtm, 1)}x` : `${nextYear}E ${value(nextEvEbitda, 1)}x · TTM ${value(evEbitdaTtm, 1)}x`}</small>
+          <div className="bemobiValuationSources">
+            <span>{valuation?.period ?? "TTM"} · P/E TTM bruker rapportert resultat til morselskapets eiere. EBITDA TTM er justert. Estimatkolonner følger meglerens resultatdefinisjoner.</span>
+            <span>FCF yield: EBITDA minus capex, ikke IFRS-fri kontantstrøm. Resultatavkastning er ikke utbytteavkastning.</span>
+            {brokerEstimates?.source_url && years.length > 0 && <a href={brokerEstimates.source_url} target="_blank" rel="noreferrer">{brokerEstimates.source ?? "Meglergrunnlag"} · {dateLabel(brokerEstimates.published_date)} →</a>}
+            {consensusFailed && <span>Estimatkilden kunne ikke oppdateres. Eventuelle estimater er fra siste vellykkede innhenting.</span>}
+            {years.length === 0 && <span>Ingen aktuelle årsestimater tilgjengelig.</span>}
           </div>
-          <div>
-            <span>Est. payout yield</span>
-            <strong className="numeric">{value(payoutYield, 1)} %</strong>
-            <small className="numeric">{nextYear == null ? `100 % av ${forwardLabel} resultat` : `${nextYear}E ${value(nextPayoutYield, 1)} % · 100 % payout`}</small>
+        </article>
+        <article className="card cardStandard bemobiCleanValuation">
+          <div className="cardHeader"><div><span className="label">SCENARIO</span><h2>Multipelsensitivitet</h2></div><span className="pill">ikke kursmål</span></div>
+          <div className="bemobiScenarioControls">
+            <label>Resultatgrunnlag <select value={scenarioYear} onChange={event => setScenarioYear(event.target.value)}>
+              <option value="auto">Automatisk ({years.length ? years[0].year + "E" : "TTM"})</option>
+              <option value="TTM">TTM (justert EPS)</option>
+              {scenarioYear !== "auto" && scenarioYear !== "TTM" && !activeEstimate && <option value={scenarioYear}>{scenarioYear}E (ikke tilgjengelig)</option>}
+              {years.map(item => <option key={item.year} value={String(item.year)}>{item.year}E (meglerestimat)</option>)}
+            </select></label>
+            <label>P/E-multippel <strong className="numeric">{multiple}x</strong><input type="range" min={6} max={25} step={1} value={multiple} onChange={event => setMultiple(Number(event.target.value))} /></label>
           </div>
-          <div>
-            <span>OpFCF yield TTM</span>
-            <strong className="numeric">{value(opFcfYield, 1)} %</strong>
-            <small>justert EBITDA − capex</small>
+          <p className="bemobiCleanNote">EPS: {scenarioEps == null ? "–" : `${value(scenarioEps, 2)} BRL`} · {activeYear === "TTM" ? "Justert TTM" : activeYear + "E"} · BMOB3 {metricLabel(market?.price_brl, " BRL")}</p>
+          <div className="bemobiCleanScenarioGrid bemobiScenarioResults">
+            <div><span>Implisitt aksjekurs</span><strong className="numeric">{scenario == null ? "–" : `R$ ${value(scenario.price, 2)}`}</strong></div>
+            <div><span>Endring fra BMOB3</span><strong className={`numeric ${metricTone(scenario?.changePct)}`}>{signedPct(scenario?.changePct)}</strong></div>
           </div>
-          <div>
-            <span>Net cash / MCap</span>
-            <strong className="numeric">{value(netCashToMarketCap, 1)} %</strong>
-            <small className="numeric">R$ {value(netCashMbrl, 1)}m netto cash</small>
-          </div>
-        </div>
-
-        <div className="bemobiValuationSources">
-          <span>TTM og OpFCF: Bemobi/CVM · markedsverdi: BMOB3</span>
-          {brokerEstimates?.source_url && forwardYear != null ? (
-            <a href={brokerEstimates.source_url} target="_blank" rel="noreferrer">
-              Meglergrunnlag {nextYear == null ? forwardLabel : `${forwardLabel}–${nextYear}E`}: {brokerEstimates.source ?? "meglerestimat"} · {dateLabel(brokerEstimates.published_date)} →
-            </a>
-          ) : consensusFailed ? (
-            <span>Forward-estimat kunne ikke oppdateres; TTM vises der mulig.</span>
-          ) : null}
-        </div>
-
-        <div className="cardSecondary bemobiCleanScenarioBlock">
-          <div className="bemobiCleanSectionTitle">
-            <h3>Multipelsensitivitet</h3>
-            <span>{forwardYear == null ? "Justert EPS · ikke kursmål" : `${forwardYear}E EPS · ikke kursmål`}</span>
-          </div>
-          <div className="bemobiCleanScenarioGrid">
-            {forwardScenarios.map((scenario) => (
-              <div key={scenario.multiple}>
-                <span className="numeric">{value(scenario.multiple, 0)}x P/E</span>
-                <strong className="numeric">R$ {value(scenario.implied_price_brl, 2)}</strong>
-                <small className={`numeric ${metricTone(scenario.upside_pct)}`}>{signedPct(scenario.upside_pct)} mot BMOB3</small>
-              </div>
-            ))}
-          </div>
-        </div>
+          {scenario == null && <p className="bemobiCleanNote">Mangler gyldig EPS eller aksjekurs for valgt periode. Ingen automatisk overgang til annet resultatgrunnlag.</p>}
+          <p className="bemobiCleanNote">Beregning: EPS × valgt P/E. For årsestimater beregnes EPS fra meglerens nettoresultat og antall aksjer i dashboardet. Ekskluderer utdelinger. TTM-scenarioet bruker justert EPS, mens P/E TTM i tabellen bruker rapportert resultat.</p>
+        </article>
       </section>
 
       <section className="card cardStandard bemobiCleanHistory">
         <div className="cardHeader">
           <div>
             <span className="label">KVARTALSUTVIKLING</span>
-            <h2>Siste fire rapporterte kvartaler</h2>
+            <h2>Kvartalsutvikling</h2>
           </div>
         </div>
+        <div className="bemobiTrendGrid">
+          {historyMetrics.map(metric => <QuarterChart key={metric.title} title={metric.title} unit={metric.unit} points={history.map(item => ({ period: item.period, amount: item.fact ? metric.read(item.fact) : null }))} />)}
+        </div>
+        <p className="bemobiCleanNote">Inntil åtte kvartaler. Manglende kildebelagte verdier vises som hull; margin beregnes kun fra harmonisert omsetning og justert EBITDA.</p>
+        <details className="bemobiHistoryDetails">
+          <summary>Vis kvartalstabell og kilder</summary>
         <div className="bemobiQuarterTableWrap">
           <table className="bemobiQuarterTable">
             <thead>
@@ -507,56 +498,24 @@ export default function BemobiPageBase() {
               </tr>
             </thead>
             <tbody>
-              {quarters.map((quarter) => {
-                const revenue = quarter.harmonized_net_revenue_mbrl ?? quarter.reported_revenue_mbrl ?? null;
-                const ebitda = quarter.adjusted_ebitda_mbrl ?? null;
-                const margin = revenue != null && revenue > 0 && ebitda != null
-                  ? ebitda / revenue * 100
-                  : null;
+              {history.map(({ period, fact: quarter }) => {
+                const sales = quarter ? revenue(quarter) : null;
+                const ebitda = quarter?.adjusted_ebitda_mbrl ?? null;
+                const marginPct = quarter ? margin(quarter) : null;
                 return (
-                  <tr key={quarter.period}>
-                    <td data-label="Kvartal"><strong className="numeric">{quarter.period}</strong></td>
-                    <td className="numeric" data-label="Omsetning">R$ {value(revenue, 1)}m</td>
-                    <td className="numeric" data-label="Justert EBITDA">R$ {value(ebitda, 1)}m</td>
-                    <td className="numeric" data-label="Margin">{value(margin, 1)} %</td>
-                    <td className="numeric" data-label="Justert resultat">R$ {value(quarter.adjusted_net_income_mbrl, 1)}m</td>
+                  <tr key={period}>
+                    <td data-label="Kvartal"><strong className="numeric">{period}</strong>{quarter?.source_url && <> · <a href={quarter.source_url} target="_blank" rel="noreferrer">Kilde</a></>}</td>
+                    <td className="numeric" data-label="Omsetning">{metricLabel(sales, "m")}</td>
+                    <td className="numeric" data-label="Justert EBITDA">{metricLabel(ebitda, "m")}</td>
+                    <td className="numeric" data-label="Margin">{metricLabel(marginPct, " %")}</td>
+                    <td className="numeric" data-label="Justert resultat">{metricLabel(quarter?.adjusted_net_income_mbrl, "m")}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-      </section>
-
-      <section className="card cardStandard bemobiCleanWatch">
-        <div className="cardHeader">
-          <div>
-            <span className="label">FREMOVER</span>
-            <h2>Det viktigste å følge</h2>
-          </div>
-        </div>
-        <div className="bemobiWatchGrid">
-          <div>
-            <span>Payments-vekst</span>
-            <strong className={`numeric ${metricTone(result?.payments_yoy_pct)}`}>{signedPct(result?.payments_yoy_pct, 0)}</strong>
-            <small>år/år</small>
-          </div>
-          <div>
-            <span>SaaS-vekst</span>
-            <strong className={`numeric ${metricTone(result?.saas_yoy_pct)}`}>{signedPct(result?.saas_yoy_pct, 0)}</strong>
-            <small>år/år</small>
-          </div>
-          <div>
-            <span>Cash conversion</span>
-            <strong className="numeric">{value(result?.cash_conversion_pct, 1)} %</strong>
-            <small>siste kvartal</small>
-          </div>
-          <div>
-            <span>Neste rapport</span>
-            <strong className="numeric">{nextReport?.date ? dateLabel(nextReport.date) : "Ikke bekreftet"}</strong>
-            <small className="numeric">{nextReport?.period ?? "Neste kvartal"}</small>
-          </div>
-        </div>
+        </details>
         <div className="bemobiCleanFooterMeta">
           <span className="numeric">Siste rapport: {result?.period ?? "–"} · publisert {dateLabel(result?.published_date)}</span>
           {result?.source_url && (
