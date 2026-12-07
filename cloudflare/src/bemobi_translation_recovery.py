@@ -193,7 +193,7 @@ async def unicode_292_source_digest(bucket, row):
             or sum(ch.isdigit() and not ch.isdecimal() for ch in source) != 10
             or [key for key, _ in candidates] != ["chunk-0002", "chunk-0006"]
             or _ordered_normalized_values(source) != _ordered_normalized_values(
-                "\\n\\n".join(chunk for _, chunk in chunks))):
+                "\n\n".join(chunk for _, chunk in chunks))):
         return None
 
     class IdentityProvider:
@@ -213,12 +213,15 @@ async def unicode_292_source_digest(bucket, row):
     return hashlib.sha256(raw).hexdigest()
 
 
+def unicode_292_retry_open(now=None):
+    from datetime import datetime, timezone
+    return (now or datetime.now(timezone.utc)) < datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+
 async def requeue_unicode_292(repository, bucket, provider, *, now=None):
     """One ordinary queue attempt for the exact diagnosed failure, once only."""
-    from datetime import datetime, timezone
-
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
-            or (now or datetime.now(timezone.utc)) >= datetime(2026, 12, 14, tzinfo=timezone.utc)):
+            or not unicode_292_retry_open(now)):
         return None
     rows = await repository.all(UNICODE_292_SELECT, ())
     if len(rows) != 1:

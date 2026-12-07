@@ -1516,8 +1516,12 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             # Even an idle invocation must pass the real AI probe before it
             # changes an exhausted/READY row; no claim on provider failure.
             if probe is None:
-                from bemobi_translation_recovery import SELECT_SQL, READY_SELECT_SQL
+                from bemobi_translation_recovery import (
+                    SELECT_SQL, READY_SELECT_SQL, UNICODE_292_SELECT, unicode_292_retry_open,
+                )
                 candidates = await repository.all(READY_SELECT_SQL, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
+                    candidates = await repository.all(UNICODE_292_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
