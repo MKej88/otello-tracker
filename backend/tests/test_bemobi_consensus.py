@@ -148,7 +148,11 @@ def test_consensus_is_database_backed_and_frontend_prioritizes_investor_question
     assert 'fetch("/api/bemobi/consensus")' in page
     assert "Hva forventer markedet?" in page
     assert "NESTE RAPPORT" in page
-    assert "HISTORISK TREFF" in page
+    quarter_panel = (ROOT / "frontend/src/QuarterInsightPanel.tsx").read_text(encoding="utf-8")
+    assert "<QuarterInsightPanel" in page
+    assert "RAPPORTERT MOT FORVENTNING" in quarter_panel
+    assert "ESTIMATUTVIKLING" in quarter_panel
+    assert "ANALYTIKERSPREDNING" in quarter_panel
     assert "FORWARD ESTIMATER" in page
     assert "Beat/miss per kvartal" in page
     assert "Analytikere og kursmål" in page
