@@ -452,6 +452,11 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
     }
     distribution = _distribution_payload(distribution_row, shares)
     valuation = _valuation_payload(bmob3_price, ownership_fact, ttm_quarters, ev_anchor)
+    # Presentation history is additive: never widen or alter the four-quarter TTM basis.
+    valuation["history_quarters"] = [
+        {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
+        for item in all_ttm_quarters[-8:]
+    ]
     # Statutory debt/cash may already have arrived for a newer partial quarter.
     valuation["reported_balance_quarters"] = [
         public_fact(item) for item in all_ttm_quarters[-4:]
