@@ -573,3 +573,22 @@
   .bemobiTrendGrid { grid-template-columns: minmax(0, 1fr); }
   .bemobiAnalysisTable th, .bemobiAnalysisTable td { padding: 9px 5px; }
 }
+
+/* Quarter charts use measured plotting width, not width-scaled fonts/heights. */
+.bemobiTrendPanel { padding: 10px; }
+.bemobiTrendPanel svg { width: 100%; height: 158px; display: block; }
+.bemobiChartAxis, .bemobiChartYear, .bemobiChartValue { font-size: 10px; font-variant-numeric: tabular-nums; }
+.bemobiChartYear { fill: var(--ot-text-muted); font-size: 9px; }
+.bemobiChartValue { fill: var(--ot-text-secondary); font-weight: 600; }
+.bemobiTrendLine { stroke: var(--ot-accent-strong); stroke-width: 1.8; fill: none; }
+@media (min-width: 1550px) { .bemobiTrendGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.bemobiHistoryControls { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.bemobiHistoryControls button { border: 1px solid var(--ot-border); border-radius: 8px; padding: 7px 10px; color: var(--ot-text-secondary); background: var(--ot-surface-raised); cursor: pointer; font: inherit; font-size: 12px; }
+.bemobiHistoryControls button[aria-pressed="true"] { color: var(--ot-text); border-color: var(--ot-accent-strong); }
+.bemobiHistoryStats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.bemobiHistoryStats > div { border: 1px solid var(--ot-border-soft); background: var(--ot-surface-raised); padding: 10px; border-radius: 8px; min-width: 0; }
+.bemobiHistoryStats span { color: var(--ot-text-muted); display: block; font-size: var(--ot-type-meta); }
+.bemobiHistoryStats strong { display: block; font-size: 18px; margin-top: 5px; }
+.bemobiHistoricalPlot svg { width: 100%; height: 180px; display: block; }
+.bemobiHistoricalMedian { stroke: var(--ot-text-muted); stroke-width: 1; stroke-dasharray: 4 4; }
+@media (max-width: 480px) { .bemobiHistoryStats { grid-template-columns: 1fr; } }

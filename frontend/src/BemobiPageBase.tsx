@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import BemobiValuationHistory, { type ValuationHistory } from "./BemobiValuationHistory";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
@@ -63,6 +64,7 @@ type BemobiDashboard = {
     adjusted_fcf_yield_pct?: number | null;
     ev_ebit_ttm?: number | null;
     history_quarters?: ValuationSourceQuarter[];
+    historical_valuation?: ValuationHistory;
     adjusted_eps_ttm_brl?: number | null;
     ev_anchor_period?: string | null;
     ev_anchor_is_current?: boolean | null;
@@ -142,27 +144,58 @@ function metricTone(input: number | null | undefined) {
 }
 
 function QuarterChart({ title, unit, points }: { title: string; unit: string; points: { period: string; amount: number | null }[] }) {
-  const amounts = points.flatMap((p) => p.amount == null || !Number.isFinite(p.amount) ? [] : [p.amount]);
-  if (!amounts.length) return <div className="bemobiTrendPanel"><h3>{title}</h3><p className="bemobiCleanNote">Ingen sammenlignbare kvartalstall tilgjengelig.</p></div>;
-  const low = Math.min(0, ...amounts);
-  const high = Math.max(0, ...amounts);
-  const range = high - low || 1;
-  const top = 12, bottom = 112, left = 46, right = 320;
-  const y = (amount: number) => bottom - (amount - low) / range * (bottom - top);
+  const panel = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(360);
+  useEffect(() => {
+    const node = panel.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(entries => {
+      const measured = entries[0]?.contentRect.width;
+      if (measured && measured > 0) setWidth(Math.max(240, Math.floor(measured)));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const amounts = points.flatMap(p => p.amount == null || !Number.isFinite(p.amount) ? [] : [p.amount]);
+  const isMargin = unit === "%";
+  const rawLow = Math.min(0, ...amounts), rawHigh = Math.max(0, ...amounts);
+  const rough = Math.max(1, (rawHigh - rawLow) / 3);
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const increment = ([1, 2, 5, 10].find(n => n * power >= rough) ?? 10) * power;
+  const low = Math.floor(rawLow / increment) * increment;
+  const high = Math.max(low + increment, Math.ceil((rawHigh + increment * .12) / increment) * increment);
+  const top = 14, bottom = 121, left = 35, right = width - 10;
+  const y = (amount: number) => bottom - (amount - low) / (high - low) * (bottom - top);
   const step = (right - left) / Math.max(1, points.length);
-  const ticks = [low, (low + high) / 2, high].filter((n, i, arr) => arr.indexOf(n) === i);
-  return <div className="bemobiTrendPanel">
+  const x = (index: number) => left + (index + .5) * step;
+  const ticks = Array.from({length: Math.round((high - low) / increment) + 1}, (_, n) => low + n * increment);
+  const segments = points.flatMap((p, index) => {
+    const previous = points[index - 1];
+    return index && previous?.amount != null && Number.isFinite(previous.amount) && p.amount != null && Number.isFinite(p.amount)
+      ? [{ x1: x(index - 1), y1: y(previous.amount), x2: x(index), y2: y(p.amount) }] : [];
+  });
+  return <div className="bemobiTrendPanel" ref={panel}>
     <h3>{title} <small>{unit}</small></h3>
-    <svg viewBox="0 0 330 145" role="img" aria-label={`${title}, ${unit}. ${points.map(p => `${p.period}: ${value(p.amount)}`).join(", ")}`}>
+    {amounts.length === 0 ? <p className="bemobiCleanNote">Ingen sammenlignbare kvartalstall tilgjengelig.</p> :
+    <svg viewBox={`0 0 ${width} 158`} role="img" aria-label={`${title}, ${unit}. ${points.map(p => `${p.period}: ${value(p.amount)}`).join(", ")}`}>
       {ticks.map(tick => <g key={tick}><line className="bemobiChartGrid" x1={left} y1={y(tick)} x2={right} y2={y(tick)} /><text className="bemobiChartAxis" x={left - 5} y={y(tick) + 3} textAnchor="end">{value(tick, 0)}</text></g>)}
+      {isMargin && segments.map((line, index) => <line key={index} className="bemobiTrendLine" {...line} />)}
       {points.map((point, index) => {
-        const x = left + index * step + step / 2;
+        const px = x(index), amount = point.amount;
+        const valid = amount != null && Number.isFinite(amount);
+        const label = /^([1-4])Q(\d{2})$/.exec(point.period);
+        const barWidth = Math.min(38, step * .58);
         return <g key={point.period}>
-          {point.amount == null || !Number.isFinite(point.amount) ? <text className="bemobiChartAxis" x={x} y={bottom - 5} textAnchor="middle">–</text> : <rect className="bemobiChartBar" x={x - step * .31} y={Math.min(y(point.amount), y(0))} width={step * .62} height={Math.max(1, Math.abs(y(point.amount) - y(0)))} rx={2}><title>{`${point.period}: ${value(point.amount)} ${unit}`}</title></rect>}
-          <text className="bemobiChartAxis" x={x} y={130} textAnchor="middle">{point.period}</text>
+          {!valid ? <text className="bemobiChartAxis" x={px} y={bottom - 5} textAnchor="middle">–</text> : <>
+            {isMargin ? <circle className="bemobiChartBar" cx={px} cy={y(amount)} r={3}><title>{`${point.period}: ${value(amount)} ${unit}`}</title></circle> :
+              <rect className="bemobiChartBar" x={px - barWidth / 2} y={Math.min(y(amount), y(0))} width={barWidth} height={Math.abs(y(amount) - y(0))} rx={2}><title>{`${point.period}: ${value(amount)} ${unit}`}</title></rect>}
+            {step >= 32 && <text className="bemobiChartValue" x={px} y={amount >= 0 ? y(amount) - 5 : Math.min(bottom - 2, y(amount) + 11)} textAnchor="middle">{value(amount, isMargin ? 1 : 0)}</text>}
+          </>}
+          <text className="bemobiChartAxis" x={px} y={136} textAnchor="middle">{label ? "Q" + label[1] : point.period}</text>
+          {label && <text className="bemobiChartYear" x={px} y={150} textAnchor="middle">{label[2]}</text>}
         </g>;
       })}
-    </svg>
+    </svg>}
   </div>;
 }
 
@@ -472,6 +505,8 @@ export default function BemobiPageBase() {
           <p className="bemobiCleanNote">Beregning: EPS × valgt P/E. For årsestimater beregnes EPS fra meglerens nettoresultat og antall aksjer i dashboardet. Ekskluderer utdelinger. TTM-scenarioet bruker justert EPS, mens P/E TTM i tabellen bruker rapportert resultat.</p>
         </article>
       </section>
+
+      <BemobiValuationHistory history={valuation?.historical_valuation} />
 
       <section className="card cardStandard bemobiCleanHistory">
         <div className="cardHeader">
