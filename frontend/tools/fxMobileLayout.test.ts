@@ -57,3 +57,14 @@ test("FX investor layout contains chart modes, calculator, and historical price 
   assert.match(page, /distribution\.spotPosition/);
   assert.match(css, /\.fxPage \.fxPrimaryGrid\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
 });
+
+
+test("historical FX position prioritizes interpretation and keeps statistics expandable",()=>{
+  assert.match(page,/fxHistoricalInsight\(distribution, spot, fxRefreshFailed \? null : exposure\)/);
+  assert.match(page,/fxPositionEndpoints/);
+  assert.match(page,/fxPositionLegend/);
+  assert.match(page,/fxPositionKpis/);
+  assert.match(page,/fxPositionNav/);
+  assert.match(page,/<details className="fxPositionDetails"><summary>Vis detaljert statistikk/);
+  assert.match(css,/\.fxPositionKpis\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/s);
+});

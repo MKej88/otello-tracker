@@ -27,9 +27,24 @@ export function fxDistribution(input: number[], spot?: number | null) {
   const median = quantile(.5);
   return { low, high, median, average: values.reduce((a,b)=>a+b,0)/values.length,
     p10: quantile(.1), p90: quantile(.9),
+    p10Position: position(quantile(.1)), p90Position: position(quantile(.9)), count: values.length,
     p25Position: position(quantile(.25)), p75Position: position(quantile(.75)), medianPosition: position(median),
     spotPosition: valid(spot) ? position(spot) : null,
     percentile: valid(spot) ? values.filter(n=>n<=spot).length/values.length*100 : null,
     outside: valid(spot) && (spot < low || spot > high),
   };
+}
+
+
+/** A historical rank describes observed prices, never fair value or future return. */
+export function fxHistoricalInsight(distribution: ReturnType<typeof fxDistribution>, spot?: number | null, exposure: number | null = null) {
+  if (!distribution || !valid(spot) || distribution.percentile == null) return null;
+  const {low,high,median,percentile} = distribution;
+  const level = low === high && spot === low ? "flat" : spot < low ? "below" : spot > high ? "above"
+    : percentile <= 10 ? "veryLow" : percentile <= 25 ? "low" : percentile >= 90 ? "veryHigh" : percentile >= 75 ? "high" : "normal";
+  const tone = ["below","veryLow","low"].includes(level) ? "negative" : ["above","veryHigh","high"].includes(level) ? "positive" : "neutral";
+  const vsMedian = (spot/median-1)*100;
+  const toMedian = (median/spot-1)*100;
+  const navDelta = valid(exposure) ? (median-spot)*exposure : null;
+  return {level,tone,vsMedian,toMedian,navDelta:navDelta != null && Number.isFinite(navDelta) ? navDelta : null};
 }

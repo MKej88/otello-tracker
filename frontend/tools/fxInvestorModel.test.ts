@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fxDistribution, fxExposurePerRate, fxScenario } from "../src/fxInvestorModel.ts";
+import { fxDistribution, fxExposurePerRate, fxScenario, fxHistoricalInsight } from "../src/fxInvestorModel.ts";
 
 test("FX scenario uses identical baseline and constant holdings", () => {
   const exposure = fxExposurePerRate(20, 10_000_000, 20_000_000);
@@ -23,4 +23,18 @@ test("distribution distinguishes price position from percentile", () => {
   assert.equal(fxDistribution([1, 1], 1)!.spotPosition, 50);
   assert.equal(fxDistribution([1, 2], null)!.percentile, null);
   assert.equal(fxDistribution([1, NaN, 0], 1), null);
+});
+
+test("historical position separates discount from required move and isolated NAV",()=>{
+  const d=fxDistribution([1,2,3,4,5],2)!;
+  const insight=fxHistoricalInsight(d,2,4)!;
+  assert.ok(Math.abs(insight.vsMedian+100/3)<1e-9);
+  assert.equal(insight.toMedian,50);
+  assert.equal(insight.navDelta,4);
+  assert.equal(fxHistoricalInsight(d,0,4),null);
+  assert.equal(fxHistoricalInsight(d,2,null)!.navDelta,null);
+  assert.equal(fxHistoricalInsight(d,0.9,4)!.level,"below");
+  assert.equal(fxHistoricalInsight(d,5.1,4)!.level,"above");
+  assert.equal(fxHistoricalInsight(fxDistribution([2,2],2),2,4)!.level,"flat");
+  assert.equal(fxHistoricalInsight(fxDistribution([1,2,3,4,5],4),4,4)!.navDelta,-4);
 });

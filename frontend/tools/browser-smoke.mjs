@@ -488,6 +488,15 @@ async function main() {
         const notice = await session.evaluate("document.querySelector(\'.buybackNotice\')?.textContent");
         if (!notice?.includes("NO_ACTIVE_PROGRAM")) throw new Error(`Tilbakekjøpsstatus samsvarer ikke med API ved ${width}px.`);
       }
+      if (slug === "brl-nok" && fxSelector === ".fxPage") {
+        await waitFor(session, `Boolean(document.querySelector('.fxHistoricalPositionCard')) &&
+          document.querySelectorAll('.fxPositionKpis > div').length === 4 &&
+          Boolean(document.querySelector('.fxPositionNav')) &&
+          document.querySelector('.fxPositionDetails')?.open === false`, "historisk valutaposisjon med NAV-scenario og skjulte detaljer");
+        await session.evaluate("document.querySelector('.fxPositionDetails summary').click()");
+        await waitFor(session, "document.querySelector('.fxPositionDetails').open && document.querySelectorAll('.fxPositionDetails .fxPositionRows > div').length === 6", "detaljert valutastatistikk");
+        await session.evaluate("document.querySelector('.fxPositionDetails summary').click()");
+      }
       if (slug === "historikk") {
         const historyError = await session.evaluate("Boolean(document.querySelector(\'.historyV2 .resourceNotice.error\'))");
         if (historyError) throw new Error(`Historikk viser innlastingsfeil ved ${width}px.`);
