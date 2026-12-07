@@ -41,7 +41,7 @@ def test_main_pages_use_only_h2_and_h3_below_the_page_title() -> None:
 def test_section_labels_are_followed_by_semantic_headings() -> None:
     expected_headings = {
         "BemobiPageBase.tsx": (
-            '<h3>Multipelsensitivitet</h3>',
+            '<span className="label">SCENARIO</span><h2>Multipelsensitivitet</h2>',
         ),
         "BrazilPage.tsx": (
             '<span className="label">MARKEDSFORVENTNINGER</span><h2>',
