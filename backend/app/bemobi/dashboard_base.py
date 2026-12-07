@@ -3,6 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from datetime import date, timedelta
+from app.bemobi.valuation_history import PRICE_SQL, valuation_history
 from app.bemobi.facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from app.dashboard import dashboard_summary
 from app.dashboard_freshness import enrich_dashboard_summary
@@ -452,6 +454,18 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
     }
     distribution = _distribution_payload(distribution_row, shares)
     valuation = _valuation_payload(bmob3_price, ownership_fact, ttm_quarters, ev_anchor)
+    # Historical multiples are independent of the current valuation.
+    history_end = (market_dates.get("bmob3") or {}).get("date")
+    if history_end:
+        with get_connection(database_path) as connection:
+            historical_prices = [dict(row) for row in connection.execute(
+                PRICE_SQL, ((date.fromisoformat(history_end) - timedelta(days=365)).isoformat(), history_end)
+            ).fetchall()]
+            ownership_history = load_bemobi_facts(connection, "OWNERSHIP")
+            anchor_history = load_bemobi_facts(connection, "VALUATION_ANCHOR")
+        valuation["historical_valuation"] = valuation_history(
+            historical_prices, all_ttm_quarters, ownership_history, anchor_history, history_end
+        )
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
     valuation["history_quarters"] = [
         {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
