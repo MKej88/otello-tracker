@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, date, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,7 @@ SELECT week_start, week_end, program_external_id, forecast_as_of_date,
        methodology_version, captured_at, cutoff_at, payload_json
 FROM buyback_forecast_archive ORDER BY week_start DESC LIMIT 104
 """
+FIRST_ARCHIVE_QUERY = ARCHIVE_QUERY.replace("DESC LIMIT 104", "ASC LIMIT 1")
 ACTUAL_QUERY = """
 SELECT a.week_start, b.period_start, b.trade_date, b.shares,
        sd.published_at, sd.url, sd.metadata_json, s.code AS source_code
@@ -155,6 +157,50 @@ def archive_comparison(archives, actuals, *, now: datetime):
             "wmape_pct":round(absolute/total*100,2) if total else None,
             "within_range_pct":round(sum(r["within_range"] for r in scored)/len(scored)*100,1) if scored else None}}
 
+def reconstructed_weeks(saved, *, now: datetime):
+    """Read the original archive's frozen model rows; never score or persist them."""
+    if not saved or not archive_comparison([saved], [], now=now)["weeks"]:
+        return []
+    try:
+        payload = json.loads(saved["payload_json"])
+        anchor = _day(saved["week_start"])
+        history = payload.get("recent_program_weeks")
+        if not anchor or not isinstance(history, list):
+            return []
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return []
+    candidates = {}
+    conflicts = set()
+    for item in history[-8:]:
+        if not isinstance(item, dict):
+            continue
+        start, end = _day(item.get("period_start")), _day(item.get("period_end"))
+        actual, predicted = item.get("actual_shares"), item.get("walk_forward_prediction_shares")
+        if (not start or not end or not start <= end < anchor
+            or (end-start).days > 6 or start.isocalendar()[:2] != end.isocalendar()[:2]
+            or type(actual) is not int or actual < 0
+            or type(predicted) not in (int, float) or not math.isfinite(predicted) or predicted < 0):
+            continue
+        base = round(predicted)
+        key = (start.isoformat(), end.isoformat())
+        row = dict(week_start=key[0], week_end=key[1],
+            program_external_id=saved["program_external_id"], captured_at=None,
+            forecast_as_of_date=None, methodology_version=saved["methodology_version"],
+            base_shares=base, low_shares=None, high_shares=None, forecast_status=None,
+            actual_shares=actual, actual_url=None, actual_published_at=None,
+            error_shares=base-actual, within_range=None, state="RECONSTRUCTED")
+        if key in candidates and candidates[key] != row:
+            conflicts.add(key)
+        candidates[key] = row
+    return [candidates[key] for key in sorted(candidates, reverse=True) if key not in conflicts]
+
+
+def add_reconstructed_history(result, first_archive, *, now: datetime):
+    # Separate response field prevents reconstructed rows from entering actual metrics.
+    result["reconstructed_weeks"] = reconstructed_weeks(first_archive, now=now)
+    return result
+
+
 async def capture_weekly_forecast(repository, *, scheduled_at: datetime):
     now = datetime.now(timezone.utc)
     window = archive_window(now)
@@ -179,4 +225,6 @@ async def capture_weekly_forecast(repository, *, scheduled_at: datetime):
 async def read_forecast_archive(repository):
     archives=await repository.all(ARCHIVE_QUERY)
     actuals=await repository.all(ACTUAL_QUERY) if archives else []
-    return archive_comparison(archives,actuals,now=datetime.now(timezone.utc))
+    first = await repository.first(FIRST_ARCHIVE_QUERY) if len(archives) == 104 else archives[-1] if archives else None
+    now = datetime.now(timezone.utc)
+    return add_reconstructed_history(archive_comparison(archives,actuals,now=now), first, now=now)

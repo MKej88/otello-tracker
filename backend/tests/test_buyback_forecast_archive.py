@@ -3,8 +3,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.buybacks.forecast_archive import archive_window, prepare_archive, archive_comparison, INSERT_FORECAST
-from src.buyback_forecast_archive import archive_comparison as worker_comparison, prepare_archive as worker_prepare
+from app.buybacks.forecast_archive import archive_window, prepare_archive, archive_comparison, INSERT_FORECAST, add_reconstructed_history
+from src.buyback_forecast_archive import archive_comparison as worker_comparison, prepare_archive as worker_prepare, add_reconstructed_history as worker_add_history
 
 UTC=timezone.utc
 def stamp(s):
@@ -51,3 +51,28 @@ def test_only_full_official_report_scores_archived_forecast():
     assert archive_comparison([saved],[{**actual,"trade_date":"2026-12-10"}],now=now)["weeks"][0]["actual_shares"] is None
     assert archive_comparison([saved],[],now=now)["metrics"]["matched_weeks"]==0
     assert archive_comparison([saved],[actual,{**actual,"shares":90}],now=now)["weeks"][0]["state"]=="AMBIGUOUS"
+
+def test_reconstructed_history_is_frozen_separate_and_unscored():
+    p=forecast()
+    p["recent_program_weeks"]=[
+        {"period_start":"2026-10-21","period_end":"2026-10-23","actual_shares":61100,"walk_forward_prediction_shares":46720.2},
+        {"period_start":"2026-11-23","period_end":"2026-11-27","actual_shares":149400,"walk_forward_prediction_shares":168958.1},
+        {"period_start":"2026-12-07","period_end":"2026-12-11","actual_shares":20,"walk_forward_prediction_shares":30},
+        {"period_start":"2026-11-16","period_end":"2026-11-20","actual_shares":180000,"walk_forward_prediction_shares":"invalid"},
+    ]
+    saved={"week_start":"2026-12-07","week_end":"2026-12-11","program_external_id":"program-a","forecast_as_of_date":"2026-12-04","methodology_version":"test","captured_at":"2026-12-05T12:00:00Z","cutoff_at":"2026-12-07T07:45:00Z","payload_json":json.dumps(p)}
+    now=stamp("2026-12-13T12:00:00")
+    actual={"week_start":"2026-12-07","period_start":"2026-12-07","trade_date":"2026-12-11","shares":80,"published_at":"2026-12-12T12:00:00Z","url":"https://newsweb.oslobors.no/message/1"}
+    baseline=archive_comparison([saved],[actual],now=now)
+    result=add_reconstructed_history(dict(baseline),saved,now=now)
+    assert result==worker_add_history(dict(baseline),saved,now=now)
+    assert result["metrics"]==baseline["metrics"]
+    assert result["weeks"]==baseline["weeks"]
+    rows=result["reconstructed_weeks"]
+    assert [r["week_start"] for r in rows]==["2026-11-23","2026-10-21"]
+    assert rows[0]["base_shares"]==168958
+    assert rows[0]["error_shares"]==19558
+    assert rows[1]["week_end"]=="2026-10-23"
+    assert all(r["state"]=="RECONSTRUCTED" and r["captured_at"] is None and r["low_shares"] is None and r["high_shares"] is None and r["within_range"] is None for r in rows)
+    assert add_reconstructed_history(dict(baseline),None,now=now)["reconstructed_weeks"]==[]
+    assert add_reconstructed_history(dict(baseline),{**saved,"captured_at":saved["cutoff_at"]},now=now)["reconstructed_weeks"]==[]

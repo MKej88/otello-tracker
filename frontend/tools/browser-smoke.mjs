@@ -257,7 +257,9 @@ async function checkRichMobileViews(session) {
             Boolean(document.querySelector('.buybackScenarioRange')) &&
             Boolean(document.querySelector('.buybackProgressChart svg .buybackGraphActualDot')) &&
             document.querySelectorAll('.buybackForecastArchive').length === 1 &&
-            document.querySelectorAll('.buybackForecastArchive tbody tr').length === 1 &&
+            document.querySelectorAll('.buybackForecastArchive tbody tr').length === 2 &&
+            document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Rekonstruert') &&
+            document.querySelector('.buybackForecastArchive .buybackHeroFacts > div:first-child strong')?.textContent === '1' &&
             document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Avstemt') &&
             !document.querySelector('.buybackBacktestChart, .buybackHistoricalValidation') &&
             Boolean(document.querySelector('.buybackProgramHistory:not(.buybackForecastArchive)')) &&
