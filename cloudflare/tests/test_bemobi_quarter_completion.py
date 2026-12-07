@@ -182,3 +182,31 @@ def test_one_time_backfill_bypasses_old_retry_throttle_and_then_recovers_throttl
         due, reason = await _refresh_due(repo, target_date="2026-11-23")
         assert (due, reason) == (True, "reported_quarters_missing")
     asyncio.run(scenario())
+
+
+def test_quarter_estimate_history_keeps_only_observed_snapshots():
+    async def scenario():
+        repo = Repository()
+        async def write(day, value, key="4Q26"):
+            await _upsert_fact(
+                repo, fact_type="NEXT_QUARTER", fact_key=key,
+                as_of_date=day, published_date=day,
+                payload={"period": key, "status": "PUBLIC_ESTIMATES_AVAILABLE",
+                         "estimates": [{"broker": "XP", "metric": "adjusted_ebitda_mbrl", "value_mbrl": value}]},
+                source_name="XP", source_url="https://example.com/preview",
+                source_document_id=None, quality="PUBLIC_BROKER_PREVIEW_AUTO", notes="fixture",
+            )
+        await write("2026-11-20", 80)
+        await write("2026-11-21", 80)
+        await write("2026-11-24", 85)
+        await write("2026-11-24", 86)
+        await write("2026-11-22", 82)
+        await write("2026-12-01", 90, "1Q27")
+        rows = dict(repo.db.execute("SELECT fact_key, payload_json FROM bemobi_investor_facts"))
+        old, new = (json.loads(rows[key]) for key in ("4Q26", "1Q27"))
+        assert [(p["date"], p["estimates"][0]["value_mbrl"]) for p in old["estimate_history"]] == [
+            ("2026-11-20", 80), ("2026-11-24", 86)
+        ]
+        assert old["estimates"][0]["value_mbrl"] == 86
+        assert len(new["estimate_history"]) == 1
+    asyncio.run(scenario())
