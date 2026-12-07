@@ -171,6 +171,7 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
         preview_facts = load_bemobi_facts(connection, "NEXT_QUARTER")
         reference_model_fact = latest_bemobi_fact(connection, "REFERENCE_MODEL")
         result_facts = load_bemobi_facts(connection, "RESULT")
+        discovery_rows = [dict(row) for row in connection.execute("SELECT value FROM runtime_state WHERE key LIKE 'bemobi_research_discovery:%' ORDER BY key").fetchall()]
         reviewed_rows = [dict(row) for row in connection.execute("SELECT broker, published_date, source_url, payload_json FROM bemobi_reviewed_broker_models ORDER BY published_date DESC, broker").fetchall()]
         actual_rows = [dict(row) for row in connection.execute(
             "SELECT period, period_end, published_date, source_name, source_url, source_page, "
@@ -218,6 +219,7 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
             "brl_nok_date": market.get("brl_nok_date"),
         },
         "coverage": coverage,
+        "research_discovery": [json.loads(row["value"]) for row in discovery_rows],
         "reviewed_broker_models": [
             {**json.loads(row["payload_json"]), "broker": row["broker"], "published_date": row["published_date"], "source_url": row["source_url"]}
             for row in reviewed_rows

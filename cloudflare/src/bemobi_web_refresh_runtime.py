@@ -17,6 +17,7 @@ from bemobi_distribution_sync import sync_confirmed_bemobi_distribution_cash
 from bemobi_ir_refresh import sync_bemobi_ir
 from bemobi_agenda import refresh_agenda
 from bemobi_public_previews import sync_q3_previews
+from bemobi_research_discovery import sync_research_discovery
 from bemobi_web_refresh import (
     BEMOBI_ANALYST_URL,
     BEMOBI_OWNERSHIP_URL,
@@ -258,6 +259,13 @@ async def refresh_bemobi_web(
     active_slot = _secondary_refresh_slot(target_date)
     result: dict[str, Any] = _scheduled_skip("result_release", active_slot)
     broker_models = _broker_models_status()
+    # Optional research discovery is bounded and does not gate financial ingestion.
+    research_discovery = {"status": "skipped", "reason": "custom_web_fetcher", "rows_written": 0}
+    if fetcher is None:
+        try:
+            research_discovery = await sync_research_discovery(repository, target_date=target_date)
+        except Exception as exc:
+            research_discovery = {"status": "degraded", "error": str(exc)[:500], "rows_written": 0}
     xp: dict[str, Any] = _scheduled_skip("xp_preview", active_slot)
     post_result_cvm: dict[str, Any] = {
         "status": "skipped",
@@ -389,6 +397,7 @@ async def refresh_bemobi_web(
         + int(distribution_cash.get("rows_written") or 0)
         + int(distribution_cash.get("rows_updated") or 0)
         + int(agenda.get("rows_written") or 0)
+        + int(research_discovery.get("rows_written") or 0)
     )
     return {
         "status": "partial"
@@ -403,6 +412,7 @@ async def refresh_bemobi_web(
         "post_result_cvm_financials": post_result_cvm,
         "consensus": broker_models,
         "broker_models": broker_models,
+        "research_discovery": research_discovery,
         "xp_preview": xp,
         "btg_preview": btg,
         "q3_preview_watch": q3_previews,

@@ -43,7 +43,7 @@ class StubRepository:
         return {"found": 1} if self.has_last_good else None
 
 
-def _simulate_refresh(monkeypatch, reason: str, has_last_good: bool):
+def _simulate_refresh(monkeypatch, reason: str, has_last_good: bool, *, discovery_status: str = "ok"):
     async def ir(*args, **kwargs):
         return {"status": "ok", "rows_written": 0}
 
@@ -64,6 +64,10 @@ def _simulate_refresh(monkeypatch, reason: str, has_last_good: bool):
     async def agenda(*args, **kwargs):
         return {"status": "ok", "rows_written": 0}
 
+    async def research(*args, **kwargs):
+        return {"status": discovery_status, "rows_written": 0, "broker": "XP"}
+
+    monkeypatch.setattr(runtime, "sync_research_discovery", research)
     monkeypatch.setattr(runtime, "_secondary_refresh_slot", lambda _day: "result_release")
     monkeypatch.setattr(runtime, "sync_bemobi_ir", ir)
     monkeypatch.setattr(runtime, "refresh_official_distributions", distribution)
@@ -106,6 +110,16 @@ def test_missing_last_good_still_degrades_bemobi(monkeypatch) -> None:
     )
     assert repository.reads == 1
     assert result["status"] == "partial"
+
+
+def test_optional_research_failure_does_not_block_verified_result(monkeypatch) -> None:
+    result, repository = _simulate_refresh(
+        monkeypatch, "result_documents_not_parseable", True, discovery_status="degraded"
+    )
+    assert repository.reads == 1
+    assert result["research_discovery"]["status"] == "degraded"
+    assert result["status"] == "ok"
+    assert result["result_release_expected_gap"] is True
 
 
 def test_bemobi_distribution_failure_explains_source_warning() -> None:

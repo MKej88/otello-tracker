@@ -9,6 +9,7 @@ import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison"
 import "./consensus-page.css";
 import { navAtTarget, annualGrowth } from "./consensusValuation";
 import AnalystUpdates from "./AnalystUpdates";
+import ResearchDiscovery, { type ResearchDiscoveryState } from "./ResearchDiscovery";
 import ReviewedBrokerModels, { type ReviewedBrokerModel } from "./ReviewedBrokerModels";
 import QuarterInsightPanel, { type QuarterSnapshot } from "./QuarterInsightPanel";
 
@@ -61,6 +62,7 @@ type ConsensusPayload = {
     price_date?: string | null;
     price_source?: string | null;
   };
+  research_discovery?: ResearchDiscoveryState[];
   reviewed_broker_models?: ReviewedBrokerModel[];
   nav_sensitivity?: { bemobi_value_per_otello_share_nok?: number | null; brl_nok?: number | null; brl_nok_date?: string | null };
   coverage?: {
@@ -510,6 +512,7 @@ export default function ConsensusPage() {
       </section>
 
       <AnalystUpdates analysts={analysts} coverageUrl={coverage?.source_url} estimates={nextQuarterEstimates} history={data.history_link} />
+      <ResearchDiscovery states={data.research_discovery ?? []} />
 
       <section className="consensusDetailsStack">
         <details className="card cardStandard consensusDisclosure">
