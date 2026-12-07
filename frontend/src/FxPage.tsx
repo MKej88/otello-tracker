@@ -486,7 +486,7 @@ export default function FxPage() {
           <p className="fxPositionConclusion">{positionDescription}</p>
           {fxRefreshFailed && <p className="fxFootnote">Viser sist tilgjengelige kursdata. NAV-scenario er midlertidig utilgjengelig.</p>}
           {distribution ? <div className="fxPositionGauge">
-            <div className="fxPositionTrack fxDistributionTrack" role="img" aria-label={`Kursakse fra ${number(distribution.low,4)} til ${number(distribution.high,4)}. Median ${number(distribution.median,4)}. Dagens kurs ${number(spot,4)}. Markører for 10. og 90. persentil.`}>
+            <div className="fxPositionTrack fxDistributionTrack" role="img" aria-label={`Kursakse fra ${number(distribution.low,4)} til ${number(distribution.high,4)}. Median ${number(distribution.median,4)}. Dagens kurs ${number(spot,4)}. Fargede yttersoner avgrenset av 10. og 90. persentil.`}>
               <span className="fxDistributionLowZone" style={{left:"0%",width:`${distribution.p10Position}%`}}/>
               <span className="fxDistributionBand" style={{left:`${distribution.p25Position}%`,width:`${distribution.p75Position-distribution.p25Position}%`}}/>
               <span className="fxDistributionHighZone" style={{left:`${distribution.p90Position}%`,width:`${100-distribution.p90Position}%`}}/>
@@ -494,7 +494,7 @@ export default function FxPage() {
               {distribution.spotPosition != null && <i className="fxDistributionSpot" style={{left:`${distribution.spotPosition}%`}}/>}
             </div>
             <div className="fxPositionEndpoints"><span>Laveste <strong className="numeric">{number(distribution.low,4)}</strong></span><span>Høyeste <strong className="numeric">{number(distribution.high,4)}</strong></span></div>
-            <div className="fxPositionLegend"><span><i className="spot"/>Dagens kurs</span><span><i className="median"/>Median {number(distribution.median,4)}</span><span><i className="band"/>Midterste 50 %</span></div>
+            <div className="fxPositionLegend"><span><i className="spot"/>Dagens kurs</span><span><i className="median"/>Median {number(distribution.median,4)}</span><span><i className="band"/>Midterste 50 %</span><span><i className="low"/>Under P10</span><span><i className="high"/>Over P90</span></div>
             <p className="fxFootnote">{distribution.count} dagskurser · {dateLabel(yearSeries[0]?.date)}–{dateLabel(historyEnd)}. {fullYear ? "Siste år." : "Tilgjengelig historikk dekker ikke et helt år."} {isIndicativeSpot ? "Dagens kurs er indikativ intradagkurs." : ""}</p>
           </div> : <p className="fxFootnote">For lite kurshistorikk.</p>}
           <div className="fxPositionKpis">

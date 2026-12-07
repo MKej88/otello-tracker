@@ -1073,3 +1073,6 @@
 .fxPositionNav p { margin:8px 0 0; font-size:.8rem; color:var(--ot-text-secondary); }
 .fxPositionDetails { margin-top:12px; }
 .fxPositionDetails summary { cursor:pointer; font-size:.8rem; }
+
+.fxPositionLegend .low { background:var(--ot-negative); opacity:.4; }
+.fxPositionLegend .high { background:var(--ot-positive); opacity:.4; }
