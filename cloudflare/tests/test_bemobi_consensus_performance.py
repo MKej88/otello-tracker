@@ -13,7 +13,7 @@ def test_independent_consensus_reads_run_concurrently(monkeypatch) -> None:
 
     async def read(name: str, result):
         started.append(name)
-        if len(started) == 7:
+        if len(started) == 8:
             all_started.set()
         await asyncio.wait_for(all_started.wait(), timeout=0.5)
         return result
@@ -35,7 +35,7 @@ def test_independent_consensus_reads_run_concurrently(monkeypatch) -> None:
 
     class Repository:
         async def all(self, _query):
-            return await read("QUARTER_ACTUALS", [])
+            return await read("REVIEWED_MODELS" if "bemobi_reviewed_broker_models" in _query else "QUARTER_ACTUALS", [])
 
     result = asyncio.run(bemobi_consensus.bemobi_consensus(Repository()))
 
@@ -47,6 +47,7 @@ def test_independent_consensus_reads_run_concurrently(monkeypatch) -> None:
         "REFERENCE_MODEL",
         "RESULT",
         "QUARTER_ACTUALS",
+        "REVIEWED_MODELS",
     }
     assert result == {"ready": False, "reason": "bemobi_consensus_facts_not_ready"}
 
