@@ -4,7 +4,7 @@ import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison"
 
 export type QuarterSnapshot = { date: string; estimates: NextQuarterEstimate[] };
 type Preview = ReturnType<typeof buildNextQuarterConsensus>;
-type Result = { period: string; broker: string; published_date: string; source_url: string; metrics: { metric: string; label: string; estimate: number; actual: number; beat_miss_pct?: number | null }[] };
+type Result = { period: string; broker: string; published_date: string; source_url: string; metrics: { metric: string; label: string; estimate: number; actual: number; beat_miss_pct?: number | null; broker?: string | null; source_url?: string | null; estimate_published_date?: string | null }[] };
 const main = [
   { metric: "revenue_mbrl", label: "Omsetning", unit: "mbrl" },
   { metric: "adjusted_ebitda_mbrl", label: "Justert EBITDA", unit: "mbrl" },
@@ -41,7 +41,7 @@ export default function QuarterInsightPanel({ period, preview, priorYear, snapsh
     if (!prev || !sameBrokers(prev.brokers, latest.brokers)) return null;
     return m.unit === "pct" ? latest.value - prev.value : prev.value === 0 ? null : (latest.value / prev.value - 1) * 100;
   };
-  const results = beatMiss.flatMap(row => row.metrics.filter(r => r.metric === m.metric && Number.isFinite(r.actual) && Number.isFinite(r.estimate)).map(r => ({ ...r, ...row })));
+  const results = beatMiss.flatMap(row => row.metrics.filter(r => (r.metric === m.metric || (m.metric === "revenue_mbrl" && r.metric === "adjusted_net_revenue_mbrl")) && Number.isFinite(r.actual) && Number.isFinite(r.estimate)).map(r => ({ ...r, period: row.period, broker: r.broker ?? row.broker, source_url: r.source_url ?? row.source_url })));
   const unit = m.unit === "pct" ? "%" : "R$ mill.";
   const changeUnit = m.unit === "pct" ? "pp." : "%";
   const ys = points.map(p => p.value);
@@ -90,7 +90,7 @@ export default function QuarterInsightPanel({ period, preview, priorYear, snapsh
     <section className="card cardStandard quarterInsightResults">
       <div className="cardHeader"><div><span className="label">RAPPORTERT MOT FORVENTNING</span><h2>Historiske resultatavvik – {m.label}</h2></div><small>{unit}</small></div>
       {results.length ? <div className="consensusTableWrap"><table className="consensusTable"><thead><tr><th>Kvartal / meglerhus</th><th>Estimat</th><th>Rapportert</th><th>Avvik ({changeUnit})</th></tr></thead><tbody>
-        {results.map(r => {const change = m.unit === "pct" ? r.actual-r.estimate : r.beat_miss_pct; return <tr key={r.period+r.broker}><td><a href={r.source_url} target="_blank" rel="noreferrer">{r.period} · {r.broker}</a></td><td className="numeric">{fmt(r.estimate)}</td><td className="numeric">{fmt(r.actual)}</td><td className={"numeric "+tone(change)}>{signed(change,changeUnit)}</td></tr>;})}
+        {results.map((r, i) => {const change = m.unit === "pct" ? r.actual-r.estimate : r.beat_miss_pct; return <tr key={`${r.period}-${r.broker}-${i}`}><td><a href={r.source_url} target="_blank" rel="noreferrer">{r.period} · {r.broker}</a></td><td className="numeric">{fmt(r.estimate)}</td><td className="numeric">{fmt(r.actual)}</td><td className={"numeric "+tone(change)}>{signed(change,changeUnit)}</td></tr>;})}
       </tbody></table></div> : <p className="consensusEmptyInline">Ingen verifiserte historiske sammenligninger for dette måltallet.</p>}
       <p className="consensusNote">Sammenligning med dokumentert meglerestimat. Historiske enkeltmeglerestimater er ikke full markedskonsensus.</p>
     </section>
