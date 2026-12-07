@@ -100,6 +100,15 @@ def test_bemobi_dashboard_combines_market_ownership_result_valuation_and_jcp(tmp
     assert valuation["source_quarters"][-1]["adjusted_cash_generation_mbrl"] == 64.8
     assert valuation["source_quarters"][-1]["reported_net_income_parent_mbrl"] == 33.235
 
+    capital = result["capital_allocation"]
+    assert capital["ready"] is True
+    assert capital["coverage"] == "DOCUMENTED_ROWS_ONLY"
+    assert capital["buybacks"]["gross_mbrl"] is None
+    # August 28 JCP is scheduled, not part of the August 18 YTD total.
+    assert capital["ytd"]["by_type"]["JCP"]["gross_mbrl"] == 16
+    assert any(event["id"] == "bemobi-2026-08-28-jcp-2q26"
+               and event["status"] == "SCHEDULED" for event in capital["events"])
+
     latest = result["latest_result"]
     assert latest["period"] == "2Q26"
     assert latest["published_date"] == "2026-08-11"

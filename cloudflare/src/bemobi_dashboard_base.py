@@ -6,6 +6,7 @@ from typing import Any
 
 from datetime import date, timedelta
 from bemobi_valuation_history import PRICE_SQL, valuation_history
+from bemobi_capital_allocation import CAPITAL_SQL, capital_allocation
 from bemobi_facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from dashboard_service import dashboard_summary, enrich_dashboard_summary
 
@@ -483,6 +484,12 @@ async def bemobi_dashboard(repository) -> dict[str, Any]:
         valuation["historical_valuation"] = valuation_history(
             historical_prices, all_ttm_quarters, ownership_history, anchor_history, history_end
         )
+    capital = {"ready": False, "reason": "missing_date"}
+    capital_date = summary.get("as_of_date") or history_end
+    if capital_date:
+        capital_start = (date.fromisoformat(capital_date) - timedelta(days=366)).isoformat()
+        capital_rows = await repository.all(CAPITAL_SQL, (capital_start,))
+        capital = capital_allocation(capital_rows, capital_date, bmob3_price, valuation.get("reported_net_income_ttm_mbrl"))
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
     valuation["history_quarters"] = [
         {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
@@ -575,6 +582,7 @@ async def bemobi_dashboard(repository) -> dict[str, Any]:
             "value_per_otello_share_nok": value_per_otello_share,
         },
         "valuation": valuation,
+        "capital_allocation": capital,
         "latest_result": latest_result,
         "distribution_estimate": distribution_estimate,
         "latest_distribution": distribution,
