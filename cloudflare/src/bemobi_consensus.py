@@ -145,6 +145,7 @@ async def bemobi_consensus(
     if not analyst_facts or not broker_facts or next_quarter_fact is None or reference_model_fact is None:
         return {"ready": False, "reason": "bemobi_consensus_facts_not_ready"}
 
+    discovery_rows = await repository.all("SELECT value FROM runtime_state WHERE key LIKE 'bemobi_research_discovery:%' ORDER BY key")
     market = bemobi.get("market") or {}
     otello = bemobi.get("otello") or {}
     price_brl = _number(market.get("price_brl"))
@@ -169,6 +170,7 @@ async def bemobi_consensus(
             "brl_nok_date": market.get("brl_nok_date"),
         },
         "coverage": coverage,
+        "research_discovery": [json.loads(row["value"]) for row in discovery_rows],
         "reviewed_broker_models": [
             {**json.loads(row["payload_json"]), "broker": row["broker"], "published_date": row["published_date"], "source_url": row["source_url"]}
             for row in reviewed_rows
