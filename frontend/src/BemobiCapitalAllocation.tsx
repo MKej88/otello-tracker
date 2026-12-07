@@ -33,7 +33,7 @@ export default function BemobiCapitalAllocation({data,netCash,netCashPeriod}:{da
           <p className="bemobiCleanNote">Indikative forholdstall fra registrerte utdelinger. Betalingsperioden og regnskapsperioden kan avvike, og forholdstallet er ikke selskapets faktiske utbetalingsgrad. Historisk dekning er ikke bekreftet komplett.</p>
         </div>
       </div>
-      <div className="bemobiTrendPanel" style={{marginTop:12}}>
+      <div className="bemobiTrendPanel bemobiBuybackPanel">
         <h3>Kapitalretur per siste rapporterte tilbakekjøpskvartal <small>{buybacks?.period??"–"} · {dateLabel(buybacks?.as_of_date)}</small></h3>
         <table className="bemobiCapitalTable">
           <thead><tr><th scope="col">Mill. BRL</th><th scope="col">Hittil i året til kvartalsslutt</th><th scope="col">12 mnd. til kvartalsslutt</th></tr></thead>
