@@ -15,4 +15,9 @@ def test_overview_keeps_buyback_summary_compact_and_links_to_detail() -> None:
     assert "forecast?.forecast_week" not in overview
     assert 'href="#tilbakekjop"' in overview
     assert "Se tilbakekjøpsprogram" in overview
-    assert "Hvor godt treffer prognosen?" in buyback
+    assert "<BuybackForecastArchive/>" in buyback
+    archive = BUYBACK_PAGE.with_name("BuybackForecastArchive.tsx").read_text(encoding="utf-8")
+    assert "<h3>Prognosearkiv</h3>" in archive
+    assert "/api/buybacks/forecast-archive" in archive
+    assert "Hvor godt treffer prognosen?" not in buyback
+    assert "/api/buybacks/forecast-archive" not in overview
