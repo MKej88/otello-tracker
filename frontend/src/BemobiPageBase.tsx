@@ -54,6 +54,7 @@ type BemobiDashboard = {
     price_date?: string | null;
     price_source?: string | null;
   };
+  otello?: { bemobi_total_shares?: number | null };
   valuation?: {
     period?: string | null;
     market_cap_mbrl?: number | null;
@@ -276,11 +277,11 @@ export default function BemobiPageBase() {
   const years = estimateYears(brokerEstimates?.years ?? [], market?.price_date);
   const activeYear = scenarioYear === "auto"
     ? (years.length ? String(years[0].year) : "TTM")
-    : years.some(item => String(item.year) === scenarioYear) ? scenarioYear : "TTM";
+    : scenarioYear;
   const activeEstimate = years.find(item => String(item.year) === activeYear);
   const scenarioEps = activeYear === "TTM"
     ? (completeTtm(quarters, "adjusted_net_income_mbrl") == null ? null : valuation?.adjusted_eps_ttm_brl ?? null)
-    : positiveRatio(market?.price_brl, activeEstimate?.pe);
+    : positiveRatio(activeEstimate?.net_income_mbrl, data.otello?.bemobi_total_shares == null ? null : data.otello.bemobi_total_shares / 1_000_000);
   const scenario = scenarioValue(scenarioEps, multiple, market?.price_brl);
   const history = historyWindow(valuation?.history_quarters ?? quarters, 8);
   const revenue = (q: ValuationSourceQuarter) => q.harmonized_net_revenue_mbrl ?? null;
@@ -454,20 +455,21 @@ export default function BemobiPageBase() {
         <article className="card cardStandard bemobiCleanValuation">
           <div className="cardHeader"><div><span className="label">SCENARIO</span><h2>Multipelsensitivitet</h2></div><span className="pill">ikke kursmål</span></div>
           <div className="bemobiScenarioControls">
-            <label>Resultatgrunnlag <select value={scenarioYear === "auto" ? "auto" : activeYear} onChange={event => setScenarioYear(event.target.value)}>
+            <label>Resultatgrunnlag <select value={scenarioYear} onChange={event => setScenarioYear(event.target.value)}>
               <option value="auto">Automatisk ({years.length ? years[0].year + "E" : "TTM"})</option>
               <option value="TTM">TTM (justert EPS)</option>
+              {scenarioYear !== "auto" && scenarioYear !== "TTM" && !activeEstimate && <option value={scenarioYear}>{scenarioYear}E (ikke tilgjengelig)</option>}
               {years.map(item => <option key={item.year} value={String(item.year)}>{item.year}E (meglerestimat)</option>)}
             </select></label>
             <label>P/E-multippel <strong className="numeric">{multiple}x</strong><input type="range" min={6} max={25} step={1} value={multiple} onChange={event => setMultiple(Number(event.target.value))} /></label>
           </div>
-          <p className="bemobiCleanNote">EPS: {metricLabel(scenarioEps, " BRL")} · {activeYear === "TTM" ? "Justert TTM" : activeYear + "E"} · BMOB3 {metricLabel(market?.price_brl, " BRL")}</p>
+          <p className="bemobiCleanNote">EPS: {scenarioEps == null ? "–" : `${value(scenarioEps, 2)} BRL`} · {activeYear === "TTM" ? "Justert TTM" : activeYear + "E"} · BMOB3 {metricLabel(market?.price_brl, " BRL")}</p>
           <div className="bemobiCleanScenarioGrid bemobiScenarioResults">
             <div><span>Implisitt aksjekurs</span><strong className="numeric">{scenario == null ? "–" : `R$ ${value(scenario.price, 2)}`}</strong></div>
             <div><span>Endring fra BMOB3</span><strong className={`numeric ${metricTone(scenario?.changePct)}`}>{signedPct(scenario?.changePct)}</strong></div>
           </div>
           {scenario == null && <p className="bemobiCleanNote">Mangler gyldig EPS eller aksjekurs for valgt periode. Ingen automatisk overgang til annet resultatgrunnlag.</p>}
-          <p className="bemobiCleanNote">Beregning: EPS × valgt P/E. Ekskluderer utdelinger. TTM-scenarioet bruker justert EPS, mens P/E TTM i tabellen bruker rapportert resultat.</p>
+          <p className="bemobiCleanNote">Beregning: EPS × valgt P/E. For årsestimater beregnes EPS fra meglerens nettoresultat og antall aksjer i dashboardet. Ekskluderer utdelinger. TTM-scenarioet bruker justert EPS, mens P/E TTM i tabellen bruker rapportert resultat.</p>
         </article>
       </section>
 
