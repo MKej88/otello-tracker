@@ -20,14 +20,16 @@ def test_bemobi_primary_view_focuses_on_operations_and_valuation() -> None:
         "SaaS",
         "KONTANTGENERERING",
         "Hva betaler markedet?",
-        "P/E {forwardLabel}",
-        "EV / EBITDA {forwardLabel}",
-        "Est. payout yield",
-        "OpFCF yield TTM",
-        "Net cash / MCap",
+        "P/E (rapportert / estimat)",
+        "EV / EBITDA (justert / estimat)",
+        "Resultatavkastning",
+        "Operasjonell FCF yield",
+        "av markedsverdi",
+        "Neste rapport",
+        "Multipelsensitivitet",
         "KVARTALSUTVIKLING",
-        "Siste fire rapporterte kvartaler",
-        "Det viktigste å følge",
+        "Kvartalsutvikling",
+        "Vis kvartalstabell og kilder",
     ):
         assert label in page
 
@@ -39,6 +41,8 @@ def test_bemobi_primary_view_focuses_on_operations_and_valuation() -> None:
         "BemobiSourceStatusPanel",
         "Capex-avstemming",
         "CVM CFO − capex når komplett",
+        "Det viktigste å følge",
+        "Est. payout yield",
     ):
         assert removed_label not in page
         assert removed_label not in wrapper
@@ -46,11 +50,16 @@ def test_bemobi_primary_view_focuses_on_operations_and_valuation() -> None:
     assert 'completeTtm(quarters, "reported_net_income_parent_mbrl")' in page
     assert 'completeTtm(quarters, "adjusted_ebitda_mbrl")' in page
     assert 'fetchPreloadedJson<BemobiConsensus>("/api/bemobi/consensus")' in page
-    assert "selectForwardEstimates" in page
-    assert 'Number(item.year) === asOfYear' in page
-    assert "secondary: nextEstimate" in page
-    assert "forwardScenarios" in page
-    assert "`${forwardYear}E EPS · ikke kursmål`" in page
+    assert "estimateYears(brokerEstimates?.years ?? [], market?.price_date)" in page
+    assert "row.read(item)" in page
+    assert "q => q.pe" in page
+    assert "q => q.ev_ebitda" in page
+    assert "?? peTtm" not in page
+    assert "?? evEbitdaTtm" not in page
+    assert "scenarioValue(scenarioEps, multiple, market?.price_brl)" in page
+    assert 'activeYear === "TTM"' in page
+    assert "ikke kursmål" in page
+    assert "historyWindow(valuation?.history_quarters ?? quarters, 8)" in page
     assert "adjusted_fcf_yield_pct" in page
     assert "earnings_yield_pct" in page
 
