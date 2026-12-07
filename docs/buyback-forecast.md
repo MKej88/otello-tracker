@@ -48,7 +48,7 @@ and [Article 3 of Regulation 2016/1052](https://eur-lex.europa.eu/eli/reg_del/20
 
 ## Actual forecast accuracy
 
-Only immutable forecasts captured before Monday 08:45 Europe/Oslo are used to measure actual forecast accuracy. The archive is reconciled against official full-week reports for the same programme. No historical backfill or reconstructed performance is published. The model still uses recent programme observations internally for utilisation, range and confidence.
+Only immutable forecasts captured before Monday 08:45 Europe/Oslo are used to measure actual forecast accuracy. The archive is reconciled against official full-week reports for the same programme. For context, up to eight reconstructed periods from the first immutable archived payload are displayed in the same table, clearly marked as reconstructed, with base estimates only and excluded from all archive accuracy metrics. They are never written as archived forecasts. The model still uses recent programme observations internally for utilisation, range and confidence.
 
 ## Implementation and regression coverage
 

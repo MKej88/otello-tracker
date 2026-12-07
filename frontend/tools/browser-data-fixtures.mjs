@@ -124,7 +124,7 @@ function installFixtures(origin, payloads) {
 export function fixtureScript(baseUrl, buyback) {
   const origin = fixtureOrigin(baseUrl);
   if (buyback?.ready !== true || !buyback.program) throw new Error("Testdatabasen mangler aktivt tilbakekjøpsprogram.");
-  const archive = {ready:true,metrics:{archived_weeks:1,matched_weeks:1,wmape_pct:10,within_range_pct:100},weeks:[{week_start:"2026-08-10",week_end:"2026-08-14",captured_at:"2026-08-09T19:30:00Z",methodology_version:"otec-buyback-robust-volume-v2",base_shares:110,low_shares:90,high_shares:120,actual_shares:100,error_shares:10,within_range:true,state:"MATCHED",actual_url:null,forecast_status:"OK"}]};
+  const archive = {ready:true,metrics:{archived_weeks:1,matched_weeks:1,wmape_pct:10,within_range_pct:100},weeks:[{week_start:"2026-08-10",week_end:"2026-08-14",captured_at:"2026-08-09T19:30:00Z",methodology_version:"otec-buyback-robust-volume-v2",base_shares:110,low_shares:90,high_shares:120,actual_shares:100,error_shares:10,within_range:true,state:"MATCHED",actual_url:null,forecast_status:"OK"}],reconstructed_weeks:[{week_start:"2026-08-03",week_end:"2026-08-07",captured_at:null,methodology_version:"otec-buyback-robust-volume-v2",base_shares:105,low_shares:null,high_shares:null,actual_shares:100,error_shares:5,within_range:null,state:"RECONSTRUCTED",actual_url:null,forecast_status:null}]};
   const payloads = {[HISTORY_PATH]:richHistoryFixture(),[BUYBACK_PATH]:buyback,"/api/buybacks/forecast-archive":archive,[BRAZIL_PATH]:richBrazilFixture(),...richBrazilOptionalFixtures()};
   return "(" + installFixtures.toString() + ")(" + JSON.stringify(origin) + "," + JSON.stringify(payloads) + ");";
 }
