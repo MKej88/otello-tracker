@@ -92,6 +92,9 @@ def test_bemobi_dashboard_combines_market_ownership_result_valuation_and_jcp(tmp
     assert abs(valuation["scenarios"][1]["implied_price_brl"] - 30.1232150231253) < 1e-12
     assert abs(valuation["scenarios"][2]["implied_price_brl"] - 34.426531455000344) < 1e-12
     assert len(valuation["source_quarters"]) == 4
+    assert 4 <= len(valuation["history_quarters"]) <= 8
+    assert valuation["history_quarters"][-1]["period"] == "2Q26"
+    assert valuation["history_quarters"][-1]["source_url"]
     assert valuation["source_quarters"][-1]["period"] == "2Q26"
     assert valuation["source_quarters"][-1]["source_url"]
     assert valuation["source_quarters"][-1]["adjusted_cash_generation_mbrl"] == 64.8
@@ -182,7 +185,9 @@ def test_bemobi_page_uses_database_facts_in_reference_worker_and_frontend() -> N
     assert "FCF yield" in page_base
     assert "Multipelsensitivitet" in page_base
     assert "ikke kursmål" in page_base.lower()
-    assert "Siste fire rapporterte kvartaler" in page_base
+    assert "Kvartalsutvikling" in page_base
+    assert "history_quarters" in page_base
+    assert "Resultatavkastning" in page_base
     assert "Ikke bekreftet" in page_base
     assert "distribution_estimate" not in page_base
     assert "Estimert utbytte til Otello" not in page_base
