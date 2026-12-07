@@ -25,6 +25,7 @@ test("fixture injection is limited to loopback and requires a ready buyback resp
   const script = fixtureScript("http://127.0.0.1:8787/", {ready:true,program:{}});
   assert.ok(script.includes(HISTORY_PATH));
   assert.ok(script.includes(BUYBACK_PATH));
+  assert.ok(script.includes('/api/buybacks/forecast-archive'));
   assert.ok(script.includes(BRAZIL_PATH));
   assert.doesNotThrow(() => new Function(script));
 });

@@ -76,6 +76,19 @@ def test_buyback_subsections_follow_their_h2_section() -> None:
     section_start = page.index("Hvordan programmet faktisk gjennomføres")
     subsection = page[section_start:]
 
-    assert subsection.count("<h3") == 4
+    assert re.findall(r"<h3>(.*?)</h3>", subsection) == [
+        "Faktisk gjennomføring",
+        "Ukeprognose",
+    ]
     assert "<h2>Faktisk gjennomføring</h2>" not in subsection
+    assert subsection.count("<BuybackForecastArchive/>") == 1
+    assert subsection.count("<BuybackProgramHistory ") == 1
+    assert subsection.index("<BuybackForecastArchive/>") < subsection.index("<BuybackProgramHistory ")
+    for name, heading in (
+        ("BuybackForecastArchive.tsx", "Prognosearkiv"),
+        ("BuybackHistoryCards.tsx", "Historiske tilbakekjøpsprogrammer"),
+    ):
+        component = source(name)
+        assert re.findall(r"<h3>(.*?)</h3>", component) == [heading]
+        assert not re.search(r"<h[12456](?:\s|>)", component)
 

@@ -65,7 +65,12 @@ def test_buyback_analysis_has_cumulative_chart_live_cap_and_nav_scenario() -> No
 
 def test_buyback_page_shows_program_history_even_without_active_program() -> None:
     source = PAGE.read_text(encoding="utf-8")
-    assert "BuybackBacktestChart weeks={weeks}" in source
+    assert "BuybackBacktestChart" not in source
+    assert "Historisk modelltest mot faktisk" not in source
+    assert "Hvor godt treffer prognosen?" not in source
+    assert source.count("<BuybackForecastArchive/>") == 2
+    cards = (ROOT / "frontend/src/BuybackHistoryCards.tsx").read_text(encoding="utf-8")
+    assert "BuybackHistoricalValidation" not in cards
     assert source.count("<BuybackProgramHistory ") == 2
     assert "/api/dashboard/history-events" in source
 

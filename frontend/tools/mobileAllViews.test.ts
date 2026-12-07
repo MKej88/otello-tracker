@@ -12,7 +12,8 @@ const sensitivityPage = read("NavSensitivityPage.tsx");
 const historyPage = read("EstimatedHistoryPage.tsx");
 const cash = read("cash-page.css");
 const buyback = read("buyback-page.css");
-const buybackPage = read("BuybackPage.tsx");
+const buybackArchive = read("BuybackForecastArchive.tsx");
+const buybackHistory = read("BuybackHistoryCards.tsx");
 
 test("all twelve investor routes are represented in the mobile navigation and browser audit", () => {
   const smoke = readFileSync(new URL("./browser-smoke.mjs", import.meta.url), "utf8");
@@ -36,7 +37,10 @@ test("phone shell and navigation retain usable width and accessible tap targets"
 test("sensitivity and buyback wide financial tables explicitly preserve horizontal scrolling", () => {
   assert.match(sensitivityPage, /className="sensitivityScrollHint"/);
   assert.match(sensitivity, /\.sensitivityTableWrap\s*\{[^}]*max-width: 100%;[^}]*overscroll-behavior-x: contain;/s);
-  assert.match(buybackPage, /className="buybackTableHint"/);
+  for (const component of [buybackArchive, buybackHistory]) {
+    assert.match(component, /className="buybackTableHint"/);
+    assert.match(component, /className="buybackTableWrap"/);
+  }
   assert.match(buyback, /\.buybackTableWrap\s*\{[^}]*max-width: 100%;[^}]*overscroll-behavior-x: contain;/s);
 });
 
