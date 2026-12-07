@@ -4,6 +4,8 @@ import asyncio
 from decimal import Decimal
 from typing import Any
 
+from datetime import date, timedelta
+from bemobi_valuation_history import PRICE_SQL, valuation_history
 from bemobi_facts import latest_bemobi_fact, load_bemobi_facts, public_fact
 from dashboard_service import dashboard_summary, enrich_dashboard_summary
 
@@ -470,6 +472,17 @@ async def bemobi_dashboard(repository) -> dict[str, Any]:
     }
     distribution = _distribution_payload(distribution_row, shares)
     valuation = _valuation_payload(bmob3_price, ownership_fact, ttm_quarters, ev_anchor)
+    # Historical multiples are independent of the current valuation.
+    history_end = (market_dates.get("bmob3") or {}).get("date")
+    if history_end:
+        historical_prices, ownership_history, anchor_history = await asyncio.gather(
+            repository.all(PRICE_SQL, ((date.fromisoformat(history_end) - timedelta(days=365)).isoformat(), history_end)),
+            load_bemobi_facts(repository, "OWNERSHIP"),
+            load_bemobi_facts(repository, "VALUATION_ANCHOR"),
+        )
+        valuation["historical_valuation"] = valuation_history(
+            historical_prices, all_ttm_quarters, ownership_history, anchor_history, history_end
+        )
     # Presentation history is additive: never widen or alter the four-quarter TTM basis.
     valuation["history_quarters"] = [
         {**(public_fact(item) or {}), "source_url": item.get("source_url") or item.get("_source_url")}
