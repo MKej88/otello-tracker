@@ -972,8 +972,8 @@ async def _upsert_fact(
 ) -> None:
     if fact_type == "NEXT_QUARTER" and as_of_date:
         previous_row = await repository.first(
-            "SELECT payload_json FROM bemobi_investor_facts WHERE fact_type=? AND fact_key=?",
-            (fact_type, fact_key),
+            "SELECT payload_json FROM bemobi_investor_facts WHERE fact_type='NEXT_QUARTER' AND fact_key=?",
+            (fact_key,),
         )
         previous = json.loads(previous_row["payload_json"]) if previous_row else {}
         payload = {**payload, "estimate_history": _quarter_estimate_history(previous, payload, as_of_date)}
