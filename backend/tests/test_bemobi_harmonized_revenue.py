@@ -84,11 +84,14 @@ def test_clean_bemobi_page_keeps_harmonized_revenue_as_primary_investor_metric()
     page = (ROOT / "frontend/src/BemobiPageBase.tsx").read_text(encoding="utf-8")
 
     assert "adjusted_net_revenue_mbrl" in page
-    assert "quarter.harmonized_net_revenue_mbrl ?? quarter.reported_revenue_mbrl ?? null" in page
-    assert "Siste fire rapporterte kvartaler" in page
+    assert "q.harmonized_net_revenue_mbrl ?? null" in page
+    assert "harmonisert omsetning og justert EBITDA" in page
+    assert "historyWindow(valuation?.history_quarters ?? quarters, 8)" in page
+    assert "?? quarter.reported_revenue_mbrl" not in page
+    assert "?? q.reported_revenue_mbrl" not in page
 
-    # The statutory CVM revenue remains available in the payload as a fallback/control,
-    # but the clean investor page no longer renders a separate reconciliation panel.
+    # Statutory CVM revenue remains in the payload for control, but must not
+    # silently fill gaps in a comparable harmonized quarterly series.
     assert "reported_revenue_mbrl" in page
     assert "Regnskapsført omsetning TTM · CVM 3.01 · kontroll" not in page
     assert "M4U-bruttoføringen" not in page
