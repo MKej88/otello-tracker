@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from app.bemobi.consensus_history import build_consensus_history
@@ -168,6 +169,7 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
         next_quarter_fact = latest_bemobi_fact(connection, "NEXT_QUARTER")
         reference_model_fact = latest_bemobi_fact(connection, "REFERENCE_MODEL")
         result_facts = load_bemobi_facts(connection, "RESULT")
+        reviewed_rows = [dict(row) for row in connection.execute("SELECT broker, published_date, source_url, payload_json FROM bemobi_reviewed_broker_models ORDER BY published_date DESC, broker").fetchall()]
         actual_rows = [dict(row) for row in connection.execute(
             "SELECT period, period_end, published_date, source_name, source_url, source_page, "
             "source_evidence, metrics_json, notes FROM bemobi_quarter_actuals ORDER BY period_end"
@@ -205,6 +207,10 @@ def bemobi_consensus(database_path: str | None = None) -> dict[str, Any]:
             "brl_nok_date": market.get("brl_nok_date"),
         },
         "coverage": coverage,
+        "reviewed_broker_models": [
+            {**json.loads(row["payload_json"]), "broker": row["broker"], "published_date": row["published_date"], "source_url": row["source_url"]}
+            for row in reviewed_rows
+        ],
         "analysts": analysts,
         "broker_estimates": {
             "source": broker_source.get("_source_name"),
