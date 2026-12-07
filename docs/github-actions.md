@@ -25,7 +25,6 @@ Arbeidsflytene grupperes etter funksjon. Visningsnavnene er norske og nummererte
 | 41 | Sikkerhetsanalyse av arbeidsflyter og Python-avhengigheter | actions-security-analysis.yml |
 | 42 | Kontroll av nye avhengigheter | dependency-review.yml |
 | 43 | Sikkerhetsvurdering (OpenSSF Scorecard) | scorecard.yml |
-| 50 | Validering av tilbakekjøpsmodell | buyback-model-validation.yml |
 
 ## Produksjonsskriving ved vedlikehold av arbeidsflyter
 

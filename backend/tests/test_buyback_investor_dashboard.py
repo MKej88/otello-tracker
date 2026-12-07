@@ -260,12 +260,7 @@ def test_buyback_dashboard_is_shareholder_focused_and_volume_backed(
     assert result["shares"]["outstanding_shares"] == 85_599_607
     assert result["shares"]["treasury_source"] == "LATEST_BUYBACK"
     assert result["forecast"]["estimate"]["base_case_shares"] > 0
-    assert result["backtest"]["metrics"]["weeks"] >= 8
-    assert len(result["backtest"]["weeks"]) == 8
-    assert all(
-        item["actual_volume_share_pct"] is not None
-        for item in result["backtest"]["weeks"]
-    )
+    assert "backtest" not in result
     assert result["completion"]["estimated_weeks_remaining"] is not None
     assert result["completion"]["estimated_completion_date"] is not None
 

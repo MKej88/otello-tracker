@@ -46,53 +46,9 @@ capacity remains a proxy. The legal limit is tested for each purchase day using
 the relevant trading-venue volume; see [Finanstilsynet](https://www.finanstilsynet.no/en/supervision/market-conduct/buy-back/)
 and [Article 3 of Regulation 2016/1052](https://eur-lex.europa.eu/eli/reg_del/2016/1052/oj/eng).
 
-## Reproducible validation (26 September 2026)
+## Actual forecast accuracy
 
-Run from `backend`:
-
-```sh
-PYTHONPATH=. python -m app.jobs.backtest_buyback_robust
-```
-
-The fixed fixture combines the existing Euronext seed with the user's Euronext
-export through 18 September and 16 actual programme weeks through 25 September.
-The final forecast needs only volume before 21 September, so no missing final-week
-volume is fabricated. Source provenance, the export SHA-256 and the captured live
-v1 rows are in `backend/tests/fixtures/buyback_forecast_september_2026.json`.
-
-Both candidate calculations use identical source observations and the exchange
-calendar. The export and the live delayed-trade aggregates differ slightly. Hence
-**23.59% below must not be presented as a like-for-like replacement for the live
-screenshot's 24.43%**. The latter is retained in the fixture rather than rewritten.
-
-| Metric, 8 June–25 September (16 weeks) | Previous formula | v2 |
-| --- | ---: | ---: |
-| WMAPE | 23.59% | 10.32% |
-| Median absolute percentage error | 7.62% | 8.03% |
-| Within ±10% | 56.2% | 62.5% |
-| Within ±20% | 75.0% | 87.5% |
-
-| Week starting | Actual | Previous formula | v2 |
-| --- | ---: | ---: | ---: |
-| 31 August | 61,500 | 65,732 | 62,981 |
-| 7 September | 54,388 | 99,158 | 59,212 |
-| 14 September | 36,129 | 93,368 | 49,267 |
-| 21 September | 40,297 | 84,819 | 38,478 |
-
-The same fixed settings were also replayed across 58 older seeded programme weeks:
-WMAPE improves from 22.13% to 16.23%. It is not a universal improvement: median error
-rises from 13.42% to 14.85%, and weeks within ±20% fall from 71.4% to 64.3%. In the
-current programme's 12 weeks before 31 August, WMAPE rises from 8.97% to 10.13%.
-This is the tradeoff for avoiding very large overshoots and adapting faster.
-
-These are retrospective comparisons, **not an untouched holdout**. Parameters were
-chosen after inspecting the September failure. The validation does not reconstruct
-historical price-cap changes or source publication vintages. For rows without
-publication dates it assumes completed earlier reports were available. Current
-source corrections can change a replay. The UI therefore labels these results as
-recalculated model tests and shows the previous formula alongside; it does not
-present them as archived forecasts. No original forecast archive is created by this
-change. Future performance still needs observation after deployment.
+Only immutable forecasts captured before Monday 08:45 Europe/Oslo are used to measure actual forecast accuracy. The archive is reconciled against official full-week reports for the same programme. No historical backfill or reconstructed performance is published. The model still uses recent programme observations internally for utilisation, range and confidence.
 
 ## Implementation and regression coverage
 
@@ -150,20 +106,6 @@ The weekly capacity number is intentionally labelled `week_start_capacity_estima
 - Programme price/max-share terms: latest original NewsWeb weekly status.
 
 A previous-day delayed-trade aggregate must reconcile to the known Euronext historical daily volume in the live diagnostic before this ingestion route is considered validated.
-
-## Walk-forward backtest
-
-The test replays each historical week using only information available before that week. No future weekly volume or future utilisation is used in that week's prediction.
-
-Broad sample through 14 August 2026:
-
-- 63 programme weeks from April 2025 through 14 August 2026, including two documented zero-purchase weeks.
-- All-period regime-sensitive model: median absolute percentage error 10.26%, WMAPE 23.88%.
-- Since 1 January 2026: median absolute percentage error 7.38%, WMAPE 10.24%; 93.5% of non-zero weeks within ±20%.
-- February 2026 programme: median absolute percentage error 6.53%, WMAPE 7.73%; 100% of weeks within ±20%.
-- Current 8 June 2026 programme: 10 completed weeks; median absolute percentage error 5.99%, WMAPE 9.19%; 70% within ±10% and 90% within ±20%.
-
-The larger 2025 errors are why the production model learns primarily from the active programme rather than fitting one utilisation factor across all historical regimes.
 
 ## Forecast as of 17 August 2026
 

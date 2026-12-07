@@ -75,10 +75,6 @@
 .rangeLine .rangeEstimate { position: absolute; left: 0; right: 0; top: -2px; height: 7px; border-radius: 999px; background: var(--ot-accent); }
 .rangeLine .rangeBase { position: absolute; top: -6px; width: 3px; height: 15px; border-radius: 2px; background: var(--ot-text); box-shadow: 0 0 0 3px var(--ot-positive-soft); transform: translateX(-50%); }
 
-.accuracyGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
-.accuracyGrid > div { padding: 12px 9px; background: var(--ot-surface-raised); border: 1px solid var(--ot-border-soft); border-radius: 10px; min-width: 0; }
-.accuracyGrid span { display: block; color: var(--ot-text-muted); font-size: var(--ot-type-meta); line-height: 1.3; }
-.accuracyGrid strong { display: block; color: var(--ot-text); margin-top: 7px; font-size: 17px; }
 .accuracyNote { margin: 13px 0 0; color: var(--ot-text-muted); font-size: var(--ot-type-help); line-height: var(--ot-line-help); }
 
 .buybackHistory { min-width: 0; }
@@ -95,11 +91,9 @@
 .buybackTable .tableMid { color: var(--ot-warning); font-weight: 700; }
 .buybackTable .tableBad { color: var(--ot-negative); font-weight: 700; }
 .buybackEmpty { border: 1px dashed var(--ot-border-strong); border-radius: 10px; padding: 30px; color: var(--ot-text-muted); text-align: center; margin-top: 16px; }
-.buybackMethodNote { color: var(--ot-text-muted); font-size: var(--ot-type-help); margin-top: 11px; line-height: var(--ot-line-help); }
 
 @media (max-width: 1250px) {
   .buybackKpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .accuracyGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 900px) {
@@ -120,7 +114,6 @@
   .simplifiedBuybackHero .buybackHeroCopy h2 { font-size: 24px; }
   .buybackProgressLabels { flex-direction: column; gap: 4px; }
   .compactRows { grid-template-columns: 1fr; }
-  .accuracyGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .buybackRows > div { gap: 12px; }
 }
 
@@ -237,19 +230,10 @@
   .buybackProgressChart .buybackMinorTick { display:none; }
 }
 
-.buybackBacktestChart { min-width:0; container-type:inline-size; max-width:100%; }
-.buybackBacktestChart svg { width:100%; display:block; margin-top:12px; max-height:310px; }
-.buybackBacktestChart svg text { font-size:14px; fill:var(--ot-text-secondary); }
-.buybackActualBar { fill:var(--ot-positive); }
-.buybackModelBar { fill:var(--ot-accent-strong); }
 .buybackProgramTable { min-width:1050px; }
 .buybackHistoryLinks { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
 .buybackHistoryLinks a { color:var(--ot-accent-strong); }
 .buybackProgramTable td:nth-child(3) { max-width:200px; white-space:normal; }
-@container (max-width:440px) {
-  .buybackBacktestChart svg text { font-size:19px; }
-  .buybackBacktestChart .buybackMinorTick { display:none; }
-}
 
 /* Program history must remain within the grid, including the no-active-program view.
    Keep the wide table scrollable inside its own wrapper and allow long Norwegian
@@ -270,10 +254,3 @@
 .buybackForecastArchive .buybackTable td:nth-child(3) { overflow-wrap:anywhere; }
 .buybackForecastArchive .buybackHeroFacts { grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); }
 
-.buybackValidationBars { display:grid; gap:8px; margin:16px 0; }
-.buybackValidationBars > div { display:grid; grid-template-columns:44px minmax(0,1fr) minmax(65px,auto); gap:8px; align-items:center; font-size:var(--ot-type-meta); }
-.buybackValidationTrack { height:10px; background:var(--ot-surface-raised); border-radius:5px; }
-.buybackValidationTrack i { display:block; height:100%; background:var(--ot-accent-strong); border-radius:5px; }
-.buybackHistoricalValidation .buybackHeroFacts { grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); }
-.buybackHistoricalValidation h4 { margin:16px 0 0; }
-.buybackHistoricalValidation details { margin-top:14px; }

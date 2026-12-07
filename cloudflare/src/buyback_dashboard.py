@@ -69,102 +69,6 @@ def _completion(
     }
 
 
-def _enrich_history(
-    history: list[dict[str, Any]], volumes: dict[str, int]
-) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for item in history:
-        start = date.fromisoformat(str(item["period_start"]))
-        end = date.fromisoformat(str(item["period_end"]))
-        current = start
-        market_volume = 0
-        while current <= end:
-            market_volume += volumes.get(current.isoformat(), 0)
-            current += timedelta(days=1)
-        actual = int(item.get("actual_shares") or 0)
-        predicted = float(item.get("walk_forward_prediction_shares") or 0)
-        capacity = float(item.get("week_start_capacity_estimate_shares") or 0)
-        result.append(
-            {
-                **item,
-                "market_volume_shares": market_volume or None,
-                "actual_volume_share_pct": (
-                    round(actual / market_volume * 100, 2) if market_volume else None
-                ),
-                "safe_harbour_utilization_pct": (
-                    round(actual / capacity * 100, 1) if capacity else None
-                ),
-                "forecast_error_shares": round(predicted - actual),
-                "forecast_error_pct": (
-                    round((predicted / actual - 1) * 100, 1) if actual else None
-                ),
-            }
-        )
-    return result
-
-
-async def _latest_week_metrics(repository, latest) -> dict[str, int | float | None]:
-    empty = {
-        "market_volume_shares": None,
-        "volume_share_pct": None,
-        "safe_harbour_capacity_shares": None,
-        "safe_harbour_utilization_pct": None,
-    }
-    if latest is None or not latest.get("period_start") or not latest.get("trade_date"):
-        return empty
-
-    start = str(latest["period_start"])
-    end = str(latest["trade_date"])
-    period_activity = await repository.all(
-        """
-        SELECT ma.trading_date, ma.volume_shares
-        FROM market_activity ma
-        JOIN instruments i ON i.id=ma.instrument_id
-        WHERE i.symbol='OTEC' AND ma.trading_date BETWEEN ? AND ? AND ma.volume_shares > 0
-        ORDER BY ma.trading_date
-        """,
-        (start, end),
-    )
-    market_volume = sum(int(row["volume_shares"]) for row in period_activity)
-    actual = int(latest.get("shares") or 0)
-    result = {
-        **empty,
-        "market_volume_shares": market_volume or None,
-        "volume_share_pct": (
-            round(actual / market_volume * 100, 2) if market_volume else None
-        ),
-    }
-
-    lookback = await repository.all(
-        """
-        SELECT ma.volume_shares
-        FROM market_activity ma
-        JOIN instruments i ON i.id=ma.instrument_id
-        WHERE i.symbol='OTEC' AND ma.trading_date < ? AND ma.volume_shares > 0
-        ORDER BY ma.trading_date DESC, ma.id DESC
-        LIMIT ?
-        """,
-        (start, LOOKBACK_DAYS),
-    )
-    if len(lookback) < LOOKBACK_DAYS or not period_activity:
-        return result
-
-    adv20 = sum(int(row["volume_shares"]) for row in lookback) / LOOKBACK_DAYS
-    max_shares = int(latest.get("max_shares") or 0)
-    cumulative = int(latest.get("cumulative_program_shares") or 0)
-    previous_cumulative = max(0, cumulative - actual)
-    raw_capacity = float(SAFE_HARBOUR_SHARE) * adv20 * len(period_activity)
-    capacity = (
-        min(raw_capacity, float(max(0, max_shares - previous_cumulative)))
-        if max_shares
-        else raw_capacity
-    )
-    if capacity <= 0:
-        return result
-    result["safe_harbour_capacity_shares"] = round(capacity)
-    result["safe_harbour_utilization_pct"] = round(actual / capacity * 100, 1)
-    return result
-
 
 def _normalize_latest_numeric_fields(payload: dict[str, Any] | None) -> None:
     """Keep SQLite/D1 JSON stable despite sub-cent binary-float representation noise."""
@@ -326,23 +230,7 @@ async def buyback_dashboard(
             (FULL_CALCULATION_VERSION, latest["start_date"]),
         )
 
-    raw_history = list(forecast.get("recent_program_weeks") or [])
-    volumes: dict[str, int] = {}
-    if raw_history:
-        start = min(str(item["period_start"]) for item in raw_history)
-        end = max(str(item["period_end"]) for item in raw_history)
-        rows = await repository.all(
-            """
-            SELECT ma.trading_date, ma.volume_shares
-            FROM market_activity ma
-            JOIN instruments i ON i.id=ma.instrument_id
-            WHERE i.symbol='OTEC' AND ma.trading_date BETWEEN ? AND ? AND ma.volume_shares > 0
-            ORDER BY ma.trading_date
-            """,
-            (start, end),
-        )
-        volumes = {str(row["trading_date"]): int(row["volume_shares"]) for row in rows}
-    history = _enrich_history(raw_history, volumes)
+    history = list(forecast.get("recent_program_weeks") or [])
     latest_metrics = await _latest_week_metrics(repository, latest)
     program_progress = await repository.all(
         """SELECT b.trade_date AS date, b.cumulative_program_shares AS shares
@@ -404,12 +292,6 @@ async def buyback_dashboard(
         "shares": shares,
         "nav_effect": _nav_effect(nav_snapshot, latest, shares),
         "forecast": forecast,
-        "backtest": {
-            "metrics": forecast.get("active_program_backtest") or {"weeks": 0},
-            "legacy_metrics": forecast.get("legacy_program_backtest") or {"weeks": 0},
-            "kind": forecast.get("backtest_kind"),
-            "weeks": history,
-        },
         "completion": _completion(
             forecast,
             history,
@@ -418,14 +300,6 @@ async def buyback_dashboard(
             latest_period_end=(
                 str(latest_payload.get("trade_date")) if latest_payload else None
             ),
-        ),
-        "methodology_note": (
-            "Volumandel viser Otellos faktiske kjøp som andel av faktisk OTEC-volum i hele uken. "
-            "Dette er et investorforholdstall, ikke selve Safe Harbour-testen. 25 %-grensen vurderes "
-            "per kjøpsdag mot gjennomsnittlig dagsvolum i de 20 foregående handelsdagene. "
-            "Kapasiteten fra råvolum er et ukeanslag. Prognosen demper ekstreme volumdager "
-            "og legger størst vekt på de nyeste kjøpsukene. Dempingen er en modellforutsetning, "
-            "ikke et dokumentert fradrag for blokkhandler eller en juridisk volumgrense."
         ),
     }
 

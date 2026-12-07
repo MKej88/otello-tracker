@@ -7,7 +7,7 @@ import { usePollingResource } from "./usePollingResource";
 import type { MarketQuotePayload } from "./marketQuoteModel";
 import { simulateBuyback, priceGate, verifiedProgress, completionTempos, type BuybackProgressPoint } from "./buybackAnalysisModel";
 import { BuybackProgressChart } from "./BuybackProgressChart";
-import { BuybackBacktestChart, BuybackProgramHistory, type ProgramHistoryPayload } from "./BuybackHistoryCards";
+import { BuybackProgramHistory, type ProgramHistoryPayload } from "./BuybackHistoryCards";
 import { BuybackForecastArchive } from "./BuybackForecastArchive";
 import "./buyback-page.css";
 
@@ -89,19 +89,6 @@ type Forecast = {
   };
 };
 
-type BacktestWeek = {
-  period_start: string;
-  period_end: string;
-  actual_shares: number;
-  walk_forward_prediction_shares: number;
-  legacy_prediction_shares?: number;
-  market_volume_shares?: number | null;
-  actual_volume_share_pct?: number | null;
-  safe_harbour_utilization_pct?: number | null;
-  forecast_error_shares?: number | null;
-  forecast_error_pct?: number | null;
-};
-
 type Dashboard = {
   ready: boolean;
   status?: string;
@@ -111,17 +98,6 @@ type Dashboard = {
   program_progress?: BuybackProgressPoint[];
   shares?: Shares | null;
   forecast?: Forecast;
-  backtest?: {
-    legacy_metrics?: { wmape_pct?: number | null };
-    metrics?: {
-      weeks?: number;
-      median_ape_pct?: number | null;
-      wmape_pct?: number | null;
-      within_10_pct?: number | null;
-      within_20_pct?: number | null;
-    };
-    weeks?: BacktestWeek[];
-  };
   completion?: {
     pace_shares_per_week?: number | null;
     basis?: string;
@@ -131,7 +107,6 @@ type Dashboard = {
     extends_beyond_program_end?: boolean;
     price_cap_blocked?: boolean;
   };
-  methodology_note?: string;
   nav_effect?: {
     per_share_nok?: number | null;
     pct?: number | null;
@@ -290,8 +265,6 @@ export default function BuybackPage() {
   const estimate = forecast?.estimate;
   const volume = forecast?.volume_model;
   const price = forecast?.price_model;
-  const metrics = data?.backtest?.metrics;
-  const weeks = useMemo(() => [...(data?.backtest?.weeks ?? [])].reverse(), [data]);
   const progress = finiteNumber(program?.progress_pct);
   const currentCap = finiteNumber(program?.max_price_nok);
   const quote = quotes?.symbols?.OTEC;
@@ -402,7 +375,7 @@ export default function BuybackPage() {
           <div className="cardHeader"><div><span className="label">Fremdrift</span><h2>Akkumulerte tilbakekjøp</h2></div></div>
           <BuybackProgressChart points={actualPoints} maximum={maximum} tempos={tempos} deadline={program?.end_date}/>
           <div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:"Ikke beregnbart"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
-          <p className="accuracyNote">Faktisk serie bruker rapporterte akkumulerte aksjer fra samme program, ikke backtest. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
+          <p className="accuracyNote">Faktisk serie bruker rapporterte akkumulerte aksjer fra samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
           {!canProject&&<p className="accuracyNote">Ingen fremskrivning: krever tilgjengelig kurs under/ved gjeldende pristak, fersk prognose og avstemt kjøpshistorikk.</p>}
         </article>
         <article className="card cardStandard buybackDetail">
@@ -521,70 +494,6 @@ export default function BuybackPage() {
       </section>
 
       <BuybackForecastArchive/>
-      <section className="card cardStandard buybackDetail accuracyCard buybackAccuracyFullWidth">
-        <div className="cardHeader"><div><h3>Hvor godt treffer prognosen?</h3></div></div>
-        <div className="accuracyGrid">
-          <div><span>Uker testet</span><strong className="numeric">{metrics?.weeks ?? 0}</strong></div>
-          <div><span>Medianfeil</span><strong className="numeric">{value(metrics?.median_ape_pct, 1)} %</strong></div>
-          <div><span>Vektet feil</span><strong className="numeric">{value(metrics?.wmape_pct, 1)} %</strong></div>
-          <div><span>Innen ±10 %</span><strong className="numeric">{value(metrics?.within_10_pct, 0)} %</strong></div>
-          <div><span>Innen ±20 %</span><strong className="numeric">{value(metrics?.within_20_pct, 0)} %</strong></div>
-        </div>
-        <BuybackBacktestChart weeks={weeks}/>
-        <p className="accuracyNote">
-          Historisk modelltest beregnet på nytt med dagens datagrunnlag. Hver uke bruker tidligere volum og kjøpsuker,
-          samt planlagte børsdager. Tallene er ikke arkiverte, opprinnelige prognoser.
-          {data.backtest?.legacy_metrics?.wmape_pct != null && ` Tidligere modell på samme grunnlag: ${value(data.backtest.legacy_metrics.wmape_pct, 1)} % vektet feil.`}
-        </p>
-      </section>
-
-      <section className="card cardStandard buybackHistory">
-        <div className="cardHeader">
-          <div><span className="label">Historisk modelltest mot faktisk</span><h3>Siste modellerte uker</h3></div>
-          <span className="pill muted numeric">{weeks.length} UKER</span>
-        </div>
-        {weeks.length ? (
-          <>
-            <p className="buybackTableHint">Sveip sidelengs for å se alle tilbakekjøpstallene.</p>
-            <div className="buybackTableWrap">
-            <table className="buybackTable">
-              <thead>
-                <tr>
-                  <th>Uke</th>
-                  <th>Faktisk</th>
-                  <th>Prognose</th>
-                  <th>Tidligere modell</th>
-                  <th>Avvik</th>
-                  <th>Volumandel</th>
-                  <th>Safe Harbour-utnyttelse</th>
-                </tr>
-              </thead>
-              <tbody>
-                {weeks.map((week) => {
-                  const error = week.forecast_error_pct;
-                  return (
-                    <tr key={week.period_end}>
-                      <td className="numeric">{dateLabel(week.period_start)}–{dateLabel(week.period_end)}</td>
-                      <td className="numeric">{count(week.actual_shares)}</td>
-                      <td className="numeric">{count(Math.round(week.walk_forward_prediction_shares))}</td>
-                      <td className="numeric">{count(week.legacy_prediction_shares == null ? null : Math.round(week.legacy_prediction_shares))}</td>
-                      <td className={`numeric ${error == null ? "" : Math.abs(error) <= 10 ? "tableGood" : Math.abs(error) <= 20 ? "tableMid" : "tableBad"}`}>
-                        {error == null ? "–" : `${error > 0 ? "+" : ""}${value(error, 1)} %`}
-                      </td>
-                      <td className="numeric">{value(week.actual_volume_share_pct, 1)} %</td>
-                      <td className="numeric">{value(week.safe_harbour_utilization_pct, 1)} %</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </div>
-          </>
-        ) : (
-          <div className="buybackEmpty">Ikke nok historikk til å vise walk-forward-test ennå.</div>
-        )}
-        <div className="buybackMethodNote">{data.methodology_note}</div>
-      </section>
       <BuybackProgramHistory data={programHistory} failed={programHistoryFailed}/>
     </div>
   );

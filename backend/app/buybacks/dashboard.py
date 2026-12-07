@@ -69,56 +69,6 @@ def _completion(
     }
 
 
-def _market_volumes(connection, history: list[dict[str, Any]]) -> dict[str, int]:
-    if not history:
-        return {}
-    start = min(str(item["period_start"]) for item in history)
-    end = max(str(item["period_end"]) for item in history)
-    rows = connection.execute(
-        """
-        SELECT ma.trading_date, ma.volume_shares
-        FROM market_activity ma
-        JOIN instruments i ON i.id=ma.instrument_id
-        WHERE i.symbol='OTEC' AND ma.trading_date BETWEEN ? AND ? AND ma.volume_shares > 0
-        ORDER BY ma.trading_date
-        """,
-        (start, end),
-    ).fetchall()
-    return {str(row["trading_date"]): int(row["volume_shares"]) for row in rows}
-
-
-def _enrich_history(
-    history: list[dict[str, Any]], volumes: dict[str, int]
-) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for item in history:
-        start = date.fromisoformat(str(item["period_start"]))
-        end = date.fromisoformat(str(item["period_end"]))
-        current = start
-        market_volume = 0
-        while current <= end:
-            market_volume += volumes.get(current.isoformat(), 0)
-            current += timedelta(days=1)
-        actual = int(item.get("actual_shares") or 0)
-        predicted = float(item.get("walk_forward_prediction_shares") or 0)
-        capacity = float(item.get("week_start_capacity_estimate_shares") or 0)
-        result.append(
-            {
-                **item,
-                "market_volume_shares": market_volume or None,
-                "actual_volume_share_pct": (
-                    round(actual / market_volume * 100, 2) if market_volume else None
-                ),
-                "safe_harbour_utilization_pct": (
-                    round(actual / capacity * 100, 1) if capacity else None
-                ),
-                "forecast_error_shares": round(predicted - actual),
-                "forecast_error_pct": (
-                    round((predicted / actual - 1) * 100, 1) if actual else None
-                ),
-            }
-        )
-    return result
 
 
 def _latest_week_metrics(connection, latest) -> dict[str, int | float | None]:
@@ -337,11 +287,7 @@ def buyback_dashboard(
                 (FULL_CALCULATION_VERSION, latest["start_date"]),
             ).fetchone()
 
-        raw_history = list(forecast.get("recent_program_weeks") or [])
-        history = _enrich_history(
-            raw_history,
-            _market_volumes(connection, raw_history),
-        )
+        history = list(forecast.get("recent_program_weeks") or [])
         latest_metrics = _latest_week_metrics(connection, latest)
         program_progress = [dict(row) for row in connection.execute(
             """SELECT b.trade_date AS date, b.cumulative_program_shares AS shares
@@ -403,12 +349,6 @@ def buyback_dashboard(
         "shares": shares,
         "nav_effect": _nav_effect(nav_snapshot, latest, shares),
         "forecast": forecast,
-        "backtest": {
-            "metrics": forecast.get("active_program_backtest") or {"weeks": 0},
-            "legacy_metrics": forecast.get("legacy_program_backtest") or {"weeks": 0},
-            "kind": forecast.get("backtest_kind"),
-            "weeks": history,
-        },
         "completion": _completion(
             forecast,
             history,
@@ -417,14 +357,6 @@ def buyback_dashboard(
             latest_period_end=(
                 str(latest_payload.get("trade_date")) if latest_payload else None
             ),
-        ),
-        "methodology_note": (
-            "Volumandel viser Otellos faktiske kjøp som andel av faktisk OTEC-volum i hele uken. "
-            "Dette er et investorforholdstall, ikke selve Safe Harbour-testen. 25 %-grensen vurderes "
-            "per kjøpsdag mot gjennomsnittlig dagsvolum i de 20 foregående handelsdagene. "
-            "Kapasiteten fra råvolum er et ukeanslag. Prognosen demper ekstreme volumdager "
-            "og legger størst vekt på de nyeste kjøpsukene. Dempingen er en modellforutsetning, "
-            "ikke et dokumentert fradrag for blokkhandler eller en juridisk volumgrense."
         ),
     }
 
