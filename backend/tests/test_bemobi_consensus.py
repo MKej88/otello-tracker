@@ -31,6 +31,11 @@ def test_bemobi_consensus_builds_targets_broker_multiples_and_beat_miss(tmp_path
     result = consensus_module.bemobi_consensus(database)
 
     assert result["ready"] is True
+    models = {model["broker"]: model for model in result["reviewed_broker_models"]}
+    assert models["BTG Pactual"]["years"][0]["revenue_mbrl"] == 814
+    assert models["Safra"]["years"][1]["adjusted_revenue_mbrl"] == 1079
+    assert "fcf_mbrl" not in models["Safra"]["years"][1]
+    assert models["Safra"]["years"][1]["cash_conversion_floor_pct"] == 80
     assert result["as_of_date"] == "2026-08-18"
 
     coverage = result["coverage"]

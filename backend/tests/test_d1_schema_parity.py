@@ -72,6 +72,7 @@ def _connect_d1_shape() -> sqlite3.Connection:
     connection.executescript(D1_BUYBACK_CAP_HISTORY.read_text(encoding="utf-8"))
     connection.executescript(D1_BEMOBI_TRANSLATION_ATTEMPTS.read_text(encoding="utf-8"))
     connection.executescript((ROOT / "cloudflare/migrations/0046_buyback_forecast_archive.sql").read_text(encoding="utf-8"))
+    connection.executescript((ROOT / "cloudflare/migrations/0047_bemobi_reviewed_broker_models.sql").read_text(encoding="utf-8"))
     return connection
 
 

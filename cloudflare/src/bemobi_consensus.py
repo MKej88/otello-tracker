@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 from bemobi_consensus_history import build_consensus_history
@@ -120,6 +121,7 @@ async def bemobi_consensus(
         next_quarter_fact,
         reference_model_fact,
         result_facts,
+        reviewed_rows,
         actual_rows,
     ) = await asyncio.gather(
         load_bemobi_facts(repository, "ANALYST"),
@@ -128,6 +130,7 @@ async def bemobi_consensus(
         latest_bemobi_fact(repository, "NEXT_QUARTER"),
         latest_bemobi_fact(repository, "REFERENCE_MODEL"),
         load_bemobi_facts(repository, "RESULT"),
+        repository.all("SELECT broker, published_date, source_url, payload_json FROM bemobi_reviewed_broker_models ORDER BY published_date DESC, broker"),
         repository.all(
             "SELECT period, period_end, published_date, source_name, source_url, source_page, "
             "source_evidence, metrics_json, notes FROM bemobi_quarter_actuals ORDER BY period_end"
@@ -166,6 +169,10 @@ async def bemobi_consensus(
             "brl_nok_date": market.get("brl_nok_date"),
         },
         "coverage": coverage,
+        "reviewed_broker_models": [
+            {**json.loads(row["payload_json"]), "broker": row["broker"], "published_date": row["published_date"], "source_url": row["source_url"]}
+            for row in reviewed_rows
+        ],
         "analysts": analysts,
         "broker_estimates": {
             "source": broker_source.get("_source_name"),
