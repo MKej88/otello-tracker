@@ -45,3 +45,30 @@ def test_missing_amounts_and_empty_data_never_present_zero_totals():
 
 def test_reference_worker_parity():
     assert (ROOT / "backend/app/bemobi/capital_allocation.py").read_text() == (ROOT / "cloudflare/src/bemobi_capital_allocation.py").read_text()
+
+
+def test_reported_buybacks_aligned_to_quarter_end():
+    def q(period, end, ytd, quarter):
+        return {"period": period, "reported_share_buybacks_as_of_date": end,
+                "reported_share_buybacks_ytd_mbrl": ytd, "reported_share_buybacks_mbrl": quarter,
+                "reported_share_buybacks_quality": "CVM_OFFICIAL_DFC_CON",
+                "reported_share_buybacks_source_url": "https://dados.cvm.gov.br/archive"}
+    rows = [row("may", "JCP", "2026-05-27", "16000000"),
+            row("aug", "JCP", "2026-08-28", "16000000"),
+            row("nov", "JCP", "2026-11-30", "16000000"),
+            row("dec", "DIVIDEND", "2025-12-22", "10000000")]
+    quarters = [q("3Q25", "2025-09-30", 22.579, 0),
+                q("4Q25", "2025-12-31", 30, 7.421),
+                q("2Q26", "2026-06-30", 44.259, 44.259),
+                q("3Q26", "2026-09-30", 44.259, 0)]
+    result = capital_allocation(rows, "2026-12-07", 20, 100, quarters)
+    assert result["ytd"]["gross_mbrl"] == 48
+    b = result["buybacks"]
+    assert b["as_of_date"] == "2026-09-30"
+    assert b["gross_mbrl"] == 44.259
+    assert b["ytd_total_mbrl"] == 76.259
+    assert abs(b["ttm_gross_mbrl"] - 51.68) < 1e-9
+    assert b["ttm_distributions_mbrl"] == 42
+    assert b["quarters"][0]["gross_mbrl"] == 0
+    missing = capital_allocation(rows, "2026-12-07", 20, 100, quarters[1:])
+    assert missing["buybacks"]["ttm_total_mbrl"] is None

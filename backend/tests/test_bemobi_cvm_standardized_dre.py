@@ -133,10 +133,15 @@ def test_year_refresh_keeps_dre_when_another_statement_is_missing() -> None:
 
     assert quarters["2Q26"]["reported_revenue_mbrl"] == 135.0
     assert quarters["2Q26"]["reported_ebit_mbrl"] == 35.0
+    # Buybacks are deliberately isolated from the other cash-flow metrics.
+    # Missing DFC must leave both cash-flow branches unknown, without losing DRE.
     assert {error["archive"] for error in errors} == {
         "FINANCIALS 2026 BALANCE",
         "FINANCIALS 2026 DFC",
+        "FINANCIALS 2026 BUYBACKS",
     }
+    assert "reported_share_buybacks_mbrl" not in quarters["2Q26"]
+    assert "reported_share_buybacks_ytd_mbrl" not in quarters["2Q26"]
 
 
 def test_standardized_cvm_dre_uses_dfp_to_derive_q4() -> None:
