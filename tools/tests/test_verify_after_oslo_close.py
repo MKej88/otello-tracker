@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 from datetime import datetime
 from pathlib import Path
 
@@ -9,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "cloudflare" / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from verify_after_oslo_close import evaluate, should_verify  # noqa: E402
+from verify_after_oslo_close import evaluate, fetch_json, should_verify  # noqa: E402
 from diagnose_oslo_close_fx import latest_close, safe_attempt, safe_post_close, schedule_summary
 
 
@@ -26,6 +28,44 @@ class LiveProbeTests(unittest.TestCase):
         for iso in ("2026-11-18T15:15:00Z", "2026-07-08T14:15:00Z",
                     "2026-11-21T16:15:00Z", "2026-12-25T16:15:00Z"):
             self.assertFalse(should_verify(dt(iso)), iso)
+
+    def test_delayed_run_after_midnight_checks_recent_close(self):
+        self.assertTrue(should_verify(dt("2026-12-09T01:18:00Z")))
+        self.assertTrue(should_verify(dt("2026-12-05T01:00:00Z")))
+        self.assertFalse(should_verify(dt("2026-12-09T05:00:00Z")))
+        self.assertFalse(should_verify(dt("2026-12-07T08:00:00Z")))
+
+    @patch("verify_after_oslo_close.time.sleep")
+    @patch("verify_after_oslo_close.urlopen")
+    def test_retry_transient_http_failure(self, opener, sleep):
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__enter__.return_value.read.return_value = b'{"ready": true}'
+        opener.side_effect = [
+            HTTPError("https://example.test", 503, "unavailable", {}, None),
+            HTTPError("https://example.test", 429, "limited", {}, None),
+            response,
+        ]
+        self.assertEqual(fetch_json("https://example.test"), {"ready": True})
+        self.assertEqual(opener.call_count, 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 5])
+
+    @patch("verify_after_oslo_close.time.sleep")
+    @patch("verify_after_oslo_close.urlopen")
+    def test_permanent_http_and_invalid_json_fail_closed(self, opener, sleep):
+        opener.side_effect = HTTPError("https://example.test", 403, "forbidden", {}, None)
+        with self.assertRaises(HTTPError):
+            fetch_json("https://example.test")
+        self.assertEqual(opener.call_count, 1)
+        sleep.assert_not_called()
+        opener.reset_mock()
+        opener.side_effect = None
+        opener.return_value.__enter__.return_value.status = 200
+        opener.return_value.__enter__.return_value.read.return_value = b'not json'
+        with self.assertRaises(ValueError):
+            fetch_json("https://example.test")
+        self.assertEqual(opener.call_count, 1)
+        sleep.assert_not_called()
 
     def test_latest_completed_session_on_weekend_and_before_close(self):
         expected = dt("2026-12-04T15:25:00Z")
