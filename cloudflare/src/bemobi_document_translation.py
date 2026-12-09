@@ -1518,10 +1518,13 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             if probe is None:
                 from bemobi_translation_recovery import (
                     SELECT_SQL, READY_SELECT_SQL, UNICODE_292_SELECT, unicode_292_retry_open,
+                    NUMERIC_1207_SELECT, numeric_1207_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
                     candidates = await repository.all(UNICODE_292_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and numeric_1207_retry_open():
+                    candidates = await repository.all(NUMERIC_1207_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:

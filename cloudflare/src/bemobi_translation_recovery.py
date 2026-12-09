@@ -243,11 +243,93 @@ async def requeue_unicode_292(repository, bucket, provider, *, now=None):
     return None
 
 
+
+# One final bounded attempt after #1207, only for the exact three diagnosed
+# failures (09.12 production diagnosis, 47689809785 / 148098975291).
+NUMERIC_1207_GUARD = """
+sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND (
+   (sd.id=1475 AND substr(sd.published_at,1,10)='2026-08-27'
+    AND sd.translation_processed_at='2026-12-06T13:03:18.139Z'
+    AND instr(sd.translation_error,'value_validation:NumericOccurrenceError:')=1)
+   OR (sd.id=7537 AND substr(sd.published_at,1,10)='2026-11-13'
+    AND sd.translation_processed_at='2026-12-06T10:04:26.468Z'
+    AND instr(sd.translation_error,'value_validation:NumericOccurrenceError:')=1)
+   OR (sd.id=7536 AND substr(sd.published_at,1,10)='2026-11-12'
+    AND sd.translation_processed_at='2026-12-07T05:33:10.896Z'
+    AND instr(sd.translation_error,'verdikontroll feilet (8 mangler)')>0)
+ )
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_extract(sd.metadata_json,'$.translation_numeric_retry_1207') IS NULL
+ ELSE 0 END
+"""
+NUMERIC_1207_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code
+FROM source_documents sd WHERE """ + NUMERIC_1207_GUARD + " AND " + BUSY + """
+ORDER BY CASE sd.id WHEN 7536 THEN 0 WHEN 7537 THEN 1 ELSE 2 END LIMIT 3
+"""
+NUMERIC_1207_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_numeric_retry_1207',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + NUMERIC_1207_GUARD + " AND " + BUSY + """
+ AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+def numeric_1207_retry_open(now=None):
+    from datetime import datetime, timezone
+    return (now or datetime.now(timezone.utc)) < datetime(2026, 12, 23, tzinfo=timezone.utc)
+
+
+async def requeue_numeric_1207(repository, bucket, provider, *, now=None):
+    """Verify the current official original and requeue at most one exact row."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not numeric_1207_retry_open(now)):
+        return None
+    rows = await repository.all(NUMERIC_1207_SELECT, ())
+    for row in rows[:3]:
+        try:
+            digest = await verified_source(repository, bucket, row)
+        except Exception:
+            continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            continue
+        try:
+            result = await repository.run(NUMERIC_1207_UPDATE, (
+                digest, row["id"], row["url"], row["external_id"], row["published_at"],
+                row["translation_error"], row["metadata_json"], row["content_sha256"],
+                row["translated_pdf_key"],
+            ))
+        except Exception as exc:
+            return {"status": "unavailable", "stage": "update",
+                    "error_kind": recovery_error_kind(exc)}
+        if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+            return {"status": "requeued", "document_id": row["id"], "kind": "numeric_retry_1207"}
+    return None
+
+
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
     try:
         targeted = await requeue_unicode_292(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_numeric_1207(repository, bucket, provider)
         if targeted is not None:
             return targeted
         candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
