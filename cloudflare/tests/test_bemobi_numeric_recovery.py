@@ -167,3 +167,49 @@ def test_model_cannot_add_non_decimal_unicode_digits():
             return json.dumps({key: "Inntekt²" for key in json.loads(payload)})
 
     assert recover(Provider(), "Receita 100", {}) is None
+
+
+def test_dense_fragment_capacity_preserves_all_values():
+    from bemobi_numeric_recovery import MAX_UNIQUE_FRAGMENTS
+
+    # Distinct alphabetic labels, no generated digits in the fragments.
+    text = "\n".join(chr(65+i//26) + chr(65+i%26) + " 100" for i in range(300))
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            return payload
+
+    trace = {}
+    assert 256 < 300 <= MAX_UNIQUE_FRAGMENTS
+    assert recover(Provider(), text, trace) == text
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+def test_single_field_strict_json_retry():
+    class Provider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if self.calls == 1:
+                return "{}"
+            if self.calls == 2:
+                return '"Inntekt"'
+            return json.dumps({key: "Inntekt" for key in json.loads(payload)})
+
+    provider = Provider()
+    trace = {}
+    assert recover(provider, "Receita 100", trace) == "Inntekt 100"
+    assert provider.calls == trace["numeric_recovery_calls"] == 3
+
+
+def test_single_field_json_retry_still_rejects_invalid_content():
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return '"Inntekt"'
+            return json.dumps({key: "Inntekt 999" for key in json.loads(payload)})
+
+    trace = {}
+    assert recover(Provider(), "Receita 100", trace) is None
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
