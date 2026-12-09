@@ -549,12 +549,57 @@ export default function NavPageV2() {
       : `Siste rapporterte aksjeantall · per ${dateLabel(shareBasis.effective_from)}`
     : null;
 
+  const headlineCap = buyback?.program?.max_price_nok;
+  const comparisonPoints = [
+    { key: "price", label: "Aksjekurs", amount: valuation.price },
+    { key: "median", label: "Kurs ved medianrabatt", amount: valuation.medianPrice },
+    { key: "cap", label: "Tilbakekjøpsgrense", amount: headlineCap },
+    { key: "nav", label: "Estimert NAV", amount: displayedNavPerShare },
+  ].filter((point): point is { key: string; label: string; amount: number } =>
+    typeof point.amount === "number" && Number.isFinite(point.amount) && point.amount > 0);
+  const comparisonValues = comparisonPoints.map(point => point.amount);
+  const comparisonMin = Math.min(...comparisonValues);
+  const comparisonMax = Math.max(...comparisonValues);
+  const comparisonSpan = comparisonMax - comparisonMin;
+  const hasComparison = valuation.price != null && displayedNavPerShare != null
+    && Number.isFinite(comparisonSpan) && comparisonSpan > 0;
+
   return (
     <div className="investorPage navV2">
-      <section className="estimatedHero card">
-        <div>
-          <span className="label">ESTIMERT NAV</span>
-          <h2 className="numeric">{displayedNavPerShare != null ? `${value(displayedNavPerShare)} kr per aksje` : <LoadingPlaceholder variant="number" label="Laster estimert NAV per aksje" />}</h2>
+      <section className="estimatedHero navHeadline card">
+        <div className="navHeadlinePrimary">
+          <div>
+            <span className="label">ESTIMERT NAV PER AKSJE</span>
+          <h2 className="numeric">{displayedNavPerShare != null ? `${value(displayedNavPerShare)} kr` : <LoadingPlaceholder variant="number" label="Laster estimert NAV per aksje" />}</h2>
+          </div>
+          <div className="navHeadlineUpside"><span className="label">Opp-/nedside til full NAV</span><strong className={`numeric ${valuation.upside != null && valuation.upside < 0 ? "negative" : valuation.upside != null && valuation.upside > 0 ? "positive" : ""}`}>{valuation.upside == null ? "–" : `${signed(valuation.upside, 1)} %`}</strong></div>
+        </div>
+        {hasComparison && (
+          <div className="navHeadlineComparison">
+            <div className="navHeadlineTrack" role="img" aria-label={comparisonPoints.map(point => `${point.label}: ${value(point.amount)} kr`).join("; ")}>
+              {comparisonPoints.map(point => (
+                <span key={point.key} className={`navHeadlineMarker ${point.key}`}
+                  title={`${point.label}: ${value(point.amount)} kr`}
+                  style={{ left: `${4 + 92 * (point.amount - comparisonMin) / comparisonSpan}%` }} />
+              ))}
+            </div>
+            <div className="navHeadlineLegend" aria-hidden="true">
+              {comparisonPoints.map(point => (
+                <span key={point.key}><i className={`navHeadlineKey ${point.key}`} />{point.label}</span>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="navHeadlineMetrics">
+          <div><span>Aksjekurs i NAV-grunnlaget</span><strong className="numeric">{valuation.price == null ? "–" : `${value(valuation.price)} kr`}</strong></div>
+          <div><span>Rabatt / premie</span><strong className="numeric">{displayedDiscountPct == null ? "–" : `${value(displayedDiscountPct, 1)} %`}</strong></div>
+          <div><span>1-års medianrabatt</span><strong className="numeric">{annualStats?.median_discount_pct == null ? "–" : `${value(annualStats.median_discount_pct, 1)} %`}</strong></div>
+          <div><span>Avvik fra median</span><strong className="numeric">{valuation.spread == null ? "–" : `${signed(valuation.spread, 1)} pp`}</strong></div>
+          <div><span>Kurs ved medianrabatt</span><strong className="numeric">{valuation.medianPrice == null ? "–" : `${value(valuation.medianPrice)} kr`}</strong></div>
+          <div><span>Tilbakekjøpsgrense</span><strong className="numeric">{headlineCap == null ? "Ikke tilgjengelig" : `${value(headlineCap)} kr`}</strong></div>
+        </div>
+        <div className="navHeadlineFooter">
+          <div>
           <p>
             Beregnet på {integer(displayedSharesOutstanding)} utestående aksjer.{" "}
             <span
@@ -567,17 +612,11 @@ export default function NavPageV2() {
             </span>
           </p>
           {shareBasisSummary && <small>{shareBasisSummary}</small>}
-        </div>
-        <div className="estimatedHeroSide">
-          <div><span>Aksjekurs i NAV-grunnlaget</span><strong className="numeric">{valuation.price == null ? "–" : `${value(valuation.price)} kr`}</strong></div>
-          <div><span>Rabatt / premie</span><strong className="numeric">{displayedDiscountPct == null ? "–" : `${value(displayedDiscountPct, 1)} %`}</strong></div>
-          <div><span>Opp-/nedside til full NAV</span><strong className={`numeric ${valuation.upside != null && valuation.upside < 0 ? "negative" : valuation.upside != null && valuation.upside > 0 ? "positive" : ""}`}>{valuation.upside == null ? "–" : `${signed(valuation.upside, 1)} %`}</strong></div>
-          <div><span>1-års medianrabatt</span><strong className="numeric">{annualStats?.median_discount_pct == null ? "–" : `${value(annualStats.median_discount_pct, 1)} %`}</strong></div>
-          <div><span>Avvik fra median</span><strong className="numeric">{valuation.spread == null ? "–" : `${signed(valuation.spread, 1)} pp`}</strong></div>
-          <div><span>Kurs ved medianrabatt</span><strong className="numeric">{valuation.medianPrice == null ? "–" : `${value(valuation.medianPrice)} kr`}</strong></div>
-          <div><span>Tilbakekjøpsgrense</span><strong className="numeric">{buyback?.program?.max_price_nok == null ? "–" : `${value(buyback.program.max_price_nok)} kr`}</strong></div>
+          </div>
+          <div>
           <small>{headlineLive ? `Sist beregnet ${dateTimeLabel(live?.calculated_at)}` : `Historisk reservegrunnlag per ${dateLabel(headlineDate)}`}</small>
           <small>Teoretiske verdier, ikke kursmål. Kontrolleres hvert 30. minutt.</small>
+          </div>
         </div>
       </section>
 
