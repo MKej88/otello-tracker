@@ -37,9 +37,10 @@ def test_nav_headline_keeps_buyback_cap_and_uses_observed_price_range() -> None:
     assert 'const headlineCap = buyback?.program?.max_price_nok;' in page
     assert 'headlineCap == null ? "Ikke tilgjengelig"' in page
     assert '{ key: "cap", label: "Tilbakekjøpsgrense", amount: headlineCap }' in page
-    assert 'const comparisonMin = Math.min(...comparisonValues);' in page
-    assert 'const comparisonMax = Math.max(...comparisonValues);' in page
-    assert 'Number.isFinite(comparisonSpan) && comparisonSpan > 0' in page
-    assert 'Math.min(0, ...comparisonValues)' not in page
+    assert 'const comparisonScale = navPriceScale(comparisonValues);' in page
+    assert 'comparisonScale.ticks.map' in page
+    assert 'positionOnScale(point.amount)' in page
+    assert '<strong className="numeric">{value(point.amount)} kr</strong>' in page
+    assert 'navHeadlineTick' in css
     assert 'grid-template-columns:repeat(3,minmax(0,1fr))' in css
     assert 'grid-template-columns:repeat(2,minmax(0,1fr))' in css

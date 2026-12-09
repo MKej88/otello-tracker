@@ -5,7 +5,7 @@ import { fetchPreloadedJson } from "./navigationDataPreload";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { NavCompositionChart, NavDiscountContext, NavWaterfallChart } from "./NavVisuals";
-import { navValuation, type DiscountStatistics } from "./navVisualModel";
+import { navPriceScale, navValuation, type DiscountStatistics } from "./navVisualModel";
 import "./nav-visuals.css";
 
 const REFRESH_MS = 2 * 60 * 1000;
@@ -558,11 +558,11 @@ export default function NavPageV2() {
   ].filter((point): point is { key: string; label: string; amount: number } =>
     typeof point.amount === "number" && Number.isFinite(point.amount) && point.amount > 0);
   const comparisonValues = comparisonPoints.map(point => point.amount);
-  const comparisonMin = Math.min(...comparisonValues);
-  const comparisonMax = Math.max(...comparisonValues);
-  const comparisonSpan = comparisonMax - comparisonMin;
-  const hasComparison = valuation.price != null && displayedNavPerShare != null
-    && Number.isFinite(comparisonSpan) && comparisonSpan > 0;
+  const comparisonScale = navPriceScale(comparisonValues);
+  const hasComparison = valuation.price != null && displayedNavPerShare != null;
+  const positionOnScale = (amount: number) => comparisonScale
+    ? 5 + 90 * (amount - comparisonScale.low) / (comparisonScale.high - comparisonScale.low)
+    : 50;
 
   return (
     <div className="investorPage navV2">
@@ -574,18 +574,23 @@ export default function NavPageV2() {
           </div>
           <div className="navHeadlineUpside"><span className="label">Opp-/nedside til full NAV</span><strong className={`numeric ${valuation.upside != null && valuation.upside < 0 ? "negative" : valuation.upside != null && valuation.upside > 0 ? "positive" : ""}`}>{valuation.upside == null ? "–" : `${signed(valuation.upside, 1)} %`}</strong></div>
         </div>
-        {hasComparison && (
+        {hasComparison && comparisonScale && (
           <div className="navHeadlineComparison">
-            <div className="navHeadlineTrack" role="img" aria-label={comparisonPoints.map(point => `${point.label}: ${value(point.amount)} kr`).join("; ")}>
+            <div className="navHeadlineTrack" role="img" aria-label={`Prisskala i kroner. ${comparisonPoints.map(point => `${point.label}: ${value(point.amount)} kr`).join("; ")}`}>
+              {comparisonScale.ticks.map(tick => (
+                <span key={tick} className="navHeadlineTick" style={{ left: `${positionOnScale(tick)}%` }}>
+                  <span className="numeric">{value(tick, Number.isInteger(tick) ? 0 : 2)}</span>
+                </span>
+              ))}
               {comparisonPoints.map(point => (
                 <span key={point.key} className={`navHeadlineMarker ${point.key}`}
                   title={`${point.label}: ${value(point.amount)} kr`}
-                  style={{ left: `${4 + 92 * (point.amount - comparisonMin) / comparisonSpan}%` }} />
+                  style={{ left: `${positionOnScale(point.amount)}%` }} />
               ))}
             </div>
             <div className="navHeadlineLegend" aria-hidden="true">
               {comparisonPoints.map(point => (
-                <span key={point.key}><i className={`navHeadlineKey ${point.key}`} />{point.label}</span>
+                <span key={point.key}><i className={`navHeadlineKey ${point.key}`} />{point.label} <strong className="numeric">{value(point.amount)} kr</strong></span>
               ))}
             </div>
           </div>

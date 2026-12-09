@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNavBridge, navValuation, visualDomain, waterfallDomain } from "../src/navVisualModel.ts";
+import { buildNavBridge, navPriceScale, navValuation, visualDomain, waterfallDomain } from "../src/navVisualModel.ts";
 
 test("NAV price and upside use the same snapshot, with percentage points", () => {
   const v = navValuation(25, 20, 24);
@@ -55,4 +55,22 @@ test("waterfall axis supports unchanged, negative and crossing-zero NAV", () => 
   const crossing = waterfallDomain(buildNavBridge(-1, 2, [{key:"gain",label:"Gain",amount:3}])!);
   assert.equal(crossing.baseline, 0);
   assert.ok(crossing.low < -1 && crossing.high > 2);
+});
+
+
+test("NAV price scale has meaningful positive ticks and includes all references", () => {
+  const d = navPriceScale([18.47, 18.60, 20, 23.89])!;
+  assert.ok(d.low > 0 && d.low <= 18.47);
+  assert.ok(d.high >= 23.89);
+  assert.deepEqual(d.ticks, [18, 20, 22, 24, 26]);
+  assert.ok(d.ticks.every(t => t > 0 && t >= d.low && t <= d.high));
+});
+
+test("NAV price scale handles equal prices, missing inputs and a large spread", () => {
+  const flat = navPriceScale([20, 20])!;
+  assert.ok(flat.low < 20 && flat.high > 20);
+  assert.equal(navPriceScale([NaN, 20, 0]), null);
+  const wide = navPriceScale([1, 100])!;
+  assert.ok(wide.low > 0 && wide.low <= 1 && wide.high >= 100);
+  assert.ok(wide.ticks.length <= 8);
 });
