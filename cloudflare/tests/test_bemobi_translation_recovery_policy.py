@@ -313,3 +313,58 @@ def test_unicode_292_source_gate_checks_real_value_boundaries_and_roundtrips():
              patch("bemobi_translation_recovery.stable_chunks", return_value=chunks[:-1]):
             assert await unicode_292_source_digest(None, {"url":url}) is None
     asyncio.run(scenario())
+
+
+def test_numeric_1207_retry_exact_rows_once_and_source_required():
+    from bemobi_translation_recovery import requeue_numeric_1207, NUMERIC_1207_SELECT
+    async def scenario():
+        repo = Repository()
+        unknown = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        missing = "value_validation:ValuePreservationError: verdikontroll feilet (8 mangler)"
+        for doc, date, processed, error in (
+            (1475, "2026-08-27", "2026-12-06T13:03:18.139Z", unknown),
+            (7537, "2026-11-13", "2026-12-06T10:04:26.468Z", unknown),
+            (7536, "2026-11-12", "2026-12-07T05:33:10.896Z", missing),
+            (999, "2026-11-12", "2026-12-07T05:33:10.896Z", missing),
+        ):
+            repo.add(doc, policy="numeric-recovery-v2", processed=processed, error=error)
+            repo.db.execute("UPDATE source_documents SET published_at=? WHERE id=?", (date, doc))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+        assert [r["id"] for r in await repo.all(NUMERIC_1207_SELECT, ())] == [7536, 7537, 1475]
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value=None)):
+            assert await requeue_numeric_1207(repo, None, provider, now=now) is None
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="c"*64)) as verify:
+            assert await requeue_numeric_1207(repo, None, provider, now=datetime(2026, 12, 23, tzinfo=timezone.utc)) is None
+            assert verify.await_count == 0
+            first = await requeue_numeric_1207(repo, None, provider, now=now)
+            assert first == {"status": "requeued", "document_id": 7536, "kind": "numeric_retry_1207"}
+            assert await requeue_numeric_1207(repo, None, provider, now=now) is None
+            row = repo.db.execute("SELECT * FROM source_documents WHERE id=7536").fetchone()
+            assert row["translation_attempts"] == 2 and row["translation_status"] == "PENDING"
+            assert json.loads(row["metadata_json"])["translation_numeric_retry_1207"]["verified_pdf_sha256"] == "c"*64
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                            "translation_processed_at='2026-12-07T05:33:10.896Z',translation_error=? WHERE id=7536", (missing,))
+            assert (await requeue_numeric_1207(repo, None, provider, now=now))["document_id"] == 7537
+            repo.db.execute("UPDATE source_documents SET translation_status='READY' WHERE id=7537")
+            repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-06T13:03:19.000Z' WHERE id=1475")
+            assert await requeue_numeric_1207(repo, None, provider, now=now) is None
+        assert repo.db.execute("SELECT translation_attempts FROM source_documents WHERE id=999").fetchone()[0] == 3
+    asyncio.run(scenario())
+
+
+def test_numeric_1207_compare_and_set_rejects_concurrent_change():
+    from bemobi_translation_recovery import requeue_numeric_1207
+    async def scenario():
+        repo = Repository()
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        repo.add(1475, policy="numeric-recovery-v2", processed="2026-12-06T13:03:18.139Z", error=error)
+        repo.db.execute("UPDATE source_documents SET published_at='2026-08-27' WHERE id=1475")
+        async def verify(*_):
+            repo.db.execute("UPDATE source_documents SET translation_status='READY' WHERE id=1475")
+            return "c"*64
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(side_effect=verify)):
+            assert await requeue_numeric_1207(repo, None, provider, now=datetime(2026,12,9,tzinfo=timezone.utc)) is None
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=1475").fetchone()[0] == "READY"
+    asyncio.run(scenario())
