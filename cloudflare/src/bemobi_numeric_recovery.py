@@ -13,9 +13,10 @@ from collections import deque
 from bemobi_financial_rows import _table_response
 
 MAX_SOURCE_CHARS = 4000
-MAX_UNIQUE_FRAGMENTS = 256
 BATCH_FIELDS = 16
 MAX_CALLS = 24
+# Leave four calls for malformed batches while admitting denser source chunks.
+MAX_UNIQUE_FRAGMENTS = BATCH_FIELDS * (MAX_CALLS - 4)
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 
 
@@ -130,7 +131,31 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 raw = None
             cleaned = clean(raw)
             if cleaned is None:
-                return reject("invalid_batch")
+                # Some models wrap a single fragment in punctuation or JSON.
+                # Ask for an exact one-field object; never strip or repair output.
+                if calls + len(batches) + 1 > MAX_CALLS:
+                    return reject("invalid_batch")
+                calls += 1
+                trace["numeric_recovery_calls"] += 1
+                try:
+                    raw = await provider.complete(
+                        "Oversett kun strengverdien til norsk bokmål. Behold nøkkelen. "
+                        "Verdien skal begynne og slutte med en bokstav, uten tall, "
+                        "linjeskift eller ytre skilletegn. Returner kun ett gyldig JSON-objekt.",
+                        json.dumps({key: fragment}, ensure_ascii=False),
+                    )
+                except Exception as exc:
+                    if getattr(exc, "category", None) not in {
+                        "truncated", "request_too_large", "invalid_response", "empty_response",
+                    }:
+                        raise
+                    raw = None
+                values, reason, _ = _table_response(raw)
+                if reason is not None or set(values) != {key}:
+                    return reject("invalid_batch")
+                cleaned = clean(values[key])
+                if cleaned is None:
+                    return reject("invalid_batch")
             output[key] = cleaned
             continue
         if calls + len(batches) + 2 > MAX_CALLS:
