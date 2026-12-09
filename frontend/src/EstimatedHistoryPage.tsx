@@ -139,7 +139,7 @@ function HistoryChart({ points, stats, mode, fullDaily, median90 = [], median365
       {xTickIndexes.map((i,j)=><g key={i} className={j>0&&j<xTickIndexes.length-1&&j%2===1?"historyExtraTick":undefined}><line className="axisTick" x1={x(usable[i].date)} x2={x(usable[i].date)} y1={bottom} y2={bottom+6}/><text className="axisLabel" x={x(usable[i].date)} y={bottom+24} textAnchor="middle">{chartDate(usable[i].date)}</text></g>)}
       {hovered && activeX != null && <g aria-hidden="true"><line className="historyHoverGuide" x1={activeX} x2={activeX} y1={top} y2={bottom}/>{metrics.map(metric=>finiteNumber(hovered[metric.key])?<circle key={metric.key} className={metric.key==="otec_price"?"historyHoverPricePoint":"historyHoverPoint"} cx={activeX} cy={y(hovered[metric.key]!)} r="4"/>:null)}</g>}
     </svg>
-    {hovered && <div className="historyChartTooltip" style={{"--history-tooltip-left":`${Math.max(16,Math.min(84,(activeX??400)/width*100))}%`} as CSSProperties} aria-hidden="true">
+    {hovered && activeX != null && <div className="historyChartTooltip" data-tooltip-side={activeX >= width / 2 ? "left" : "right"} style={{"--history-tooltip-left":`${activeX / width * 100}%`} as CSSProperties} aria-hidden="true">
       <strong>{formatDate(hovered.date)}</strong><span><em>NAV</em><b>{formatNumber(hovered.nav_per_share,2)} kr</b></span>
       <span><em>OTEC</em><b>{formatNumber(hovered.otec_price,2)} kr</b></span><span><em>Rabatt</em><b>{formatNumber(hovered.discount_pct,1)} %</b></span>
       {rollingSeries.map(series=>{const value=series.points.find(p=>p.date===hovered.date)?.median;return finiteNumber(value)?<span key={series.className}><em>{series.label}</em><b>{formatNumber(value,1)} %</b></span>:null;})}
