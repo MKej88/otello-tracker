@@ -70,3 +70,22 @@ export function waterfallDomain(bars: BridgeItem[]) {
   const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => low + i * step);
   return { low, high, ticks, baseline: low > 0 ? low : high < 0 ? high : 0 };
 }
+
+
+/** Rounded positive NOK scale around observed price references, not a zero-based bar. */
+export function navPriceScale(values: number[]) {
+  const prices = values.filter(v => Number.isFinite(v) && v > 0);
+  if (prices.length < 2) return null;
+  const min = Math.min(...prices), max = Math.max(...prices);
+  const span = Math.max(max - min, max * 0.025);
+  const roughStep = span / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const step = ([1, 2, 2.5, 5, 10].find(n => n * magnitude >= roughStep) ?? 10) * magnitude;
+  if (!Number.isFinite(step) || step <= 0) return null;
+  const first = Math.max(1, Math.floor((min - span * 0.07) / step));
+  const last = Math.max(first + 1, Math.ceil((max + span * 0.07) / step));
+  const low = Math.min(min, first * step);
+  const high = last * step;
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step);
+  return { low, high, ticks };
+}
