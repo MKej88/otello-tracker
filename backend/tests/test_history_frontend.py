@@ -71,3 +71,20 @@ def test_history_overlays_use_daily_lookback_and_optional_official_news() -> Non
         assert token in page
     for token in (".historyRolling90", ".historyRolling365", ".historyEventMarker", ".historyChartControls"):
         assert token in styles
+
+
+def test_history_tooltip_stays_clear_of_active_point() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    styles = STYLES.read_text(encoding="utf-8")
+    # Both chart modes share the exact active SVG x-coordinate and flip at midpoint.
+    assert 'data-tooltip-side={activeX >= width / 2 ? "left" : "right"}' in page
+    assert "${activeX / width * 100}%" in page
+    assert "left: calc(var(--history-tooltip-left, 50%) + 12px);" in styles
+    assert '.historyChartTooltip[data-tooltip-side="left"]' in styles
+    assert "right: calc(100% - var(--history-tooltip-left, 50%) + 12px);" in styles
+    assert "max-width: calc(50% - 12px);" in styles
+    assert "pointer-events: none;" in styles.split(".historyChartTooltip {", 1)[1].split("}", 1)[0]
+    narrow = styles.split("@container (max-width:480px)", 1)[1].split(".historyAnalysisChart .estimatedNavLine", 1)[0]
+    assert "position: static;" in narrow
+    assert "translateX(-50%)" not in styles
+    assert "left:50%" not in styles

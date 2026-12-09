@@ -41,12 +41,13 @@
 
 .historyChartTooltip {
   position: absolute;
-  left: var(--history-tooltip-left, 50%);
+  left: calc(var(--history-tooltip-left, 50%) + 12px);
   top: 18px;
   z-index: 2;
-  min-width: 190px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(50% - 12px);
   padding: 11px 13px;
-  transform: translateX(-50%);
   display: grid;
   gap: 7px;
   background: var(--ot-surface-raised);
@@ -54,6 +55,11 @@
   border-radius: 10px;
   box-shadow: var(--ot-shadow-overlay);
   pointer-events: none;
+}
+
+.historyChartTooltip[data-tooltip-side="left"] {
+  left: auto;
+  right: calc(100% - var(--history-tooltip-left, 50%) + 12px);
 }
 
 .historyChartTooltip > strong {
@@ -92,7 +98,6 @@
 
 @media (max-width: 760px) {
   .historyChartTooltip {
-    min-width: 165px;
     padding: 9px 10px;
   }
 
@@ -110,7 +115,6 @@
 .historyV2 .historyAnalysisChart { container-type:inline-size; }
 .historyV2 .historyAnalysisChart svg { min-height:0; display:block; }
 .historyV2 .historyAnalysisChart .axisLabel { font-size:14px; }
-.historyAnalysisChart .historyChartTooltip { left:clamp(110px,var(--history-tooltip-left,50%),calc(100% - 110px)); }
 .historyChartGrid .cardHeader { min-height:44px; }
 .historyChartGrid .historySelectedKpis > div { min-width:0; }
 .historyChartGrid .historySelectedKpis small.positive { color:var(--ot-positive); }
@@ -118,7 +122,13 @@
 @container (max-width:480px) {
   .historyV2 .historyAnalysisChart .axisLabel { font-size:18px; }
   .historyAnalysisChart .historyExtraTick { display:none; }
-  .historyAnalysisChart .historyChartTooltip { left:50%; }
+  /* Narrow charts cannot reliably fit a tooltip beside the point. */
+  .historyAnalysisChart .historyChartTooltip {
+    position: static;
+    width: max-content;
+    max-width: 100%;
+    margin: 0 auto 10px;
+  }
 }
 .historyAnalysisChart .estimatedNavLine { fill:none; stroke:var(--ot-accent); stroke-width:2.5; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
 .historyAnalysisChart .estimatedDiscountLine { stroke:var(--ot-accent); stroke-width:2.5; }
@@ -142,7 +152,6 @@
   .historyAnalysisTable { min-width:360px; }
   .historySelectedKpis { gap:8px; }
   .historySelectedKpis strong { font-size:20px; }
-  .historyAnalysisChart .historyChartTooltip { top:2px; left:50%; }
 }
 
 .historyChartControls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-height:30px; margin-top:10px; color:var(--ot-text-secondary); font-size:var(--ot-type-meta); }
