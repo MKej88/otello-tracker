@@ -11,22 +11,16 @@ import json
 import sys
 import time
 from datetime import UTC, datetime, timedelta
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
-from oslo_calendar import closing_auction, is_oslo_bors_trading_day
 from diagnose_oslo_close_fx import latest_close
 
-OSLO = ZoneInfo("Europe/Oslo")
-
-
 def should_verify(now: datetime) -> bool:
-    local = now.astimezone(OSLO)
-    if not is_oslo_bors_trading_day(local.date()):
-        return False
-    delta = now - closing_auction(local.date())
-    # A delayed scheduled check must still verify the completed session.
-    return delta >= timedelta(minutes=38)
+    # A delayed scheduled check may start after midnight. Only verify a
+    # recently completed session; never verify a previous session all day.
+    delta = now - latest_close(now)
+    return timedelta(minutes=38) <= delta <= timedelta(hours=12)
 
 
 def evaluate(payload: dict, *, require_fx: bool = True) -> list[str]:
@@ -44,7 +38,8 @@ def evaluate(payload: dict, *, require_fx: bool = True) -> list[str]:
 
 
 def fetch_json(url: str) -> dict:
-    for attempt in range(2):
+    delays = (2, 5, 10)
+    for attempt in range(len(delays) + 1):
         try:
             req = Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
             with urlopen(req, timeout=12) as response:
@@ -57,10 +52,15 @@ def fetch_json(url: str) -> dict:
                 if not isinstance(payload, dict):
                     raise ValueError("response_not_object")
                 return payload
-        except Exception:
-            if attempt:
+        except HTTPError as exc:
+            if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == len(delays):
                 raise
-            time.sleep(2)
+            print(f"Market API retry: HTTP {exc.code}", flush=True)
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if attempt == len(delays):
+                raise
+            print(f"Market API retry: {type(exc).__name__}", flush=True)
+        time.sleep(delays[attempt])
     raise RuntimeError("unreachable")
 
 
@@ -78,7 +78,8 @@ def main() -> int:
     try:
         response = fetch_json(args.url)
     except Exception as exc:
-        print("FAILURE: market API unavailable (" + type(exc).__name__ + ")")
+        detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+        print("FAILURE: market API unavailable (" + detail + ")")
         return 1
 
     issues = evaluate(response, require_fx=not args.no_fx)
