@@ -162,12 +162,43 @@ IMMUTABLE_REJECTIONS = frozenset({
 })
 
 
+FAILURE_STAGES = frozenset({
+    "claim", "download", "deduplication", "pdf_extraction", "translation",
+    "value_validation", "summary", "archive", "database_write",
+})
+FAILURE_TYPES = frozenset({
+    "ValueError", "RuntimeError", "TypeError", "KeyError", "AttributeError",
+    "TimeoutError", "HTTPError", "URLError", "OSError", "MemoryError",
+    "ConnectionError", "PdfReadError", "WorkersAIError", "SummaryFormatError",
+    "NumericOccurrenceError", "ValuePreservationError", "FinancialRowPreservationError",
+})
+
+
+def safe_failure_location(error):
+    # Only fixed stage/class names, never the free-form exception message.
+    if not isinstance(error, str):
+        return {}
+    fields = error.split(":", 2)
+    if len(fields) != 3 or fields[0] not in FAILURE_STAGES:
+        return {}
+    return {"error_stage": fields[0],
+            "error_type": fields[1] if fields[1] in FAILURE_TYPES else "other"}
+
+
 def safe_failure_trace(row, document_id):
     trace = json.loads(row["trace"]) if isinstance(row.get("trace"), str) else row.get("trace")
     if (not isinstance(trace, dict) or trace.get("document_id") != document_id
             or trace.get("outcome") != "error"):
         return None
     result = {"document_id": document_id, "history": "failed_attempt"}
+    if trace.get("stage") in FAILURE_STAGES:
+        result["stage"] = trace["stage"]
+    for key, allowed in (
+        ("translation_checkpoint", ("reused", "saved", "write_failed", "missing", "not_found", "invalid")),
+        ("pdf_readback", ("verified", "failed", "not_run")),
+    ):
+        if trace.get(key) in allowed:
+            result[key] = trace[key]
     if type(row.get("run_id")) is int and row["run_id"] > 0:
         result["run_id"] = row["run_id"]
     started = row.get("started_at")
@@ -422,7 +453,7 @@ def queue_detail(row):
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z",processed) else None,
         "version":version if version in ("latest","superseded","not_applicable") else "unknown",
         "within_24_months":row.get("within_24_months")==1,
-        "retry_state":state,"next_review":action,**reason,
+        "retry_state":state,"next_review":action,**reason,**safe_failure_location(row.get("error")),
     }
 
 
