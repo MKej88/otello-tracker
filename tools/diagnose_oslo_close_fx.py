@@ -2,10 +2,11 @@
 """Bounded read-only D1 diagnostics for the latest completed Oslo session."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -166,7 +167,23 @@ def scheduled_history(token, account, worker, close):
     ]}
 
 
+def diagnostic_close(now, session_date=None):
+    if session_date is None:
+        return latest_close(now)
+    day = date.fromisoformat(session_date)
+    if day.isoformat() != session_date or not is_oslo_bors_trading_day(day):
+        raise ValueError("invalid trading date")
+    close = closing_auction(day)
+    if close > now or now - close > timedelta(days=31):
+        raise ValueError("session outside bounded diagnostic history")
+    return close
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Read-only Oslo close diagnostics")
+    parser.add_argument("--session-date", help="Completed Oslo trading date, maximum 31 days old")
+    args = parser.parse_args()
+    close = diagnostic_close(datetime.now(UTC), args.session_date)
     token = os.environ["CLOUDFLARE_API_TOKEN"]
     account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
     name = os.environ["D1_DATABASE_NAME"]
@@ -212,7 +229,6 @@ def main():
     except Exception as exc:
         schedules["error_type"] = type(exc).__name__
 
-    close = latest_close(datetime.now(UTC))
     day = close.astimezone(OSLO).date().isoformat()
     try:
         history = scheduled_history(token, account, worker, close)
