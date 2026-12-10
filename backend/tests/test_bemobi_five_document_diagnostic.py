@@ -614,3 +614,18 @@ def test_targeted_retry_reports_marker_and_ready_without_raw_metadata(capsys):
     assert result["documents"][1]["status"] == "READY"
     assert set(TARGETED_RETRY_IDS) <= set(READY_AUDIT_IDS)
     assert READY_AUDIT_SQL.count("?") == len(READY_AUDIT_IDS)
+
+
+def test_failure_stage_and_exception_class_are_allowlisted_without_message():
+    from diagnose_bemobi_five_documents import safe_failure_location, safe_failure_trace
+    assert safe_failure_location("archive:RuntimeError: private URL") == {
+        "error_stage":"archive","error_type":"RuntimeError"}
+    assert safe_failure_location("summary:SecretClass: private") == {
+        "error_stage":"summary","error_type":"other"}
+    assert safe_failure_location("private:RuntimeError: message") == {}
+    row = {"trace":{"document_id":1475,"outcome":"error","stage":"archive",
+                   "translation_checkpoint":"reused","pdf_readback":"private"}}
+    result = safe_failure_trace(row,1475)
+    assert result["stage"] == "archive"
+    assert result["translation_checkpoint"] == "reused"
+    assert "pdf_readback" not in result
