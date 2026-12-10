@@ -91,6 +91,24 @@ jobs:
           D1_DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME || 'otello-nav' }}
           CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME || 'otello-tracker' }}
         run: python tools/diagnose_oslo_close_fx.py
+      - name: Read-only incident evidence for 04.12.2026
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          PYTHONPATH: cloudflare/src
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_NAME: ${{ vars.CLOUDFLARE_D1_DATABASE_NAME || 'otello-nav' }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME || 'otello-tracker' }}
+        run: |
+          # Incident read only, automatically expires with the diagnostic's 31-day bound.
+          python - <<'PY'
+          from datetime import UTC, datetime
+          import subprocess
+          if datetime.now(UTC) < datetime(2027, 1, 4, tzinfo=UTC):
+              subprocess.run(["python", "tools/diagnose_oslo_close_fx.py", "--session-date", "2026-12-04"], check=True)
+          else:
+              print("Historical incident diagnostic expired")
+          PY
 
   probe_free_fx:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '15 15,16 * * 1-5'))

@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "cloudflare" / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from verify_after_oslo_close import evaluate, fetch_json, should_verify  # noqa: E402
-from diagnose_oslo_close_fx import latest_close, safe_attempt, safe_post_close, schedule_summary
+from verify_after_oslo_close import evaluate, fetch_json, should_verify, http_failure_evidence  # noqa: E402
+from diagnose_oslo_close_fx import latest_close, safe_attempt, safe_post_close, schedule_summary, diagnostic_close
 
 
 def dt(value):
@@ -66,6 +66,28 @@ class LiveProbeTests(unittest.TestCase):
             fetch_json("https://example.test")
         self.assertEqual(opener.call_count, 1)
         sleep.assert_not_called()
+
+    def test_http_403_evidence_does_not_claim_data_failure_or_success(self):
+        error = HTTPError("https://example.test/private", 403, "forbidden",
+                          {"CF-Ray":"abcdef1234567890-OSL", "cf-mitigated":"challenge",
+                           "Set-Cookie":"private"}, None)
+        self.assertEqual(http_failure_evidence(error), {
+            "http_status":403, "category":"access_denied",
+            "cloudflare_challenge":True, "cf_ray":"abcdef1234567890-OSL",
+            "public_data_verified":False,
+        })
+        bad = HTTPError("https://example.test", 403, "forbidden",
+                        {"CF-Ray":"arbitrary private string"}, None)
+        self.assertIsNone(http_failure_evidence(bad)["cf_ray"])
+        self.assertFalse(http_failure_evidence(bad)["cloudflare_challenge"])
+
+    def test_explicit_historical_close_is_bounded_and_completed(self):
+        now = dt("2026-12-10T06:00:00Z")
+        self.assertEqual(diagnostic_close(now, "2026-12-04"), dt("2026-12-04T15:25:00Z"))
+        self.assertEqual(diagnostic_close(now), latest_close(now))
+        for value in ("2026-12-05", "2026-12-10", "2026-10-01"):
+            with self.assertRaises(ValueError):
+                diagnostic_close(now, value)
 
     def test_latest_completed_session_on_weekend_and_before_close(self):
         expected = dt("2026-12-04T15:25:00Z")

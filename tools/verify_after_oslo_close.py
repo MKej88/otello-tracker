@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -64,6 +65,20 @@ def fetch_json(url: str) -> dict:
     raise RuntimeError("unreachable")
 
 
+def http_failure_evidence(exc: HTTPError) -> dict:
+    """Distinguish access failure from invalid data; never log response bodies."""
+    headers = exc.headers or {}
+    ray = headers.get("CF-Ray", "")
+    mitigation = headers.get("cf-mitigated", "")
+    return {
+        "http_status": exc.code,
+        "category": "access_denied" if exc.code in (401, 403) else "http_unavailable",
+        "cloudflare_challenge": str(mitigation).lower() == "challenge",
+        "cf_ray": ray if isinstance(ray, str) and re.fullmatch(r"[0-9a-fA-F]{8,32}-[A-Z]{3}", ray) else None,
+        "public_data_verified": False,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only Oslo-close production check")
     parser.add_argument("--url", default="https://otellotracker.com/api/market/bemobi-after-oslo")
@@ -79,7 +94,9 @@ def main() -> int:
         response = fetch_json(args.url)
     except Exception as exc:
         detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
-        print("FAILURE: market API unavailable (" + detail + ")")
+        print("FAILURE: market API unavailable (" + detail + "); public data not verified")
+        if isinstance(exc, HTTPError):
+            print(json.dumps({"public_api_failure": http_failure_evidence(exc)}, sort_keys=True))
         return 1
 
     issues = evaluate(response, require_fx=not args.no_fx)
