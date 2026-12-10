@@ -585,3 +585,32 @@ def test_unicode_recovery_diagnostic_checks_real_splitter_without_source_output(
     assert result["all_candidates_verified"]
     assert "Receita" not in str(result)
     assert not unicode_recovery_diagnostic("Receita 100")["all_candidates_verified"]
+
+
+def test_targeted_retry_reports_marker_and_ready_without_raw_metadata(capsys):
+    import json
+    from diagnose_bemobi_five_documents import (
+        collect_targeted_retry_evidence, TARGETED_RETRY_SQL,
+        TARGETED_RETRY_IDS, READY_AUDIT_IDS, READY_AUDIT_SQL,
+    )
+
+    def query(sql, params):
+        assert sql == TARGETED_RETRY_SQL
+        assert params == TARGETED_RETRY_IDS
+        return {"results": [
+            {"document_id":1475,"status":"FAILED","attempts":3,"eligible":1,"marked":0},
+            {"document_id":7536,"status":"READY","attempts":3,"eligible":0,"marked":1,
+             "raw_metadata":"private string"},
+        ]}
+
+    collect_targeted_retry_evidence(query)
+    output = capsys.readouterr().out
+    assert "private string" not in output
+    result = json.loads(output)["targeted_retry_1207"]
+    assert result["missing"] == [7537]
+    assert result["complete"] is False
+    assert result["documents"][0]["eligible"] is True
+    assert result["documents"][1]["marked"] == 1
+    assert result["documents"][1]["status"] == "READY"
+    assert set(TARGETED_RETRY_IDS) <= set(READY_AUDIT_IDS)
+    assert READY_AUDIT_SQL.count("?") == len(READY_AUDIT_IDS)
