@@ -38,7 +38,7 @@ from bemobi_document_translation import (
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
 IR_IDS = frozenset({8702, 8703})
-READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702)
+READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702, 7536)
 
 
 def expected_source(document_id):
@@ -512,6 +512,7 @@ def load_queue_originals(folder):
 # recovery policy. SQL extracts only fixed labels/counts, never raw metadata.
 from bemobi_translation_recovery import (
     GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
+    NUMERIC_1207_GUARD,
 )
 from bemobi_document_translation import (
     TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
@@ -646,13 +647,54 @@ def collect_campaign_evidence(query):
         print(json.dumps({"campaign_runs":"unavailable"}))
 
 
+# The targeted #1209 retry has its own permanent marker, distinct from
+# the general recovery campaign. Include successful rows, not just FAILED.
+TARGETED_RETRY_IDS = (1475, 7536, 7537)
+TARGETED_RETRY_SQL = """
+SELECT sd.id AS document_id, sd.translation_status AS status,
+ sd.translation_attempts AS attempts,
+ CASE WHEN """ + NUMERIC_1207_GUARD + """ THEN 1 ELSE 0 END AS eligible,
+ CASE WHEN json_valid(sd.metadata_json) THEN
+   CASE WHEN json_extract(sd.metadata_json,'$.translation_numeric_retry_1207') IS NOT NULL
+        THEN 1 ELSE 0 END ELSE NULL END AS marked
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code='CVM' AND sd.id IN (?,?,?)
+ORDER BY sd.id
+"""
+
+
+def collect_targeted_retry_evidence(query):
+    try:
+        rows = query(TARGETED_RETRY_SQL, TARGETED_RETRY_IDS)["results"]
+        seen = set()
+        safe = []
+        for row in rows:
+            doc = row.get("document_id")
+            if (doc not in TARGETED_RETRY_IDS or doc in seen
+                    or row.get("eligible") not in (0, 1)
+                    or row.get("marked") not in (0, 1, None)):
+                raise ValueError("Invalid targeted retry classification")
+            seen.add(doc)
+            attempts = row.get("attempts")
+            status = row.get("status")
+            safe.append({"document_id":doc,
+                         "status":status if status in ("FAILED","PENDING","PROCESSING","READY","NOT_REQUIRED") else "unknown",
+                         "attempts":attempts if type(attempts) is int and 0<=attempts<=100 else None,
+                         "eligible":bool(row["eligible"]), "marked":row["marked"]})
+        print(json.dumps({"targeted_retry_1207":{"documents":safe,
+                          "missing":sorted(set(TARGETED_RETRY_IDS)-seen),
+                          "complete":seen==set(TARGETED_RETRY_IDS)}},sort_keys=True))
+    except Exception:
+        print(json.dumps({"targeted_retry_1207":"unavailable"}))
+
+
 READY_AUDIT_SQL = """
 SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
  sd.summary_status,sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key,
  sd.translator_model,sd.translator_version,
  substr(sd.published_at,1,10) AS delivery
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-WHERE sd.id IN (?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
+WHERE sd.id IN (?,?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
 ORDER BY sd.id
 """
 
@@ -878,6 +920,7 @@ def collect(folder):
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
     collect_failure_queue(folder,query)
     collect_campaign_evidence(query)
+    collect_targeted_retry_evidence(query)
     collect_ready_audit(folder,query)
 
 
