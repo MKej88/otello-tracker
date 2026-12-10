@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 from bemobi_news_translation import translate_bemobi_news
 from cvm_freshness import CVM_IPE_MAX_AGE_DAYS
 from newsweb_fast_check import KEY as NEWSWEB_FAST_CHECK_KEY, latest_newsweb_check
-from bemobi_ir_news import official_ir_news, filing_key
-from bemobi_agenda import agenda_events, merge_agenda_events
+from bemobi_ir_news import STATE_KEY as IR_NEWS_STATE_KEY, official_ir_news, filing_key
+from bemobi_agenda import STATE_KEY as AGENDA_STATE_KEY, agenda_events, merge_agenda_events
 
 CATEGORY_LABELS = {
     "RESULTS": "Resultatrapport",
@@ -210,7 +210,7 @@ def _event(
     }
 
 
-async def news_source_freshness(repository, *, now: datetime | None = None) -> dict:
+async def news_source_freshness(repository, *, now: datetime | None = None, runtime_rows=None) -> dict:
     """Measure source checks, not the age of the most recent company announcement."""
     rows, state_rows = await asyncio.gather(
         repository.all(
@@ -222,7 +222,7 @@ async def news_source_freshness(repository, *, now: datetime | None = None) -> d
         )
         WHERE s.code IN ('NEWSWEB', 'CVM', 'BEMOBI_IR')""", ()),
         # Read both independent indexed keys with one D1 binding call.
-        repository.all(
+        runtime_rows if runtime_rows is not None else repository.all(
             "SELECT key,value,updated_at FROM runtime_state WHERE key IN (?,?)",
             ("cvm_ipe_archive_freshness", NEWSWEB_FAST_CHECK_KEY),
         ),
@@ -409,13 +409,19 @@ async def news_and_events(
     # Calendar data does not depend on the news result. Start all event reads
     # before the (occasionally paginated) news read so first content only waits
     # for the slower branch, rather than paying both D1 round trips in series.
+    # The four indexed runtime keys share one request-local D1 read. A Task
+    # can be awaited by all three consumers without repeating the query.
+    runtime_rows = asyncio.create_task(repository.all(
+        "SELECT key,value,updated_at FROM runtime_state WHERE key IN (?,?,?,?)",
+        ("cvm_ipe_archive_freshness", NEWSWEB_FAST_CHECK_KEY, AGENDA_STATE_KEY, IR_NEWS_STATE_KEY),
+    ))
     event_reads = asyncio.gather(
         repository.all(programs_query, (today.isoformat(),)),
         repository.all(actions_query, (today.isoformat(), today.isoformat())),
         repository.first(next_quarter_query),
-        agenda_events(repository, as_of_date=today.isoformat()),
-        news_source_freshness(repository),
-        official_ir_news(repository, target_date=today.isoformat()),
+        agenda_events(repository, as_of_date=today.isoformat(), runtime_rows=runtime_rows),
+        news_source_freshness(repository, runtime_rows=runtime_rows),
+        official_ir_news(repository, target_date=today.isoformat(), runtime_rows=runtime_rows),
     )
 
     while len(news) < safe_limit:

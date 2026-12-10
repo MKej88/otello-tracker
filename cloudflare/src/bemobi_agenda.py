@@ -108,9 +108,11 @@ async def refresh_agenda(repository, *, target_date: str, fetcher=None) -> dict[
         return {"status": "not_available", "error": f"{type(exc).__name__}: {exc}", "last_good_preserved": True, "rows_written": 0, "source_url": SOURCE_URL}
 
 
-async def agenda_events(repository, *, as_of_date: str) -> list[dict[str, Any]]:
+async def agenda_events(repository, *, as_of_date: str, runtime_rows=None) -> list[dict[str, Any]]:
     events = parse_agenda(BOOTSTRAP_ROWS) if as_of_date >= BOOTSTRAP_DATE else []
-    row = await repository.first("SELECT value FROM runtime_state WHERE key=?", (STATE_KEY,))
+    row = (next((item for item in await runtime_rows if item["key"] == STATE_KEY), None)
+           if runtime_rows is not None else
+           await repository.first("SELECT value FROM runtime_state WHERE key=?", (STATE_KEY,)))
     cached = json.loads(str(row.get("value") or "{}")) if row else {}
     if isinstance(cached.get("events"), list) and str(cached.get("observed_date") or "9999") <= as_of_date:
         events = cached["events"]
