@@ -164,9 +164,11 @@ async def refresh_ir_news(repository, *, target_date: str, fetcher=None) -> dict
             last_good_preserved=True, report_feed_status="retired", report_source="CVM",
         )
 
-async def official_ir_news(repository, *, target_date: str) -> tuple[list[dict], str | None]:
+async def official_ir_news(repository, *, target_date: str, runtime_rows=None) -> tuple[list[dict], str | None]:
     snapshot = {}
-    row = await repository.first("SELECT value FROM runtime_state WHERE key=? LIMIT 1", (STATE_KEY,))
+    row = (next((item for item in await runtime_rows if item["key"] == STATE_KEY), None)
+           if runtime_rows is not None else
+           await repository.first("SELECT value FROM runtime_state WHERE key=? LIMIT 1", (STATE_KEY,)))
     if row:
         try:
             snapshot = json.loads(row["value"])

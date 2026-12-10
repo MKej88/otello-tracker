@@ -269,6 +269,44 @@ class NewsPaginationTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_news_runtime_state_is_read_once_and_reused(self):
+        import json
+
+        class Repository:
+            def __init__(self):
+                self.calls = []
+
+            async def all(self, query, parameters=()):
+                self.calls.append((query, parameters))
+                if "FROM runtime_state" in query:
+                    return [
+                        {"key": "bemobi_official_agenda_v1", "value": json.dumps({
+                            "observed_date": "2026-09-26", "events": [{
+                                "id": "test-agenda", "date": "2026-09-27",
+                                "category": "OTHER", "title": "Test agenda"
+                            }]
+                        })},
+                        {"key": "bemobi_official_news_v1", "value": "invalid JSON"},
+                        {"key": "cvm_ipe_archive_freshness", "value": '{"data_date":"2000-01-01"}'},
+                    ]
+                return []
+
+            async def first(self, query, parameters=()):
+                rows = await self.all(query, parameters)
+                return rows[0] if rows else None
+
+        repo = Repository()
+        result = await news_and_events(repo, as_of_date="2026-09-26")
+        runtime_calls = [params for query, params in repo.calls if "FROM runtime_state" in query]
+        self.assertEqual(runtime_calls, [(
+            "cvm_ipe_archive_freshness", "newsweb_fast_check_v1",
+            "bemobi_official_agenda_v1", "bemobi_official_news_v1",
+        )])
+        self.assertIn("Test agenda", [item["title"] for item in result["events"]])
+        self.assertIn("lagrede data kunne ikke leses", result["freshness"]["warning"])
+        self.assertIn("CVM: kildefilen er sist oppdatert 2000-01-01", result["freshness"]["warning"])
+
+
     async def test_ir_snapshot_and_archive_check_start_before_news_finishes(self):
         ir_started = asyncio.Event()
         archive_started = asyncio.Event()
@@ -278,14 +316,15 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
                 if "FROM company_news" in query:
                     await asyncio.wait_for(ir_started.wait(), timeout=0.5)
                     await asyncio.wait_for(archive_started.wait(), timeout=0.5)
-                if parameters == ("cvm_ipe_archive_freshness", "newsweb_fast_check_v1"):
+                if parameters == ("cvm_ipe_archive_freshness", "newsweb_fast_check_v1",
+                                  "bemobi_official_agenda_v1", "bemobi_official_news_v1"):
                     archive_started.set()
                 return []
 
             async def first(self, query, parameters=()):
                 return None
 
-        async def ir_read(repository, *, target_date):
+        async def ir_read(repository, *, target_date, runtime_rows=None):
             ir_started.set()
             return [], "Test av IR-advarsel"
 
@@ -315,7 +354,7 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
                 await delayed_read()
                 return None
 
-        async def delayed_agenda(repository, *, as_of_date):
+        async def delayed_agenda(repository, *, as_of_date, runtime_rows=None):
             await delayed_read()
             return []
 
@@ -326,7 +365,7 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(result["ready"])
-        self.assertGreaterEqual(max_active_reads, 7)
+        self.assertGreaterEqual(max_active_reads, 6)
 
 
 if __name__ == "__main__":
