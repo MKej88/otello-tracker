@@ -368,3 +368,35 @@ def test_numeric_1207_compare_and_set_rejects_concurrent_change():
             assert await requeue_numeric_1207(repo, None, provider, now=datetime(2026,12,9,tzinfo=timezone.utc)) is None
         assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=1475").fetchone()[0] == "READY"
     asyncio.run(scenario())
+
+
+
+def test_hash_1475_retry_requires_verified_newer_digest_and_exact_failure():
+    from bemobi_translation_recovery import requeue_hash_1475
+    async def scenario():
+        repo = Repository()
+        error = "deduplication:ValueError: PDF avviker fra verifisert kampanjekilde"
+        for doc in (1475, 999):
+            repo.add(doc, policy="numeric-recovery-v2", processed="2026-12-09T20:31:55.329Z", error=error)
+            repo.db.execute("UPDATE source_documents SET published_at=? WHERE id=?", ("2026-08-27", doc))
+            row = repo.db.execute("SELECT metadata_json FROM source_documents WHERE id=?", (doc,)).fetchone()
+            metadata = json.loads(row[0])
+            metadata.update({
+                "translation_ready_repair_v1": {"verified_pdf_sha256": "a"*64, "queued_at": "2026-12-06T12:00:00.000Z"},
+                "translation_numeric_retry_1207": {"verified_pdf_sha256": "b"*64, "queued_at": "2026-12-09T12:00:00.000Z"},
+            })
+            repo.db.execute("UPDATE source_documents SET metadata_json=? WHERE id=?", (json.dumps(metadata), doc))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026,12,11,tzinfo=timezone.utc)
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="a"*64)):
+            assert await requeue_hash_1475(repo, None, provider, now=now) is None
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="b"*64)):
+            assert await requeue_hash_1475(repo, None, provider, now=datetime(2026,12,23,tzinfo=timezone.utc)) is None
+            assert (await requeue_hash_1475(repo, None, provider, now=now))["document_id"] == 1475
+            row = repo.db.execute("SELECT * FROM source_documents WHERE id=1475").fetchone()
+            assert row["translation_attempts"] == 2 and row["translation_status"] == "PENDING"
+            assert json.loads(row["metadata_json"])["translation_hash_retry_1475"]["verified_pdf_sha256"] == "b"*64
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,translation_processed_at='2026-12-09T20:31:55.329Z',translation_error=? WHERE id=1475", (error,))
+            assert await requeue_hash_1475(repo, None, provider, now=now) is None
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=999").fetchone()[0] == "FAILED"
+    asyncio.run(scenario())

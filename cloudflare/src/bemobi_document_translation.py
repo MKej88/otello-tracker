@@ -1116,6 +1116,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_numeric_recovery_v1",
     "translation_unicode_retry_1181",
     "translation_numeric_retry_1207",
+    "translation_hash_retry_1475",
 )
 
 
@@ -1558,12 +1559,15 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                 from bemobi_translation_recovery import (
                     SELECT_SQL, READY_SELECT_SQL, UNICODE_292_SELECT, unicode_292_retry_open,
                     NUMERIC_1207_SELECT, numeric_1207_retry_open,
+                    HASH_1475_SELECT, hash_1475_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
                     candidates = await repository.all(UNICODE_292_SELECT, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and numeric_1207_retry_open():
                     candidates = await repository.all(NUMERIC_1207_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and hash_1475_retry_open():
+                    candidates = await repository.all(HASH_1475_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
