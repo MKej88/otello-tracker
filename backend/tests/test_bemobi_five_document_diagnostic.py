@@ -629,3 +629,36 @@ def test_failure_stage_and_exception_class_are_allowlisted_without_message():
     assert result["stage"] == "archive"
     assert result["translation_checkpoint"] == "reused"
     assert "pdf_readback" not in result
+
+
+def test_recovery_source_comparison_is_read_only_and_redacted(tmp_path):
+    import hashlib
+    import json
+    from diagnose_bemobi_five_documents import (
+        collect_recovery_source_evidence, recovery_source_comparison,
+        RECOVERY_SOURCE_SQL, TARGETED_RETRY_IDS,
+    )
+    original = b"%PDF-new"
+    new_digest = hashlib.sha256(original).hexdigest()
+    old_digest = hashlib.sha256(b"%PDF-old").hexdigest()
+    metadata = {
+        "translation_ready_repair_v1": {
+            "verified_pdf_sha256": old_digest, "queued_at": "2026-12-06T12:00:00.000Z"},
+        "translation_numeric_retry_1207": {
+            "verified_pdf_sha256": new_digest, "queued_at": "2026-12-09T12:00:00.000Z"},
+        "unrelated": "private",
+    }
+
+    def query(sql, params):
+        assert sql == RECOVERY_SOURCE_SQL
+        assert params == TARGETED_RETRY_IDS
+        return {"results": [{"document_id": 1475, "metadata_json": json.dumps(metadata)}]}
+
+    collect_recovery_source_evidence(tmp_path, query)
+    saved = (tmp_path / "recovery-source.json").read_text(encoding="utf-8")
+    assert "private" not in saved
+    result = recovery_source_comparison(json.loads(saved)["1475"], original)
+    assert result["legacy_matches_verified_mirror"] is False
+    assert result["selected_matches_verified_mirror"] is True
+    assert result["selected_marker"] == "translation_numeric_retry_1207"
+    assert new_digest not in str(result) and old_digest not in str(result)

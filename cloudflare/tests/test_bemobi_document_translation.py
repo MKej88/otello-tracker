@@ -1011,3 +1011,82 @@ class TargetedIdleRecoveryTest(unittest.IsolatedAsyncioTestCase):
             await run_translation_queue(repository, object(), provider)
         probe.assert_not_awaited()
         self.assertFalse(any(call.args[0] == UNICODE_292_SELECT for call in repository.all.await_args_list))
+
+
+class RecoverySourceDigestTest(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def marker(digest, day):
+        return {"verified_pdf_sha256": digest,
+                "queued_at": f"2026-12-{day:02d}T12:00:00.000Z"}
+
+    def test_latest_verified_marker_wins_not_fixed_priority(self):
+        from bemobi_document_translation import recovery_source_digest
+        keys = ("translation_ready_repair_v1", "translation_numeric_recovery_v1",
+                "translation_unicode_retry_1181", "translation_numeric_retry_1207")
+        for newest in keys:
+            with self.subTest(newest=newest):
+                metadata = {k: self.marker("a" * 64, 6) for k in keys}
+                metadata[newest] = self.marker("b" * 64, 9)
+                self.assertEqual(recovery_source_digest(metadata), (newest, "b" * 64))
+        self.assertEqual(recovery_source_digest({}), (None, None))
+        self.assertEqual(recovery_source_digest({keys[0]: self.marker("a" * 64, 6)}),
+                         (keys[0], "a" * 64))
+
+    def test_invalid_or_conflicting_marker_fails_closed(self):
+        from bemobi_document_translation import recovery_source_digest
+        older = {"translation_ready_repair_v1": self.marker("a" * 64, 6)}
+        for marker in (None, {}, self.marker("not-a-hash", 9),
+                       {"verified_pdf_sha256": "b" * 64, "queued_at": "invalid"},
+                       self.marker("b" * 64, 6)):
+            with self.subTest(marker=marker), self.assertRaises(ValueError):
+                recovery_source_digest({**older, "translation_numeric_retry_1207": marker})
+
+    async def test_worker_reads_verified_mirror_and_never_accepts_old_digest(self):
+        from unittest.mock import AsyncMock
+
+        class Repository:
+            def __init__(self, metadata):
+                self.metadata = metadata
+            async def all(self, query, parameters):
+                return [{"id": 1475, "url": "https://example.com/a.pdf",
+                         "source_code": "CVM", "published_at": "2026-08-27",
+                         "translation_attempts": 2,
+                         "metadata_json": json.dumps(self.metadata)}]
+            async def first(self, query, parameters):
+                return None
+            async def run(self, query, parameters):
+                return SimpleNamespace(meta=SimpleNamespace(changes=1))
+
+        class Provider:
+            model = "test"
+            async def complete(self, instruction, text):
+                raise AssertionError("No AI call before verified extraction")
+
+        older, newer = b"%PDF-old", b"%PDF-new"
+        metadata = {
+            "translation_ready_repair_v1": self.marker(hashlib.sha256(older).hexdigest(), 6),
+            "translation_numeric_retry_1207": self.marker(hashlib.sha256(newer).hexdigest(), 9),
+        }
+        for raw, expected_stage, expected_hash in (
+            (newer, "pdf_extraction", "match"), (older, "deduplication", "mismatch"),
+        ):
+            with self.subTest(expected_hash=expected_hash):
+                traces = []
+                with patch("bemobi_translation_mirror.read_translation_mirror",
+                           new=AsyncMock(return_value=raw)) as mirror, \
+                     patch("bemobi_document_translation._download_original",
+                           new=AsyncMock(side_effect=AssertionError("No upstream fallback"))) as download, \
+                     patch("bemobi_document_translation.extract_pdf_text",
+                           side_effect=ValueError("synthetic extraction stop")) as extract:
+                    result = await process_pending_translations(
+                        Repository(metadata), SimpleNamespace(), Provider(),
+                        fetcher=AsyncMock(), diagnostics=traces,
+                    )
+                self.assertEqual(result["failed"], 1)
+                self.assertEqual(traces[0]["stage"], expected_stage)
+                self.assertEqual(traces[0]["recovery_source_hash"], expected_hash)
+                self.assertEqual(traces[0]["recovery_source_marker"], "translation_numeric_retry_1207")
+                self.assertEqual(traces[0]["ai_provider_calls"], 0)
+                mirror.assert_awaited_once()
+                download.assert_not_awaited()
+                self.assertEqual(extract.call_count, int(expected_hash == "match"))
