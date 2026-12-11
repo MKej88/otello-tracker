@@ -51,7 +51,8 @@ export function completionTempos({asOf,latest,firstEnd,remaining,maximum,deadlin
     else if(today===null||actual===null||end===null||actual>today) scenario.reason="Ugyldig prognoseperiode";
     else if(end<today||end<=actual) scenario.reason="Venter på neste ukeprognose";
     else if(!whole(remaining)||remaining<=0||!whole(maximum)||maximum<remaining) scenario.reason="Ugyldig gjenværende mandat";
-    else if(!positive(pace)) scenario.reason=pace===0?"Ingen kjøp ved dette tempoet":"Mangler beregnet uketempo";
+    else if(pace===0) scenario.reason="Ingen kjøp ved dette tempoet";
+    else if(!positive(pace)) scenario.reason="Mangler beregnet uketempo";
     else {
       const weeks=Math.ceil(remaining/pace);
       if(weeks<=104) {
