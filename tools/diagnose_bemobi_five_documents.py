@@ -33,7 +33,7 @@ from bemobi_document_translation import (
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
     _checkpoint_identity, _checkpoint_key, MAX_CHECKPOINT_BYTES, TRANSLATOR_VERSION,
-    DEFAULT_WORKERS_AI_MODEL, render_norwegian_pdf,
+    DEFAULT_WORKERS_AI_MODEL, render_norwegian_pdf, recovery_source_digest,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
@@ -719,6 +719,61 @@ def collect_targeted_retry_evidence(query):
         print(json.dumps({"targeted_retry_1207":"unavailable"}))
 
 
+RECOVERY_SOURCE_SQL = """
+SELECT sd.id AS document_id, sd.metadata_json
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code='CVM' AND sd.id IN (?,?,?)
+ORDER BY sd.id
+"""
+
+
+def recovery_source_expectations(metadata):
+    # Replicate the former selection exactly, then compare to the new Worker
+    # selector. Keep digests only in the ephemeral diagnosis directory.
+    legacy_key = next((key for key in ("translation_ready_repair_v1",
+                                     "translation_numeric_recovery_v1")
+                       if metadata.get(key)), None)
+    legacy = metadata.get(legacy_key) if legacy_key else None
+    legacy_digest = legacy.get("verified_pdf_sha256") if isinstance(legacy, dict) else None
+    if not isinstance(legacy_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", legacy_digest):
+        legacy_digest = None
+    try:
+        selected_key, selected_digest = recovery_source_digest(metadata)
+        status = "selected" if selected_key else "no_marker"
+    except ValueError:
+        selected_key, selected_digest, status = None, None, "invalid_marker"
+    return {"legacy_marker": legacy_key, "legacy_digest": legacy_digest,
+            "selected_marker": selected_key, "selected_digest": selected_digest,
+            "selection_status": status}
+
+
+def collect_recovery_source_evidence(folder, query):
+    safe = {}
+    try:
+        for row in query(RECOVERY_SOURCE_SQL, TARGETED_RETRY_IDS)["results"]:
+            doc = row.get("document_id")
+            if doc not in TARGETED_RETRY_IDS or str(doc) in safe:
+                raise ValueError("Unexpected campaign document")
+            metadata = json.loads(row.get("metadata_json") or "{}")
+            if not isinstance(metadata, dict):
+                raise ValueError("Invalid campaign metadata")
+            safe[str(doc)] = recovery_source_expectations(metadata)
+    except Exception:
+        safe = {}
+    (folder / "recovery-source.json").write_text(json.dumps(safe), encoding="utf-8")
+
+
+def recovery_source_comparison(expectations, raw):
+    digest = hashlib.sha256(raw).hexdigest()
+    return {"legacy_marker": expectations["legacy_marker"],
+            "selected_marker": expectations["selected_marker"],
+            "selection_status": expectations["selection_status"],
+            "legacy_matches_verified_mirror": (
+                digest == expectations["legacy_digest"] if expectations["legacy_digest"] else None),
+            "selected_matches_verified_mirror": (
+                digest == expectations["selected_digest"] if expectations["selected_digest"] else None)}
+
+
 READY_AUDIT_SQL = """
 SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
  sd.summary_status,sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key,
@@ -952,6 +1007,7 @@ def collect(folder):
     collect_failure_queue(folder,query)
     collect_campaign_evidence(query)
     collect_targeted_retry_evidence(query)
+    collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
 
@@ -1318,6 +1374,10 @@ def unicode_recovery_diagnostic(source):
 
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
+    try:
+        recovery_sources = json.loads((folder / "recovery-source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        recovery_sources = {}
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     listings = {}
     for row in load_rows(folder):
@@ -1336,6 +1396,10 @@ def diagnose(folder):
                 with (local / "original.pdf").open("rb") as handle:
                     raw = bounded_read(handle, MAX_PDF)
                 route = "verified_r2"
+                if str(document_id) in recovery_sources:
+                    comparison = recovery_source_comparison(recovery_sources[str(document_id)], raw)
+                    print(json.dumps({"document_id": document_id, "recovery_source_comparison": comparison},
+                                     sort_keys=True))
             else:
                 manifest, raw = build_document(
                     opener, row, listings, observe_pdf=observe if document_id in PDF_PROBE_IDS else None
