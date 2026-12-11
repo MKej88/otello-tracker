@@ -213,3 +213,52 @@ def test_single_field_json_retry_still_rejects_invalid_content():
     trace = {}
     assert recover(Provider(), "Receita 100", trace) is None
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+def test_missing_batch_fields_reuse_only_valid_requested_fields():
+    text = "Receita 100\nCustos 200\nMargem 300"
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if self.calls == 1:
+                values = json.loads(payload)
+                return json.dumps({key: value.replace("Receita", "Inntekt").replace("Custos", "Kostnader")
+                                   for key, value in values.items() if value != "Margem"})
+            assert payload == "Margem"
+            return "Margin"
+    provider = Provider()
+    trace = {}
+    assert recover(provider, text, trace) == "Inntekt 100\nKostnader 200\nMargin 300"
+    assert provider.calls == 2 and trace["numeric_recovery_partial_fields"] == 2
+    assert "numeric_recovery_batch_detail" not in trace
+
+
+def test_unknown_keys_invalidate_entire_batch():
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            values = json.loads(payload)
+            if self.calls == 1:
+                return json.dumps({**{key: "Feil" for key in values}, "extra": "Feil"})
+            return payload
+    trace = {}
+    assert recover(Provider(), "Receita 100\nCustos 200", trace) == "Receita 100\nCustos 200"
+    assert trace.get("numeric_recovery_partial_fields", 0) == 0
+
+
+def test_numeric_failure_reports_safe_reason_and_root_chunk():
+    class Provider:
+        async def complete(self, instruction, payload):
+            if payload.startswith("{"):
+                return json.dumps({key: "Inntekt 999" for key in json.loads(payload)})
+            return "Inntekt 999"
+    trace = {}
+    with pytest.raises(ValueError):
+        asyncio.run(translate_verified_chunk(Provider(), "chunk-0007", "Receita 100", trace))
+    assert trace["numeric_recovery_failed_chunk"] == "chunk-0007"
+    assert trace["numeric_recovery_rejection"] == "invalid_batch"
+    assert trace["numeric_recovery_batch_detail"] == "fragment_digit"
+    assert trace["numeric_recovery_batch_phase"] == "single_json"
+    assert "999" not in str(trace)

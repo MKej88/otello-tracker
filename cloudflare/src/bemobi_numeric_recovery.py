@@ -17,6 +17,14 @@ BATCH_FIELDS = 16
 MAX_CALLS = 24
 # Leave four calls for malformed batches while admitting denser source chunks.
 MAX_UNIQUE_FRAGMENTS = BATCH_FIELDS * (MAX_CALLS - 4)
+# Fixed diagnostics only; never record source fragments or model output.
+BATCH_FAILURE_DETAILS = frozenset({
+    "response_shape", "invalid_json", "invalid_json_fence", "duplicate_json_key",
+    "json_extra_data", "key_mismatch", "missing_keys", "unexpected_keys",
+    "fragment_type", "fragment_empty", "fragment_size", "fragment_digit",
+    "fragment_line_break", "fragment_reserved_marker", "fragment_nonalpha_edge",
+    "retry_budget", "single_field_json", "provider_response",
+})
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 
 
@@ -26,6 +34,13 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         return None
 
     trace.pop("numeric_recovery_rejection", None)
+    trace.pop("numeric_recovery_batch_detail", None)
+    trace.pop("numeric_recovery_batch_phase", None)
+
+    def detail(reason, phase):
+        if reason in BATCH_FAILURE_DETAILS:
+            trace["numeric_recovery_batch_detail"] = reason
+            trace["numeric_recovery_batch_phase"] = phase
     if (not source or len(source) > MAX_SOURCE_CHARS or "ZXQVALUE" in source.upper()
             or not value_pattern.search(source)):
         return reject("source_ineligible")
@@ -64,14 +79,26 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     output = {}
     calls = 0
 
-    def clean(value):
+    def clean(value, phase):
+        reason = None
         if not isinstance(value, str):
-            return None
-        value = value.strip()
-        if (not value or len(value) > 4000 or any(ch.isdigit() for ch in value)
-                or re.search(_LINE_BREAKS, value) or "ZXQVALUE" in value.upper()
-                or "QXZ" in value.upper() or not value[0].isalpha()
-                or not value[-1].isalpha()):
+            reason = "fragment_type"
+        else:
+            value = value.strip()
+            if not value:
+                reason = "fragment_empty"
+            elif len(value) > 4000:
+                reason = "fragment_size"
+            elif any(ch.isdigit() for ch in value):
+                reason = "fragment_digit"
+            elif re.search(_LINE_BREAKS, value):
+                reason = "fragment_line_break"
+            elif "ZXQVALUE" in value.upper() or "QXZ" in value.upper():
+                reason = "fragment_reserved_marker"
+            elif not value[0].isalpha() or not value[-1].isalpha():
+                reason = "fragment_nonalpha_edge"
+        if reason:
+            detail(reason, phase)
             return None
         return value
 
@@ -98,19 +125,30 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 raise
             raw = None
         values, reason, _ = _table_response(raw)
-        pending = batch
-        if reason is None and set(values) == set(batch):
-            pending = {}
+        pending = dict(batch)
+        # A well-formed object with a strict subset of the requested keys can
+        # retain individually valid fields. Unknown keys or ambiguous JSON
+        # invalidate the whole batch. No missing fragment is ever published.
+        if reason is not None:
+            detail(reason, "batch")
+        elif not set(values).issubset(batch):
+            detail("unexpected_keys", "batch")
+        else:
+            if set(values) != set(batch):
+                detail("missing_keys", "batch")
+            partial = bool(values) and set(values) != set(batch)
             for key, value in values.items():
-                cleaned = clean(value)
-                if cleaned is None:
-                    pending[key] = batch[key]
-                else:
+                cleaned = clean(value, "batch")
+                if cleaned is not None:
                     output[key] = cleaned
+                    pending.pop(key)
+                    if partial:
+                        trace["numeric_recovery_partial_fields"] = trace.get("numeric_recovery_partial_fields", 0) + 1
         if not pending:
             continue
         if len(pending) == 1:
             if calls + len(batches) + 1 > MAX_CALLS:
+                detail("retry_budget", "single_text")
                 return reject("invalid_batch")
             key, fragment = next(iter(pending.items()))
             calls += 1
@@ -129,11 +167,12 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 }:
                     raise
                 raw = None
-            cleaned = clean(raw)
+            cleaned = clean(raw, "single_text")
             if cleaned is None:
                 # Some models wrap a single fragment in punctuation or JSON.
                 # Ask for an exact one-field object; never strip or repair output.
                 if calls + len(batches) + 1 > MAX_CALLS:
+                    detail("retry_budget", "single_json")
                     return reject("invalid_batch")
                 calls += 1
                 trace["numeric_recovery_calls"] += 1
@@ -152,13 +191,15 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     raw = None
                 values, reason, _ = _table_response(raw)
                 if reason is not None or set(values) != {key}:
+                    detail(reason or "key_mismatch", "single_json")
                     return reject("invalid_batch")
-                cleaned = clean(values[key])
+                cleaned = clean(values[key], "single_json")
                 if cleaned is None:
                     return reject("invalid_batch")
             output[key] = cleaned
             continue
         if calls + len(batches) + 2 > MAX_CALLS:
+            detail("retry_budget", "split")
             return reject("invalid_batch")
         entries = list(pending.items())
         middle = len(entries) // 2
@@ -175,4 +216,6 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             or [ch for ch in source if ch.isdigit()] != [ch for ch in result if ch.isdigit()]
             or row_signature(source) != row_signature(result)):
         return reject("reconstruction_mismatch")
+    trace.pop("numeric_recovery_batch_detail", None)
+    trace.pop("numeric_recovery_batch_phase", None)
     return result

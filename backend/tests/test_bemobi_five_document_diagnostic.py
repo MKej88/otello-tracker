@@ -703,3 +703,12 @@ def test_summary_numeric_evidence_distinguishes_missing_and_lexical_mismatch():
     assert result["summary_values_subset"] is False
     assert result["summary_unmatched_values"] == 1
     assert "999" not in str(result)
+
+
+def test_numeric_batch_replay_is_local_and_does_not_emit_source():
+    from diagnose_bemobi_five_documents import numeric_batch_replay
+    result = numeric_batch_replay("Receita 100\nCustos 200\nMargem 300")
+    assert result["synthetic_missing_fields"]
+    assert result["chunks_checked"] == result["identity_roundtrips"] == 1
+    assert result["details"][0]["partial_fields"] == 2
+    assert "Receita" not in str(result)
