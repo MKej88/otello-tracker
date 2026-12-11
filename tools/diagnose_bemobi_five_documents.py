@@ -543,7 +543,7 @@ def load_queue_originals(folder):
 # recovery policy. SQL extracts only fixed labels/counts, never raw metadata.
 from bemobi_translation_recovery import (
     GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
-    NUMERIC_1207_GUARD,
+    NUMERIC_1207_GUARD, HASH_1475_GUARD, hash_1475_retry_open, BUSY,
 )
 from bemobi_document_translation import (
     TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
@@ -719,6 +719,44 @@ def collect_targeted_retry_evidence(query):
         print(json.dumps({"targeted_retry_1207":"unavailable"}))
 
 
+# Separate read-only evidence for #1218. Report the exact Worker guard,
+# queue-idle condition and permanent retry marker even after READY.
+HASH_RETRY_SQL = """
+SELECT sd.id AS document_id, sd.translation_status AS status,
+ sd.translation_attempts AS attempts,
+ CASE WHEN """ + HASH_1475_GUARD + """ THEN 1 ELSE 0 END AS eligible,
+ CASE WHEN """ + BUSY + """ THEN 1 ELSE 0 END AS idle,
+ CASE WHEN json_valid(sd.metadata_json) THEN
+   CASE WHEN json_extract(sd.metadata_json,'$.translation_hash_retry_1475') IS NOT NULL
+        THEN 1 ELSE 0 END ELSE NULL END AS marked
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code='CVM' AND sd.id=?
+"""
+
+
+def collect_hash_retry_evidence(query):
+    try:
+        rows = query(HASH_RETRY_SQL, (1475,))["results"]
+        if len(rows) != 1 or rows[0].get("document_id") != 1475:
+            raise ValueError("Unexpected targeted document")
+        row = rows[0]
+        if (row.get("eligible") not in (0, 1) or row.get("idle") not in (0, 1)
+                or row.get("marked") not in (0, 1, None)):
+            raise ValueError("Invalid targeted retry classification")
+        status = row.get("status")
+        attempts = row.get("attempts")
+        window = hash_1475_retry_open()
+        result = {"document_id": 1475,
+                  "status": status if status in ("FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED") else "unknown",
+                  "attempts": attempts if type(attempts) is int and 0 <= attempts <= 100 else None,
+                  "guard_matches": bool(row["eligible"]), "queue_idle": bool(row["idle"]),
+                  "window_open": window, "marked": row["marked"],
+                  "eligible_before_source_and_ai_checks": bool(row["eligible"] and row["idle"] and window)}
+        print(json.dumps({"targeted_hash_retry_1475": result}, sort_keys=True))
+    except Exception:
+        print(json.dumps({"targeted_hash_retry_1475": "unavailable"}))
+
+
 RECOVERY_SOURCE_SQL = """
 SELECT sd.id AS document_id, sd.metadata_json
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
@@ -887,6 +925,20 @@ def checkpoint_attribution(row, source, body, pdf, checkpoint):
     return result
 
 
+def summary_numeric_evidence(summary, source):
+    """Strict lexical evidence only; no raw values, rounding guesses or semantic approval."""
+    if not summary.strip():
+        return {"summary_values_subset": False, "summary_numeric_status": "missing",
+                "summary_distinct_values": 0, "summary_unmatched_values": 0}
+    values = set(_ordered_normalized_values(summary))
+    missing = validate_preserved_values(summary, source)
+    return {"summary_values_subset": not missing,
+            "summary_numeric_status": ("no_numeric_values" if not values else
+                                       "unmatched_lexical_values" if missing else "lexical_subset"),
+            "summary_distinct_values": len(values),
+            "summary_unmatched_values": len(missing)}
+
+
 def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
     """Read the actual archived PDF, not just the database READY flag.
 
@@ -924,7 +976,7 @@ def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
         result.update(checkpoint_attribution(row,source,body,pdf,checkpoint))
         # Summary is selective and may round or reformat numbers; report a
         # strict source-value subset check separately, do not assume semantics.
-        result["summary_values_subset"]=bool(row["summary"].strip()) and not validate_preserved_values(row["summary"],source)
+        result.update(summary_numeric_evidence(row["summary"], source))
         if (result["source_identity"] and result["summary_present"] and result["header_verified"]
                 and result["nonempty_body"] and result["all_values_preserved"]
                 and result["numeric_occurrences_match"]):
@@ -1007,6 +1059,7 @@ def collect(folder):
     collect_failure_queue(folder,query)
     collect_campaign_evidence(query)
     collect_targeted_retry_evidence(query)
+    collect_hash_retry_evidence(query)
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
