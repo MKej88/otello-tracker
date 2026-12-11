@@ -1,5 +1,5 @@
 export type BuybackProgressPoint = { date: string; shares: number };
-export type Tempo = { key: "slow" | "base" | "fast"; label: string; pace: number | null; date: string | null; points: BuybackProgressPoint[]; beyond: boolean };
+export type Tempo = { key: "slow" | "base" | "fast"; label: string; pace: number | null; date: string | null; points: BuybackProgressPoint[]; beyond: boolean; reason?: string };
 const dayMs=86_400_000;
 export function buybackDate(value?: string | null): number | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -45,8 +45,14 @@ export function completionTempos({asOf,latest,firstEnd,remaining,maximum,deadlin
   const result:Tempo[]=[];
   for(const [key,label,pace] of [["slow","Lavt tempo",low],["base","Normalt tempo",base],["fast","Høyt tempo",high]] as const) {
     const scenario:Tempo={key,label,pace:positive(pace)?pace:null,date:null,points:[],beyond:false};
-    // Require a current, nonblocked forecast and a complete future forecast week.
-    if(allowed&&today!==null&&actual!==null&&end!==null&&actual<=today&&end>today&&whole(remaining)&&remaining>0&&whole(maximum)&&maximum>=remaining&&positive(pace)) {
+    // A Friday forecast remains current through its end date. Never project over an already reported period.
+    if(!allowed) scenario.reason="Prognosegrunnlaget er ikke tilgjengelig";
+    else if(remaining===0) scenario.reason="Kjøpsgrense nådd";
+    else if(today===null||actual===null||end===null||actual>today) scenario.reason="Ugyldig prognoseperiode";
+    else if(end<today||end<=actual) scenario.reason="Venter på neste ukeprognose";
+    else if(!whole(remaining)||remaining<=0||!whole(maximum)||maximum<remaining) scenario.reason="Ugyldig gjenværende mandat";
+    else if(!positive(pace)) scenario.reason=pace===0?"Ingen kjøp ved dette tempoet":"Mangler beregnet uketempo";
+    else {
       const weeks=Math.ceil(remaining/pace);
       if(weeks<=104) {
         const final=end+(weeks-1)*7*dayMs;
@@ -54,6 +60,8 @@ export function completionTempos({asOf,latest,firstEnd,remaining,maximum,deadlin
         scenario.beyond=limit!==null&&final>limit;
         const purchased=maximum-remaining;
         scenario.points=[{date:iso(actual),shares:purchased},...Array.from({length:weeks},(_,i)=>({date:iso(end+i*7*dayMs),shares:Math.min(maximum,purchased+Math.round((i+1)*pace))}))];
+      } else {
+        scenario.reason="Estimert varighet over 104 uker";
       }
     }
     result.push(scenario);
