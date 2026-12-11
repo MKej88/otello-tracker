@@ -281,7 +281,21 @@ export default function BuybackPage() {
   const baseScenario = matchingProgram ? simulateBuyback(currentNav,shares?.outstanding_shares,remaining,assumedPrice,currentCap) : null;
   const estimatedCash = matchingProgram&&remaining!=null&&remaining>=0&&assumedPrice!=null&&assumedPrice>0 ? remaining*assumedPrice : null;
   const actualPoints = useMemo(()=>matchingProgram?verifiedProgress(data?.program_progress??[],program?.start_date,latest?.trade_date,program?.cumulative_shares,maximum):[],[data,matchingProgram,program,latest,maximum]);
-  const canProject = matchingProgram && !failed && !quotesFailed && (gate.state==="open"||gate.state==="tight"||gate.state==="at") && forecast?.ready===true && forecast.status==="OK" && price?.state!=="ABOVE_CAP" && !!actualPoints.length;
+  const projectionBlock = !matchingProgram ? "Programgrunnlaget samsvarer ikke"
+    : failed ? "Oppdatering av tilbakekjøpsdata feilet"
+    : quotesFailed ? "Kursoppdatering feilet"
+    : gate.state==="blocked" ? "Kurs over pristak"
+    : gate.state==="unknown" ? "Mangler gyldig kurs eller pristak"
+    : !actualPoints.length ? "Mangler avstemt kjøpshistorikk"
+    : forecast?.status==="AWAITING_WEEKLY_VOLUME" ? "Venter på ukens volumdata"
+    : forecast?.status==="INSUFFICIENT_VOLUME_HISTORY" ? "For lite volumhistorikk"
+    : forecast?.status==="PRICE_CAP_BLOCKED"||price?.state==="ABOVE_CAP" ? "Låst ukeprognose er kursblokkert"
+    : forecast?.status==="PROGRAM_EXHAUSTED" ? "Kjøpsgrense nådd"
+    : forecast?.status==="NO_ACTIVE_PROGRAM" ? "Ingen aktiv ukeprognose"
+    : forecast?.status==="NO_TRADING_DAYS" ? "Ingen handelsdager i prognoseuken"
+    : forecast?.ready!==true||forecast.status!=="OK" ? "Venter på gyldig ukeprognose"
+    : null;
+  const canProject = projectionBlock===null;
   const tempos = completionTempos({asOf:data?.as_of_date,latest:latest?.trade_date,firstEnd:forecast?.forecast_week?.to,remaining,maximum,deadline:program?.end_date,low:estimate?.low_shares,base:estimate?.base_case_shares,high:estimate?.high_shares,allowed:canProject});
   const baseTempo = tempos.find(t=>t.key==="base");
   const completionWarning = baseTempo?.beyond===true;
@@ -348,7 +362,7 @@ export default function BuybackPage() {
             <div><span>Kapital brukt</span><strong>{programCashSpent==null?"–":`${value(Math.abs(programCashSpent)/1e6,1)} mill. kr`}</strong></div>
             <div><span>Estimert kapitalbehov</span><strong>{estimatedCash==null?"–":`${value(estimatedCash/1e6,1)} mill. kr`}</strong></div>
             <div><span>Gjennomsnittlig kjøpskurs</span><strong>{programVwap==null?"–":`${value(programVwap,2)} kr`}</strong></div>
-            <div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":gate.state==="blocked"?"Kurs over pristak":"Betinget av normaltempo"}</small></div>
+            <div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":baseTempo?.date?"Betinget av normaltempo":remaining===0?"Programmet er fullført":projectionBlock??baseTempo?.reason??"Venter på prognose"}</small></div>
             <div><span>Mandatperiode</span><strong>{dateLabel(program?.start_date)} – {dateLabel(program?.end_date)}</strong><small>Planlagt sluttdato, ikke fullføringsdato</small></div>
           </div>
         </div>
@@ -374,7 +388,7 @@ export default function BuybackPage() {
         <article className="card cardStandard buybackDetail">
           <div className="cardHeader"><div><span className="label">Fremdrift</span><h2>Akkumulerte tilbakekjøp</h2></div></div>
           <BuybackProgressChart points={actualPoints} maximum={maximum} tempos={tempos} deadline={program?.end_date}/>
-          <div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:"Ikke beregnbart"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
+          <div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:remaining===0?"Kjøpsgrense nådd":projectionBlock??t.reason??"Venter på prognose"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
           <p className="accuracyNote">Faktisk serie bruker rapporterte akkumulerte aksjer fra samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
           {!canProject&&<p className="accuracyNote">Ingen fremskrivning: krever tilgjengelig kurs under/ved gjeldende pristak, fersk prognose og avstemt kjøpshistorikk.</p>}
         </article>
