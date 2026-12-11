@@ -26,10 +26,12 @@ export function BuybackProgressChart({points,maximum,tempos,deadline}:{
       {boundary!==null&&boundary>=first&&boundary<=last&&<line className="buybackGraphDeadline" x1={x(deadline!)} x2={x(deadline!)} y1="32" y2="228"/>}
       {slow&&fast&&<polygon className="buybackGraphBand" points={line(fast.points)+" "+line([...slow.points].reverse())}/>}
       {points.length>1?<polyline className="buybackGraphActual" points={line(points)}/>:<circle className="buybackGraphActualDot" cx={x(points[0].date)} cy={y(points[0].shares)} r="4"/>}
+      {slow&&<polyline className="buybackGraphForecast" opacity="0.45" points={line(slow.points)}/>}
+      {fast&&<polyline className="buybackGraphForecast" opacity="0.65" points={line(fast.points)}/>}
       {base&&<polyline className="buybackGraphForecast" points={line(base.points)}/>}
       <circle className="buybackGraphActualDot" cx={x(points.at(-1)!.date)} cy={y(points.at(-1)!.shares)} r="4"/>
       {labels.map((d,i)=><text key={i} x={57+633*i/4} y="250" textAnchor={i===0?"start":i===4?"end":"middle"} className={i%2?"buybackMinorTick":undefined}>{day(d)}</text>)}
     </svg>
-    <div className="buybackGraphLegend"><span className="actual">Rapporterte kjøp</span><span className="limit">Maksimalt antall</span>{base&&<span className="forecast">Betinget normaltempo</span>}{slow&&fast&&<span className="band">Lavt–høyt tempo</span>}{boundary!==null&&boundary>=first&&boundary<=last&&<span className="deadline">Mandatslutt</span>}</div>
+    <div className="buybackGraphLegend"><span className="actual">Rapporterte kjøp</span><span className="limit">Maksimalt antall</span>{base&&<span className="forecast">Betinget normaltempo</span>}{(slow||fast)&&<span className="band">{slow&&fast?"Lavt–høyt tempo":slow?"Lavt tempo":"Høyt tempo"}</span>}{boundary!==null&&boundary>=first&&boundary<=last&&<span className="deadline">Mandatslutt</span>}</div>
   </div>;
 }

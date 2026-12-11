@@ -28,5 +28,18 @@ test("conditional completion scenarios are capped, distinguish deadline and reje
   assert.equal(s[0].beyond,true);
   assert.equal(s[2].points.at(-1)?.shares,500);
   assert.ok(completionTempos({...args,allowed:false}).every(t=>!t.date));
-  assert.ok(completionTempos({...args,asOf:"2026-01-23"}).every(t=>!t.date));
+  assert.ok(completionTempos({...args,asOf:"2026-01-24"}).every(t=>!t.date));
+});
+
+test("Friday forecast remains valid through its last day without overlapping reported purchases",()=>{
+  const args={asOf:"2026-12-11",latest:"2026-12-04",firstEnd:"2026-12-11",remaining:160000,maximum:2190000,low:80000,base:160000,high:200000,allowed:true};
+  const scenarios=completionTempos(args);
+  assert.deepEqual(scenarios.map(t=>t.date),["2026-12-18","2026-12-11","2026-12-11"]);
+  assert.equal(scenarios[1].points[0].shares,2030000);
+  assert.equal(scenarios[1].points.at(-1)?.shares,2190000);
+  assert.ok(completionTempos({...args,latest:"2026-12-11"}).every(t=>!t.date&&t.reason==="Venter på neste ukeprognose"));
+  assert.ok(completionTempos({...args,asOf:"2026-12-12"}).every(t=>!t.date&&t.reason==="Venter på neste ukeprognose"));
+  assert.ok(completionTempos({...args,asOf:"2026-12-12",latest:"2026-12-11",firstEnd:"2026-12-18"}).every(t=>t.date));
+  assert.ok(completionTempos({...args,allowed:false}).every(t=>!t.date));
+  assert.equal(completionTempos({...args,low:0})[0].reason,"Ingen kjøp ved dette tempoet");
 });
