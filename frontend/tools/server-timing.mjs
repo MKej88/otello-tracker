@@ -50,10 +50,16 @@ export function parseWorkerFetchTiming(header) {
     otello_asgi: "asgiMs",
     otello_fastapi: "fastapiMs",
     otello_req_d1: "requestD1TotalMs",
-  };
+  }; 
+  const newsPhases = new Set(["runtime", "programs", "actions", "quarter", "agenda",
+    "freshness", "ir", "pages", "merge", "handler"]);
   for (const part of header.split(",")) {
     const match = /^\s*(otello_fetch|otello_asgi_import|otello_asgi|otello_fastapi|otello_req_d1);dur=(\d+(?:\.\d{1,3})?)\s*$/.exec(part);
     if (match) result[allowed[match[1]]] = Number(match[2]);
+    const news = /^\s*news_([a-z]+);dur=(\d+(?:\.\d{1,3})?)\s*$/.exec(part);
+    if (news && newsPhases.has(news[1]) && Number(news[2]) <= 120000) {
+      (result.newsPhases ??= {})[news[1]] = Number(news[2]);
+    }
     const count = /^\s*otello_req_reads;desc="(\d{1,5})"\s*$/.exec(part);
     if (count) result.requestD1Reads = Number(count[1]);
     const coverage = /^\s*otello_req_row_meta;desc="(\d{1,5})\/(\d{1,5})"\s*$/.exec(part);

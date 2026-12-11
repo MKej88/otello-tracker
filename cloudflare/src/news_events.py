@@ -5,6 +5,7 @@ import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from time import perf_counter
 from zoneinfo import ZoneInfo
 
 from bemobi_news_translation import translate_bemobi_news
@@ -362,12 +363,38 @@ ORDER BY page.published_at DESC, cn.id DESC
 """
 
 
+# Only fixed aggregate labels and durations leave the Worker; never SQL,
+# parameters, document contents or per-document identifiers.
+NEWS_TIMING_PHASES = (
+    "runtime", "programs", "actions", "quarter", "agenda", "freshness",
+    "ir", "pages", "merge", "handler",
+)
+
+
+def news_timing_header(timings: dict[str, float]) -> str:
+    return ", ".join(
+        f"news_{key};dur={max(0.0, min(timings[key], 120_000.0)):.2f}"
+        for key in NEWS_TIMING_PHASES if key in timings
+    )
+
+
 async def news_and_events(
     repository,
     *,
     as_of_date: str | None = None,
     news_limit: int = 60,
+    timings: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    started = perf_counter()
+
+    async def timed(key, awaitable):
+        phase_started = perf_counter()
+        try:
+            return await awaitable
+        finally:
+            if timings is not None:
+                timings[key] = timings.get(key, 0.0) + (perf_counter() - phase_started) * 1000
+
     today = date.fromisoformat(as_of_date) if as_of_date else _current_oslo_date()
     safe_limit = max(1, min(news_limit, 100))
     news = []
@@ -411,24 +438,24 @@ async def news_and_events(
     # for the slower branch, rather than paying both D1 round trips in series.
     # The four indexed runtime keys share one request-local D1 read. A Task
     # can be awaited by all three consumers without repeating the query.
-    runtime_rows = asyncio.create_task(repository.all(
+    runtime_rows = asyncio.create_task(timed("runtime", repository.all(
         "SELECT key,value,updated_at FROM runtime_state WHERE key IN (?,?,?,?)",
         ("cvm_ipe_archive_freshness", NEWSWEB_FAST_CHECK_KEY, AGENDA_STATE_KEY, IR_NEWS_STATE_KEY),
-    ))
+    )))
     event_reads = asyncio.gather(
-        repository.all(programs_query, (today.isoformat(),)),
-        repository.all(actions_query, (today.isoformat(), today.isoformat())),
-        repository.first(next_quarter_query),
-        agenda_events(repository, as_of_date=today.isoformat(), runtime_rows=runtime_rows),
-        news_source_freshness(repository, runtime_rows=runtime_rows),
-        official_ir_news(repository, target_date=today.isoformat(), runtime_rows=runtime_rows),
+        timed("programs", repository.all(programs_query, (today.isoformat(),))),
+        timed("actions", repository.all(actions_query, (today.isoformat(), today.isoformat()))),
+        timed("quarter", repository.first(next_quarter_query)),
+        timed("agenda", agenda_events(repository, as_of_date=today.isoformat(), runtime_rows=runtime_rows)),
+        timed("freshness", news_source_freshness(repository, runtime_rows=runtime_rows)),
+        timed("ir", official_ir_news(repository, target_date=today.isoformat(), runtime_rows=runtime_rows)),
     )
 
     while len(news) < safe_limit:
-        news_rows = await repository.all(
+        news_rows = await timed("pages", repository.all(
             NEWS_FIRST_PAGE_QUERY if offset == 0 else NEWS_PAGE_QUERY,
             (batch_size, offset),
-        )
+        ))
         for row in news_rows:
             metadata = _decode_payload(row.get("metadata_json"))
             if metadata.get("is_latest_version") is False:
@@ -450,6 +477,7 @@ async def news_and_events(
         offset += batch_size
 
     programs, actions, next_quarter, agenda, freshness, (ir_items, ir_warning) = await event_reads
+    merge_started = perf_counter()
 
     events: list[dict[str, Any]] = []
     for row in programs:
@@ -598,6 +626,9 @@ async def news_and_events(
     if ir_warning:
         freshness["warning"] = "; ".join(filter(None, (freshness.get("warning"), ir_warning)))
     events = merge_agenda_events(events, agenda)
+    if timings is not None:
+        timings["merge"] = (perf_counter() - merge_started) * 1000
+        timings["handler"] = (perf_counter() - started) * 1000
     return {
         "ready": True,
         "as_of_date": today.isoformat(),
