@@ -662,3 +662,44 @@ def test_recovery_source_comparison_is_read_only_and_redacted(tmp_path):
     assert result["selected_matches_verified_mirror"] is True
     assert result["selected_marker"] == "translation_numeric_retry_1207"
     assert new_digest not in str(result) and old_digest not in str(result)
+
+
+def test_hash_retry_diagnostic_reports_exact_guard_and_marker_without_private_data(capsys):
+    import json
+    from unittest.mock import patch
+    from diagnose_bemobi_five_documents import collect_hash_retry_evidence, HASH_RETRY_SQL
+    row = {"document_id": 1475, "status": "FAILED", "attempts": 3,
+           "eligible": 1, "idle": 1, "marked": 0, "private": "never_log"}
+    def query(sql, params):
+        assert sql == HASH_RETRY_SQL and params == (1475,)
+        assert "translation_hash_retry_1475" in sql
+        assert "2026-12-09T20:31:55.329Z" in sql
+        return {"results": [row]}
+    with patch("diagnose_bemobi_five_documents.hash_1475_retry_open", return_value=True):
+        collect_hash_retry_evidence(query)
+        output = capsys.readouterr().out
+        assert "never_log" not in output
+        result = json.loads(output)["targeted_hash_retry_1475"]
+        assert result["eligible_before_source_and_ai_checks"] is True
+        row.update(status="READY", eligible=0, marked=1)
+        collect_hash_retry_evidence(query)
+        result = json.loads(capsys.readouterr().out)["targeted_hash_retry_1475"]
+        assert result["status"] == "READY" and result["marked"] == 1
+        assert result["eligible_before_source_and_ai_checks"] is False
+    row["document_id"] = 999
+    collect_hash_retry_evidence(query)
+    assert json.loads(capsys.readouterr().out)["targeted_hash_retry_1475"] == "unavailable"
+
+
+def test_summary_numeric_evidence_distinguishes_missing_and_lexical_mismatch():
+    from diagnose_bemobi_five_documents import summary_numeric_evidence
+    source = "Receita 100 ações. Custos 200 ações."
+    assert summary_numeric_evidence("", source)["summary_numeric_status"] == "missing"
+    assert summary_numeric_evidence("Selskapet rapporterte.", source)["summary_numeric_status"] == "no_numeric_values"
+    result = summary_numeric_evidence("Inntekter 100 aksjer.", source)
+    assert result["summary_values_subset"] is True
+    assert result["summary_numeric_status"] == "lexical_subset"
+    result = summary_numeric_evidence("Inntekter 999 aksjer.", source)
+    assert result["summary_values_subset"] is False
+    assert result["summary_unmatched_values"] == 1
+    assert "999" not in str(result)
