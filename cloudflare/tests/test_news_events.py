@@ -269,6 +269,34 @@ class NewsPaginationTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
+    async def test_phase_timings_do_not_change_payload_or_query_count(self):
+        from news_events import NEWS_TIMING_PHASES, news_timing_header
+
+        class Repository:
+            def __init__(self):
+                self.calls = []
+
+            async def all(self, query, parameters=()):
+                self.calls.append((query, parameters))
+                await asyncio.sleep(0)
+                return []
+
+            async def first(self, query, parameters=()):
+                rows = await self.all(query, parameters)
+                return rows[0] if rows else None
+
+        baseline_repo, measured_repo = Repository(), Repository()
+        baseline = await news_and_events(baseline_repo, as_of_date="2026-09-26")
+        timings = {}
+        measured = await news_and_events(measured_repo, as_of_date="2026-09-26", timings=timings)
+        self.assertEqual(baseline, measured)
+        self.assertCountEqual(baseline_repo.calls, measured_repo.calls)
+        self.assertEqual(set(timings), set(NEWS_TIMING_PHASES))
+        self.assertTrue(all(value >= 0 for value in timings.values()))
+        self.assertEqual(news_timing_header({"handler": 5.123, "pages": 200000,
+                                             "private": 123, "runtime": -1}),
+                         "news_runtime;dur=0.00, news_pages;dur=120000.00, news_handler;dur=5.12")
+
     async def test_news_runtime_state_is_read_once_and_reused(self):
         import json
 

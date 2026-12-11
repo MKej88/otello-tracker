@@ -940,6 +940,24 @@ async function main() {
     "D1-målingene gjelder kun Nyheter og Datakvalitet. D1-lesetid summerer databaseoppslag i én forespørsel og kan overstige veggklokketiden ved parallellitet; den er ikke en egen oppstartsfase.",
     "Cloudflare-cache HIT kan videreføre måleheadere fra en tidligere MISS; tabellen viser kun første prøve.",
     "",
+    "### Nyheter – fasefordeling ved cache MISS",
+    "",
+    ...result.api.filter(a => new URL(a.endpoint, base).pathname === "/api/news-events")
+      .flatMap(a => (a.workerTiming || []).flatMap((timing, index) => {
+        const cache = a.cfCacheStatus?.[index];
+        if (!["MISS", "DYNAMIC", "BYPASS", "EXPIRED", "REVALIDATED"].includes(cache)) return [];
+        const phases = timing?.newsPhases;
+        if (!phases) return ["- Prøve " + (index + 1) + ": nyhetsfasetiming ikke tilgjengelig."];
+        const labels = { runtime: "runtime_state", programs: "tilbakekjøpsprogram", actions: "utbytte/JCP",
+          quarter: "rapportdato", agenda: "agenda", freshness: "kildeferskhet", ir: "IR",
+          pages: "nyhetssider (sum)", merge: "sammenstilling", handler: "handler" };
+        return ["- Prøve " + (index + 1) + " (" + cache + "): " +
+          Object.entries(labels).filter(([key]) => Number.isFinite(phases[key]))
+            .map(([key, label]) => label + " " + phases[key] + " ms").join("; ") + "."];
+      })),
+    "",
+    "Fasene kan overlappe (agenda, IR og kildeferskhet deler runtime-oppslag). Nyhetssider er summen av sekvensielle sideoppslag; handler er veggklokketid. Ingen cachetreff brukes som ny origin-måling.",
+    "",
     "### Valuta – interne faser og D1 ved cache MISS",
     "",
     ...(fx?.fxTiming?.map((timing, index) => {

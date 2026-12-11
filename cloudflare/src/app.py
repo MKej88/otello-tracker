@@ -563,17 +563,22 @@ async def get_history_events(request: Request) -> dict:
 @app.get("/api/news-events")
 async def get_news_events(
     request: Request,
+    response: Response,
     as_of_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     limit: int = Query(default=60, ge=1, le=100),
 ) -> dict:
-    from news_events import news_and_events
+    from news_events import news_and_events, news_timing_header
 
+    timings: dict[str, float] = {}
     try:
-        return await news_and_events(
+        result = await news_and_events(
             _repository(request),
             as_of_date=as_of_date,
             news_limit=limit,
+            timings=timings,
         )
+        response.headers["Server-Timing"] = news_timing_header(timings)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid as_of_date") from exc
 

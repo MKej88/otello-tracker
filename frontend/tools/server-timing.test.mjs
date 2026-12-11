@@ -105,3 +105,11 @@ test("D1 scan counts require complete metadata coverage", () => {
     requestD1MetaObserved: 1, requestD1MetaOperations: 1, requestD1RowsRead: 0,
   });
 });
+
+
+test("news timing only accepts bounded fixed phases", () => {
+  assert.deepEqual(parseWorkerFetchTiming(
+    'news_runtime;dur=55.22, news_pages;dur=120, news_handler;dur=151.6, news_private;dur=99, news_merge;dur=-2, news_ir;dur=120001'
+  ), { newsPhases: { runtime: 55.22, pages: 120, handler: 151.6 } });
+  assert.equal(parseWorkerFetchTiming('news_private;dur=12, news_pages;dur=NaN'), null);
+});
