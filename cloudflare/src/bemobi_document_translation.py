@@ -1108,6 +1108,42 @@ def _new_trace(document_id: int, source: Any, provider: TranslationProvider) -> 
     }
 
 
+# Each recovery writer records the digest of its own verified source and a
+# UTC queued_at timestamp. Earlier markers remain as audit history, not as
+# authority for a later recovery attempt.
+_RECOVERY_SOURCE_MARKERS = (
+    "translation_ready_repair_v1",
+    "translation_numeric_recovery_v1",
+    "translation_unicode_retry_1181",
+    "translation_numeric_retry_1207",
+)
+
+
+def recovery_source_digest(metadata: dict[str, Any]) -> tuple[str | None, str | None]:
+    candidates: list[tuple[str, str, str]] = []
+    for key in _RECOVERY_SOURCE_MARKERS:
+        if key not in metadata:
+            continue
+        marker = metadata[key]
+        if not isinstance(marker, dict):
+            raise ValueError("Ugyldig verifisert kampanjemarkør")
+        digest = marker.get("verified_pdf_sha256")
+        queued = marker.get("queued_at")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or not isinstance(queued, str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", queued)):
+            raise ValueError("Ugyldig verifisert kampanjemarkør")
+        candidates.append((queued, key, digest))
+    if not candidates:
+        return None, None
+    latest = max(item[0] for item in candidates)
+    newest = [item for item in candidates if item[0] == latest]
+    if len({item[2] for item in newest}) != 1:
+        raise ValueError("Motstridende verifiserte kampanjemarkører")
+    _, key, digest = newest[0]
+    return key, digest
+
+
 async def process_pending_translations(
     repository: Any,
     bucket: Any,
@@ -1171,8 +1207,9 @@ async def process_pending_translations(
                 metadata = {}
             if not isinstance(metadata, dict):
                 metadata = {}
-            campaign = metadata.get("translation_ready_repair_v1") or metadata.get("translation_numeric_recovery_v1")
-            expected_pdf = campaign.get("verified_pdf_sha256") if isinstance(campaign, dict) else None
+            campaign_key, expected_pdf = recovery_source_digest(metadata)
+            if campaign_key:
+                trace["recovery_source_marker"] = campaign_key
             # Reuse the exact verified mirror for CVM campaign documents.
             # A later upstream response may not have identical transport bytes.
             if expected_pdf and row.get("source_code") == "CVM":
@@ -1185,8 +1222,10 @@ async def process_pending_translations(
                                                    document_id=document_id)
             stage = "deduplication"
             content_hash = hashlib.sha256(payload).hexdigest()
-            if expected_pdf and content_hash != expected_pdf:
-                raise ValueError("PDF avviker fra verifisert kampanjekilde")
+            if expected_pdf:
+                trace["recovery_source_hash"] = "match" if content_hash == expected_pdf else "mismatch"
+                if content_hash != expected_pdf:
+                    raise ValueError("PDF avviker fra verifisert kampanjekilde")
             # Metadata-row digest is an ingestion identity, not a PDF hash.
             # Keep it intact; translated_pdf_key retains the actual PDF digest.
             stored_hash = content_hash
