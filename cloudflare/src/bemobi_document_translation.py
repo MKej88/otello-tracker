@@ -638,7 +638,9 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
             row_signature=financial_row_signature, trace=trace,
         )
         if recovered is None or not numeric_occurrences_match(chunk, recovered):
+            trace["numeric_recovery_failed_chunk"] = chunk_id
             raise
+        trace.pop("numeric_recovery_failed_chunk", None)
         trace["numeric_recovery_successes"] = trace.get("numeric_recovery_successes", 0) + 1
         # Keep aggregate attempt counters; do not misreport a recovered child as
         # the final failed chunk of this successful root.

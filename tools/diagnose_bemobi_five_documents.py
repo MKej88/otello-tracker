@@ -145,7 +145,7 @@ TRACE_COUNTERS = (
     "immutable_row_attempts", "immutable_row_recovered",
     "table_attempts", "table_fallbacks", "table_rows_unverified",
     "table_batch_attempts", "table_batch_recovered", "numeric_recovery_attempts",
-    "numeric_recovery_calls", "numeric_recovery_successes", "ai_provider_calls",
+    "numeric_recovery_calls", "numeric_recovery_successes", "numeric_recovery_partial_fields", "ai_provider_calls",
     "ai_binding_calls", "ai_responses", "parts_saved", "parts_reused",
 )
 
@@ -212,6 +212,16 @@ def safe_failure_trace(row, document_id):
     if numeric_rejection in ("source_ineligible", "fragment_limit", "source_digit",
                              "call_budget", "invalid_batch", "incomplete", "reconstruction_mismatch"):
         result["numeric_recovery_rejection"] = numeric_rejection
+    from bemobi_numeric_recovery import BATCH_FAILURE_DETAILS
+    detail = trace.get("numeric_recovery_batch_detail")
+    if isinstance(detail, str) and detail in BATCH_FAILURE_DETAILS:
+        result["numeric_recovery_batch_detail"] = detail
+    phase = trace.get("numeric_recovery_batch_phase")
+    if phase in ("batch", "single_text", "single_json", "split"):
+        result["numeric_recovery_batch_phase"] = phase
+    failed_chunk = trace.get("numeric_recovery_failed_chunk")
+    if isinstance(failed_chunk, str) and re.fullmatch(r"chunk-\d{4}", failed_chunk):
+        result["numeric_recovery_failed_chunk"] = failed_chunk
     table_rejection = trace.get("table_batch_rejection")
     if isinstance(table_rejection, str) and table_rejection in TABLE_REJECTIONS:
         result["table_batch_rejection"] = table_rejection
@@ -1425,6 +1435,42 @@ def unicode_recovery_diagnostic(source):
     return result
 
 
+def numeric_batch_replay(source):
+    """Exercise original source chunks with synthetic missing fields, no AI or writes."""
+    import asyncio
+    from bemobi_document_translation import _VALUE_RE
+    from bemobi_numeric_recovery import recover_numeric_text
+
+    class PartialIdentityProvider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return payload
+            try:
+                fields = json.loads(payload)
+            except ValueError:
+                return payload
+            if len(fields) > 1:
+                return json.dumps(dict(list(fields.items())[:-1]), ensure_ascii=False)
+            return payload
+
+    details = []
+    for chunk_id, chunk in stable_chunks(source)[:MAX_DOCUMENT_CHUNKS]:
+        if not _VALUE_RE.search(chunk):
+            continue
+        trace = {}
+        recovered = asyncio.run(recover_numeric_text(
+            PartialIdentityProvider(), chunk, value_pattern=_VALUE_RE,
+            row_signature=financial_row_signature, trace=trace))
+        details.append({"chunk": chunk_id, "identity_roundtrip": recovered == chunk,
+                        "local_calls": trace.get("numeric_recovery_calls", 0),
+                        "partial_fields": trace.get("numeric_recovery_partial_fields", 0),
+                        "rejection": trace.get("numeric_recovery_rejection"),
+                        "detail": trace.get("numeric_recovery_batch_detail")})
+    return {"synthetic_missing_fields": True, "chunks_checked": len(details),
+            "identity_roundtrips": sum(item["identity_roundtrip"] for item in details),
+            "details": details}
+
+
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
     try:
@@ -1466,6 +1512,11 @@ def diagnose(folder):
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))
             if document_id in REPLAY_PARTS:
                 prepare_replay(folder, document_id, source)
+            if document_id == 1475:
+                try:
+                    print(json.dumps({"document_id": document_id, "numeric_batch_replay": numeric_batch_replay(source)}, sort_keys=True))
+                except Exception:
+                    print(json.dumps({"document_id": document_id, "numeric_batch_replay": "unavailable"}))
             if document_id == 292:
                 try:
                     print(json.dumps({"document_id": document_id, "unicode_recovery": unicode_recovery_diagnostic(source)}, sort_keys=True))
