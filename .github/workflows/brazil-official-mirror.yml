@@ -249,7 +249,7 @@ jobs:
 
   qualify-cds-sample:
     # One scoped research PR only, no production access or scheduled collection.
-    if: github.event_name == 'pull_request' && github.head_ref == 'research/1180-cds-contract-screen'
+    if: github.event_name == 'pull_request' && github.head_ref == 'research/1180-cds-lineage-coverage'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -265,5 +265,5 @@ jobs:
         run: |
           python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
           python3 -m pytest -q backend/tests/test_brazil_cds_probe.py
-      - name: Read five dated SEC PPD archives without credentials
+      - name: Read ten dated SEC PPD archives without credentials
         run: python3 tools/probe_brazil_cds.py
