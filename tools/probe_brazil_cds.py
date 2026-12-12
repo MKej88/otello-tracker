@@ -36,7 +36,9 @@ def assess(raw, expected_name):
         raise ValueError("csv_size")
     reader = csv.DictReader(io.StringIO(body.decode("utf-8-sig")))
     fields = set(reader.fieldnames or [])
-    if not fields.intersection(IDENTITY) or not {"Effective Date", "Expiration Date"}.issubset(fields):
+    if (not fields.intersection(IDENTITY)
+            or not {"Effective Date", "Expiration Date"}.issubset(fields)
+            or not fields.intersection({"Notional currency-Leg 1", "Notional currency-Leg 2"})):
         raise ValueError("unexpected_schema")
     counts = dict(rows=0, brazil_text_candidates=0, usd_candidates=0,
                   approximate_five_year_candidates=0, candidate_spread_fields=0,
@@ -60,12 +62,12 @@ def assess(raw, expected_name):
         if not 1700 <= days <= 1950:
             continue
         counts["approximate_five_year_candidates"] += 1
-        for name, prefixes in (("candidate_spread_fields", ("spread-leg ", "spread notation-leg ")),
-                               ("candidate_price_fields", ("price",)),
-                               ("candidate_fixed_rate_fields", ("fixed rate-leg ",))):
-            if any(k.lower() in {"price"} if name == "candidate_price_fields"
-                   else any(k.lower().startswith(p) for p in prefixes)
-                   for k, v in row.items() if v and v.strip()):
+        for name, columns in (
+            ("candidate_spread_fields", ("Spread-Leg 1", "Spread-Leg 2")),
+            ("candidate_price_fields", ("Price",)),
+            ("candidate_fixed_rate_fields", ("Fixed rate-Leg 1", "Fixed rate-Leg 2")),
+        ):
+            if any((row.get(column) or "").strip() for column in columns):
                 counts[name] += 1
     return counts
 
