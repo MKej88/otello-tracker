@@ -29,6 +29,17 @@ BATCH_FAILURE_DETAILS = frozenset({
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 
 
+# Kun faste kategorier; aldri tegn, tekst eller modellrespons i diagnostikken.
+EDGE_CLASSES = frozenset({"letter", "mark", "punctuation", "symbol", "separator", "control", "number", "other"})
+
+
+def edge_class(char):
+    if char.isalpha():
+        return "letter"
+    return {"M": "mark", "P": "punctuation", "S": "symbol", "Z": "separator",
+            "C": "control", "N": "number"}.get(unicodedata.category(char)[0], "other")
+
+
 def _canonical_single_json_edge(value, boundaries):
     """Only remove unambiguous wrapping or source-duplicated punctuation.
 
@@ -234,6 +245,11 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                         if cleaned is not None:
                             trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
+                    if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
+                            and isinstance(values[key], str) and values[key].strip()):
+                        value = values[key].strip()
+                        trace["numeric_edge_first_class"] = edge_class(value[0])
+                        trace["numeric_edge_last_class"] = edge_class(value[-1])
                     return reject("invalid_batch")
             output[key] = cleaned
             continue
