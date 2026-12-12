@@ -552,6 +552,89 @@ async def requeue_edge_1475(repository, bucket, provider, *, now=None):
     return None
 
 
+# Ett nytt dokumentforsøk kun etter bestått live-probe (#1242).
+FORMAT_1475_GUARD = """
+sd.id=1475 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND substr(sd.published_at,1,10)='2026-08-27'
+ AND sd.translation_processed_at='2026-12-12T14:32:31.431Z'
+ AND instr(sd.translation_error,'value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres')=1
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_type(sd.metadata_json,'$.translation_numeric_retry_1207')='object'
+   AND json_type(sd.metadata_json,'$.translation_hash_retry_1475')='object'
+   AND json_type(sd.metadata_json,'$.translation_batch_retry_1475')='object'
+   AND json_type(sd.metadata_json,'$.translation_edge_retry_1475')='object'
+   AND json_extract(sd.metadata_json,'$.translation_format_retry_1475') IS NULL
+ ELSE 0 END
+ AND EXISTS (SELECT 1 FROM runtime_state WHERE key='bemobi_1475_edge_probe_punctuation_v2'
+   AND CASE WHEN json_valid(value) THEN
+     json_extract(value,'$.status')='accepted'
+     AND json_type(value,'$.calls')='integer'
+     AND json_extract(value,'$.calls') BETWEEN 1 AND 24
+   ELSE 0 END)
+"""
+FORMAT_1475_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code
+FROM source_documents sd WHERE """ + FORMAT_1475_GUARD + " AND " + BUSY + """
+LIMIT 1
+"""
+FORMAT_1475_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_format_retry_1475',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + FORMAT_1475_GUARD + " AND " + BUSY + """
+ AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+def format_1475_retry_open(now=None):
+    from datetime import datetime, timezone
+    return (now or datetime.now(timezone.utc)) < datetime(2026, 12, 23, tzinfo=timezone.utc)
+
+
+async def requeue_format_1475(repository, bucket, provider, *, now=None):
+    """Verifiser originalen og reaktiver kun den eksakte feilede raden én gang."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not format_1475_retry_open(now)):
+        return None
+    rows = await repository.all(FORMAT_1475_SELECT, ())
+    for row in rows[:1]:
+        try:
+            digest = await verified_source(repository, bucket, row)
+            metadata = json.loads(row["metadata_json"])
+            marker, expected = recovery_source_digest(metadata)
+            if marker != "translation_edge_retry_1475" or expected != digest:
+                continue
+        except Exception:
+            continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            continue
+        try:
+            result = await repository.run(FORMAT_1475_UPDATE, (
+                digest, row["id"], row["url"], row["external_id"], row["published_at"],
+                row["translation_error"], row["metadata_json"], row["content_sha256"],
+                row["translated_pdf_key"],
+            ))
+        except Exception as exc:
+            return {"status": "unavailable", "stage": "update",
+                    "error_kind": recovery_error_kind(exc)}
+        if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+            return {"status": "requeued", "document_id": row["id"], "kind": "format_retry_1475"}
+    return None
+
+
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
@@ -569,6 +652,9 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         if targeted is not None:
             return targeted
         targeted = await requeue_edge_1475(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_format_1475(repository, bucket, provider)
         if targeted is not None:
             return targeted
         candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
