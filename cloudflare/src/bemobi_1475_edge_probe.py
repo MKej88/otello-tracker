@@ -18,7 +18,8 @@ from bemobi_financial_rows import financial_row_signature
 from bemobi_numeric_recovery import recover_numeric_text, EDGE_CLASSES, BATCH_FAILURE_DETAILS, MAX_CALLS
 from bemobi_translation_mirror import read_translation_mirror
 
-KEY = "bemobi_1475_edge_probe_1231"
+KEY = "bemobi_1475_edge_probe_punctuation_v2"
+PREVIOUS_KEY = "bemobi_1475_edge_probe_1231"
 EXPIRES = datetime(2026, 12, 23, tzinfo=timezone.utc)
 SELECT = """
 SELECT sd.url, sd.metadata_json
@@ -33,6 +34,13 @@ WHERE sd.id=1475 AND s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
    AND json_type(sd.metadata_json,'$.translation_edge_retry_1475')='object'
  ELSE 0 END
  AND NOT EXISTS (SELECT 1 FROM runtime_state WHERE key=?)
+ AND EXISTS (SELECT 1 FROM runtime_state WHERE key=?
+   AND CASE WHEN json_valid(value) THEN
+     json_extract(value,'$.status')='rejected'
+     AND json_extract(value,'$.numeric_edge_first_class')='letter'
+     AND json_extract(value,'$.numeric_edge_last_class')='punctuation'
+     AND json_extract(value,'$.numeric_recovery_batch_detail')='fragment_nonalpha_edge'
+   ELSE 0 END)
  AND NOT EXISTS (SELECT 1 FROM source_documents active JOIN sources src ON src.id=active.source_id
    WHERE src.code IN ('CVM','BEMOBI_IR') AND active.translation_status IN ('PENDING','PROCESSING'))
 LIMIT 1
@@ -85,7 +93,7 @@ async def run_edge_probe(repository, bucket, provider, *, now=None):
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
             or (now or datetime.now(timezone.utc)) >= EXPIRES):
         return None
-    rows = await repository.all(SELECT, (KEY,))
+    rows = await repository.all(SELECT, (KEY, PREVIOUS_KEY))
     if len(rows) != 1:
         return None
     row = rows[0]
