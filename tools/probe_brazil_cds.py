@@ -6,14 +6,14 @@ import json
 import re
 import sys
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from time import sleep
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DATES = ("2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
-         "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
+DATES = tuple((date(2026, 9, 13) + timedelta(days=i)).isoformat() for i in range(90))
 BASE = "https://pddata.dtcc.com/ppd/api/report/cumulative/sec/"
 MAX_ZIP = 5_000_000
 MAX_CSV = 15_000_000
@@ -79,6 +79,41 @@ def screen_candidate(row, report_date):
     return "rate_spread_candidate" if len(spreads) == 1 else "missing_or_ambiguous_spread"
 
 
+def expected_on_run_expiry(day):
+    """ISDA semiannual single-name convention; calendar roll, not a quote."""
+    if day >= date(day.year, 9, 20):
+        return date(day.year + 5, 12, 20)
+    if day >= date(day.year, 3, 20):
+        return date(day.year + 5, 6, 20)
+    return date(day.year + 4, 12, 20)
+
+
+def price_evidence(row):
+    """Classify spread/coupon/upfront coexistence, never infer conventional spread."""
+    spreads = []
+    coupons = []
+    for leg in ("1", "2"):
+        raw = (row.get("Spread-Leg " + leg) or "").strip()
+        notation = (row.get("Spread notation-Leg " + leg) or "").strip()
+        if raw and notation in {"3", "4"}:
+            spreads.append(Decimal(raw) * (10000 if notation == "3" else 1))
+        fixed = (row.get("Fixed rate-Leg " + leg) or "").strip()
+        if fixed:
+            try:
+                value = Decimal(fixed) * 10000
+                if value.is_finite():
+                    coupons.append(value)
+            except InvalidOperation:
+                pass
+    payment_columns = [k for k in row if k and k.lower().startswith("other payment type")]
+    upfront = any((row.get(k) or "").strip().upper() == "UFRO" for k in payment_columns)
+    if len(spreads) != 1:
+        return "ambiguous_spread", upfront
+    if not coupons:
+        return "no_usable_coupon", upfront
+    return ("equals_coupon" if spreads[0] in coupons else "differs_from_coupon"), upfront
+
+
 class LineageScreen:
     """Conservative sample-wide exclusions; no identifiers or prices emitted."""
     def __init__(self):
@@ -102,14 +137,16 @@ class LineageScreen:
             day, (row.get("Dissemination Identifier") or "").strip(),
             (row.get("Original Dissemination Identifier") or "").strip(),
             (row.get("Unique Product Identifier") or "").strip(),
-            row["Expiration Date"],
+            row["Expiration Date"], price_evidence(row),
         ))
 
     def summary(self, expected_days):
         groups = defaultdict(Counter)
         excluded = Counter()
         standard_dates = 0
-        for day, identity, original, upi, expiry in self.candidates:
+        roll_groups = defaultdict(lambda: defaultdict(Counter))
+        price_counts = Counter()
+        for day, identity, original, upi, expiry, evidence in self.candidates:
             if not self.complete_schema or not identity or original:
                 excluded["missing_or_linked_identity"] += 1
                 continue
@@ -126,11 +163,29 @@ class LineageScreen:
             end = date.fromisoformat(expiry)
             if end.day == 20 and end.month in (6, 12):
                 standard_dates += 1
+            if end == expected_on_run_expiry(date.fromisoformat(day)):
+                roll_groups[expiry][upi][day] += 1
+                price_counts[evidence[0]] += 1
+                if evidence[1]:
+                    price_counts["upfront_type_present"] += 1
         # Count distinct exact contracts and coverage without disclosing UPI.
         # Never combine different maturities or UPIs into one candidate series.
         best = max(groups.values(), key=lambda x: (len(x), sum(x.values()),
                    sum(v >= 2 for v in x.values())), default=Counter())
+        roll_summary = []
+        for expiry in sorted({expected_on_run_expiry(date.fromisoformat(day)).isoformat() for day in expected_days}):
+            possible = [day for day in expected_days if date.fromisoformat(day).weekday() < 5
+                        and expected_on_run_expiry(date.fromisoformat(day)).isoformat() == expiry]
+            products = roll_groups.get(expiry, {})
+            best_roll = max(products.values(), key=lambda x: (len(x), sum(x.values())), default=Counter())
+            roll_summary.append({"expected_expiry": expiry, "weekday_dates": len(possible),
+                                 "distinct_upis": len(products),
+                                 "best_contract_weekdays": sum(day in best_roll for day in possible),
+                                 "best_contract_weekdays_ge2": sum(best_roll[day] >= 2 for day in possible),
+                                 "best_contract_observations": sum(best_roll.values())})
         return {
+            "on_run_screen": roll_summary,
+            "on_run_price_evidence": dict(price_counts),
             "schema_complete": self.complete_schema,
             "sample_days": len(expected_days),
             "screened_candidates": len(self.candidates),
@@ -175,6 +230,8 @@ def assess(raw, expected_name, lineage=None):
             raise ValueError("row_limit_or_shape")
         if lineage is not None:
             lineage.observe(row)
+            if len(lineage.ids) > 1_000_000 or len(lineage.linked) > 1_000_000:
+                raise ValueError("sample_identity_limit")
         if not any(BRAZIL.search(row.get(field) or "") for field in IDENTITY):
             continue
         counts["brazil_text_candidates"] += 1
@@ -209,7 +266,10 @@ def main():
     failures = 0
     lineage = LineageScreen()
     completed = []
-    for day in DATES:
+    missing_weekends = []
+    for index, day in enumerate(DATES):
+        if index:
+            sleep(1)
         stem = "SEC_CUMULATIVE_CREDITS_" + day.replace("-", "_")
         try:
             with opener.open(Request(BASE + stem + ".zip", headers={"Accept": "application/zip, application/octet-stream"}), timeout=15) as response:
@@ -222,6 +282,10 @@ def main():
             completed.append(day)
             print(json.dumps({"date": day, "status": "sample_read", **result}, sort_keys=True))
         except Exception as exc:
+            if isinstance(exc, HTTPError) and exc.code == 404 and date.fromisoformat(day).weekday() >= 5:
+                missing_weekends.append(day)
+                print(json.dumps({"date": day, "status": "weekend_archive_missing"}))
+                continue
             failures += 1
             result = {"date": day, "status": "unavailable", "error_type": type(exc).__name__}
             if isinstance(exc, HTTPError):
@@ -229,11 +293,12 @@ def main():
             print(json.dumps(result, sort_keys=True))
             if isinstance(exc, HTTPError) and exc.code in (401, 403, 429):
                 break
-    if len(completed) == len(DATES):
-        print(json.dumps({"sample_lineage": lineage.summary(completed)}, sort_keys=True))
+    if len(completed) + len(missing_weekends) == len(DATES):
+        print(json.dumps({"sample_lineage": lineage.summary(DATES), "archives_read": len(completed),
+                          "missing_weekend_archives": len(missing_weekends)}, sort_keys=True))
     else:
         print(json.dumps({"sample_lineage": "incomplete", "completed_days": len(completed)}))
-    print("Coverage screen only: exact-name matches are not authoritative UPI confirmation; tenor is approximate; lifecycle revisions across files are not resolved; no prices or spreads published.")
+    print("Coverage screen only: exact-name matches are not authoritative UPI confirmation; tenor is approximate; linked records are excluded within available archives only; reported spread semantics are not confirmed; no prices or spreads published.")
     return 1 if failures else 0
 
 
