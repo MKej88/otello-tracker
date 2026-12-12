@@ -748,3 +748,12 @@ def test_batch_retry_diagnostic_uses_actual_guard_and_separate_marker(capsys):
         assert result()["eligible_before_source_and_ai_checks"] is False
     row["document_id"] = 999
     assert result() == "unavailable"
+
+
+def test_numeric_edge_replay_exercises_strict_json_wrapper_without_source_logging():
+    from diagnose_bemobi_five_documents import numeric_batch_replay
+    result = numeric_batch_replay("Receita 100\nCustos 200\nMargem 300", wrap_single=True)
+    assert result["synthetic_wrapped_single_fields"]
+    assert result["chunks_checked"] == result["identity_roundtrips"] == 1
+    assert result["details"][0]["edge_recovered"] == 1
+    assert "Receita" not in str(result)
