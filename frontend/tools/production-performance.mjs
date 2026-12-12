@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { screenState } from "./performance-screen-state.mjs";
 import { median, classifiedApiSamples } from "./performance-trend-core.mjs";
-import { cloudflareColo, watchUndiciRequest } from "./api-network-phases.mjs";
+import { cloudflareColo, watchUndiciRequest, originPeerComparison } from "./api-network-phases.mjs";
 import { slowTraceCandidates } from "./trace-candidates.mjs";
 import { summarizeCpuProfile } from "./cpu-profile-summary.mjs";
 import { parseBrazilServerTiming, parseNavHistoryServerTiming, parseOtelloOriginTiming, parseWorkerFetchTiming, parseFxServerTiming } from "./server-timing.mjs";
@@ -939,6 +939,23 @@ async function main() {
     "ASGI-adapter inkluderer FastAPI, og FastAPI-middleware omfatter også ventetid i endepunkter. Disse tallene kan ikke summeres som uavhengige faser.",
     "D1-målingene gjelder kun Nyheter og Datakvalitet. D1-lesetid summerer databaseoppslag i én forespørsel og kan overstige veggklokketiden ved parallellitet; den er ikke en egen oppstartsfase.",
     "Cloudflare-cache HIT kan videreføre måleheadere fra en tidligere MISS; tabellen viser kun første prøve.",
+    "",
+    "### Nyheter – sammenligning med samme Cloudflare-datasenter",
+    "",
+    ...(() => {
+      const samples = originPeerComparison(result.api);
+      const ms = value => Number.isFinite(value) ? value + " ms" : "–";
+      return samples.length ? samples.map(p =>
+        "- Prøve " + (p.index + 1) + " (" + p.colo + "): sendt → headere " +
+        ms(p.sentMs) + ", Python fetch " + ms(p.fetchMs) +
+        ", resttid " + ms(p.remainderMs) + "; øvrige endepunkter: median resttid " +
+        ms(p.peerRemainderMedianMs) + " (" + p.peerCount + " endepunkter); " +
+        "samme endepunkt ved HIT: median sendt → headere " +
+        ms(p.hitSendToHeadersMedianMs) + " (" + p.hitCount + " prøver)."
+      ) : ["Ingen sammenlignbar origin-prøve med komplett timing og datasenter."];
+    })(),
+    "",
+    "Kun eksplisitte MISS/DYNAMIC/BYPASS med gyldig Python-timing brukes som origin-bevis. HIT er kun ekstern referanse, ikke et nytt origin-mål. Samme datasenter betyr ikke nødvendigvis samme isolat; differansene beviser ikke cold start. Ingen ekstra forespørsler eller endring i trendterskler.",
     "",
     "### Nyheter – fasefordeling ved cache MISS",
     "",
