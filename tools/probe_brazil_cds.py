@@ -7,11 +7,13 @@ import re
 import sys
 import zipfile
 from datetime import date, datetime, timezone
+from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-DATES = ("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
+DATES = ("2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+         "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11")
 BASE = "https://pddata.dtcc.com/ppd/api/report/cumulative/sec/"
 MAX_ZIP = 5_000_000
 MAX_CSV = 15_000_000
@@ -77,7 +79,73 @@ def screen_candidate(row, report_date):
     return "rate_spread_candidate" if len(spreads) == 1 else "missing_or_ambiguous_spread"
 
 
-def assess(raw, expected_name):
+class LineageScreen:
+    """Conservative sample-wide exclusions; no identifiers or prices emitted."""
+    def __init__(self):
+        self.ids = Counter()
+        self.linked = set()
+        self.candidates = []
+        self.complete_schema = True
+
+    def observe(self, row):
+        identity = (row.get("Dissemination Identifier") or "").strip()
+        original = (row.get("Original Dissemination Identifier") or "").strip()
+        if identity:
+            self.ids[identity] += 1
+        if original:
+            # Do not try to replace corrected prices or resolve chains in a
+            # bounded sample. Exclude even benign linked events conservatively.
+            self.linked.add(original)
+
+    def candidate(self, row, day):
+        self.candidates.append((
+            day, (row.get("Dissemination Identifier") or "").strip(),
+            (row.get("Original Dissemination Identifier") or "").strip(),
+            (row.get("Unique Product Identifier") or "").strip(),
+            row["Expiration Date"],
+        ))
+
+    def summary(self, expected_days):
+        groups = defaultdict(Counter)
+        excluded = Counter()
+        standard_dates = 0
+        for day, identity, original, upi, expiry in self.candidates:
+            if not self.complete_schema or not identity or original:
+                excluded["missing_or_linked_identity"] += 1
+                continue
+            if self.ids[identity] != 1:
+                excluded["duplicate_dissemination_id"] += 1
+                continue
+            if identity in self.linked:
+                excluded["referenced_by_later_or_linked_event"] += 1
+                continue
+            if not upi:
+                excluded["missing_upi"] += 1
+                continue
+            groups[(upi, expiry)][day] += 1
+            end = date.fromisoformat(expiry)
+            if end.day == 20 and end.month in (6, 12):
+                standard_dates += 1
+        # Count distinct exact contracts and coverage without disclosing UPI.
+        # Never combine different maturities or UPIs into one candidate series.
+        best = max(groups.values(), key=lambda x: (len(x), sum(x.values()),
+                   sum(v >= 2 for v in x.values())), default=Counter())
+        return {
+            "schema_complete": self.complete_schema,
+            "sample_days": len(expected_days),
+            "screened_candidates": len(self.candidates),
+            "excluded": dict(excluded),
+            "remaining_candidates": sum(sum(x.values()) for x in groups.values()),
+            "exact_upi_expiry_groups": len(groups),
+            "june_december_20_candidates": standard_dates,
+            "best_single_contract_days": len(best),
+            "best_single_contract_days_ge2": sum(v >= 2 for v in best.values()),
+            "best_single_contract_days_ge3": sum(v >= 3 for v in best.values()),
+            "best_single_contract_observations": sum(best.values()),
+        }
+
+
+def assess(raw, expected_name, lineage=None):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         entries = archive.infolist()
         if (len(entries) != 1 or entries[0].filename != expected_name
@@ -93,6 +161,9 @@ def assess(raw, expected_name):
             or not {"Effective Date", "Expiration Date"}.issubset(fields)
             or not fields.intersection({"Notional currency-Leg 1", "Notional currency-Leg 2"})):
         raise ValueError("unexpected_schema")
+    if lineage is not None:
+        lineage.complete_schema &= {"Dissemination Identifier", "Original Dissemination Identifier",
+                                    "Unique Product Identifier"}.issubset(fields)
     counts = dict(rows=0, brazil_text_candidates=0, usd_candidates=0,
                   approximate_five_year_candidates=0, candidate_spread_fields=0,
                   candidate_price_fields=0, candidate_fixed_rate_fields=0)
@@ -102,6 +173,8 @@ def assess(raw, expected_name):
         counts["rows"] += 1
         if counts["rows"] > 50_000 or None in row:
             raise ValueError("row_limit_or_shape")
+        if lineage is not None:
+            lineage.observe(row)
         if not any(BRAZIL.search(row.get(field) or "") for field in IDENTITY):
             continue
         counts["brazil_text_candidates"] += 1
@@ -119,6 +192,8 @@ def assess(raw, expected_name):
         counts["approximate_five_year_candidates"] += 1
         reason = screen_candidate(row, report_date)
         funnel[reason] = funnel.get(reason, 0) + 1
+        if lineage is not None and reason == "rate_spread_candidate":
+            lineage.candidate(row, report_date)
         for name, columns in (
             ("candidate_spread_fields", ("Spread-Leg 1", "Spread-Leg 2")),
             ("candidate_price_fields", ("Price",)),
@@ -132,6 +207,8 @@ def assess(raw, expected_name):
 def main():
     opener = build_opener(NoRedirect())
     failures = 0
+    lineage = LineageScreen()
+    completed = []
     for day in DATES:
         stem = "SEC_CUMULATIVE_CREDITS_" + day.replace("-", "_")
         try:
@@ -141,7 +218,8 @@ def main():
                 data = response.read(MAX_ZIP + 1)
             if len(data) > MAX_ZIP:
                 raise ValueError("zip_size")
-            result = assess(data, stem + ".csv")
+            result = assess(data, stem + ".csv", lineage)
+            completed.append(day)
             print(json.dumps({"date": day, "status": "sample_read", **result}, sort_keys=True))
         except Exception as exc:
             failures += 1
@@ -151,6 +229,10 @@ def main():
             print(json.dumps(result, sort_keys=True))
             if isinstance(exc, HTTPError) and exc.code in (401, 403, 429):
                 break
+    if len(completed) == len(DATES):
+        print(json.dumps({"sample_lineage": lineage.summary(completed)}, sort_keys=True))
+    else:
+        print(json.dumps({"sample_lineage": "incomplete", "completed_days": len(completed)}))
     print("Coverage screen only: exact-name matches are not authoritative UPI confirmation; tenor is approximate; lifecycle revisions across files are not resolved; no prices or spreads published.")
     return 1 if failures else 0
 
