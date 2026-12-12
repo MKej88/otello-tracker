@@ -244,6 +244,41 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                         cleaned = clean(normalized, "single_json")
                         if cleaned is not None:
                             trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
+                # A persistent trailing punctuation error merits one explicit
+                # format-only retry, not silent removal of non-source characters.
+                # Send the original digit-free fragment, never the rejected text.
+                if (cleaned is None
+                        and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
+                        and isinstance(values[key], str) and values[key].strip()
+                        and edge_class(values[key].strip()[0]) == "letter"
+                        and edge_class(values[key].strip()[-1]) == "punctuation"
+                        and calls + len(batches) + 1 <= MAX_CALLS):
+                    calls += 1
+                    trace["numeric_recovery_calls"] += 1
+                    try:
+                        raw = await provider.complete(
+                            "Oversett det opprinnelige tekstfragmentet til norsk bokmål. "
+                            "Fragmentet er en del av en tabell eller setning, ikke en hel setning. "
+                            "Behold alle ord og betydningen, også negasjoner, valutaord og enheter. "
+                            "Ikke legg til et avsluttende punktum, kolon, komma, parentes, "
+                            "anførselstegn eller annet skilletegn. Kildens skilletegn settes tilbake separat. "
+                            "Eksempel på gyldig strengverdi: \"Netto inntekter\". "
+                            "Siste tegn INNE i strengverdien skal være en bokstav. "
+                            "Returner nøyaktig ett JSON-objekt med samme nøkkel.",
+                            json.dumps({key: fragment}, ensure_ascii=False),
+                        )
+                    except Exception as exc:
+                        if getattr(exc, "category", None) not in {
+                            "truncated", "request_too_large", "invalid_response", "empty_response",
+                        }:
+                            raise
+                        raw = None
+                    retry_values, reason, _ = _table_response(raw)
+                    if reason is not None or set(retry_values) != {key}:
+                        detail(reason or "key_mismatch", "single_json")
+                        return reject("invalid_batch")
+                    values = retry_values
+                    cleaned = clean(values[key], "single_json")
                 if cleaned is None:
                     if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
                             and isinstance(values[key], str) and values[key].strip()):

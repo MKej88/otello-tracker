@@ -1150,12 +1150,18 @@ def collect(folder):
     collect_edge_retry_evidence(query)
     # Kun faste kategorier fra engangsdiagnosen, aldri modelltekst.
     try:
-        from bemobi_1475_edge_probe import KEY, safe_result
+        from bemobi_1475_edge_probe import KEY, PREVIOUS_KEY, safe_result
         rows = query("SELECT value FROM runtime_state WHERE key=?", (KEY,))["results"]
         edge_probe = safe_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
     except Exception:
         edge_probe = {"status": "unavailable"}
     print(json.dumps({"document_id": 1475, "numeric_edge_probe": edge_probe}, sort_keys=True))
+    try:
+        old = query("SELECT value FROM runtime_state WHERE key=?", (PREVIOUS_KEY,))["results"]
+        prior = safe_result(json.loads(old[0]["value"])) if len(old) == 1 else {"status": "not_run"}
+    except Exception:
+        prior = {"status": "unavailable"}
+    print(json.dumps({"document_id": 1475, "numeric_edge_probe_previous": prior}, sort_keys=True))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
