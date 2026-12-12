@@ -1595,6 +1595,15 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             recovery = {"status": "unavailable", "stage": stage,
                         "error_kind": recovery_error_kind(exc)}
     result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
+    # Diagnose kun når ordinær oversettelse ikke har valgt dokumenter.
+    # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
+    edge_probe = None
+    if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
+        try:
+            from bemobi_1475_edge_probe import run_edge_probe
+            edge_probe = await run_edge_probe(repository, bucket, provider)
+        except Exception:
+            edge_probe = {"status": "unavailable"}
     queue = await translation_queue_health(repository)
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
@@ -1603,6 +1612,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         "ai_probe": probe or {"status": "not_run"},
         "diagnostics": diagnostics,
         **({"numeric_recovery_campaign": recovery} if recovery is not None else {}),
+        **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "
