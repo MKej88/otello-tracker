@@ -120,3 +120,16 @@ def test_bounded_repair_makes_progress(monkeypatch):
     assert len(repo.materialized) == 10
     assert run(repo)["status"] == "ok"
     assert len(repo.materialized) == 12
+
+
+def test_repair_stale_materialized_ona(monkeypatch):
+    existing = row("2026-11-24", "82.5", [component()], "ESTIMATED_NET")
+    existing["composition_json"] = json.dumps([
+        {"key": "ona", "details": {"reported_ona_mnok": 0.00009}},
+    ])
+    repo = Repository([existing])
+    setup(monkeypatch, repo)
+    result = run(repo)
+    assert result["status"] == "ok"
+    assert "materialized_ona_mismatch" in result["repaired"][0]["original_mismatches"]
+    assert repo.materialized == ["2026-11-24"]
