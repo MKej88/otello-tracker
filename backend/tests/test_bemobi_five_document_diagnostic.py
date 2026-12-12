@@ -712,3 +712,39 @@ def test_numeric_batch_replay_is_local_and_does_not_emit_source():
     assert result["chunks_checked"] == result["identity_roundtrips"] == 1
     assert result["details"][0]["partial_fields"] == 2
     assert "Receita" not in str(result)
+
+
+def test_batch_retry_diagnostic_uses_actual_guard_and_separate_marker(capsys):
+    import json
+    from unittest.mock import patch
+    from diagnose_bemobi_five_documents import collect_batch_retry_evidence, BATCH_RETRY_SQL
+    row = {"document_id": 1475, "status": "FAILED", "attempts": 3,
+           "eligible": 1, "idle": 1, "marked": 0, "private": "never_log"}
+
+    def query(sql, params):
+        assert sql == BATCH_RETRY_SQL and params == (1475,)
+        assert "translation_batch_retry_1475" in sql
+        assert "translation_hash_retry_1475" in sql
+        assert "2026-12-11T13:34:44.893Z" in sql
+        return {"results": [row]}
+
+    def result():
+        collect_batch_retry_evidence(query)
+        output = capsys.readouterr().out
+        assert "never_log" not in output
+        return json.loads(output)["targeted_batch_retry_1475"]
+
+    with patch("diagnose_bemobi_five_documents.batch_1475_retry_open", return_value=True):
+        assert result()["eligible_before_source_and_ai_checks"] is True
+        row["idle"] = 0
+        assert result()["eligible_before_source_and_ai_checks"] is False
+        row.update(status="FAILED", idle=1, eligible=0, marked=1)
+        assert result()["marked"] == 1
+        assert result()["eligible_before_source_and_ai_checks"] is False
+        row["status"] = "READY"
+        assert result()["status"] == "READY"
+    row.update(eligible=1, marked=0)
+    with patch("diagnose_bemobi_five_documents.batch_1475_retry_open", return_value=False):
+        assert result()["eligible_before_source_and_ai_checks"] is False
+    row["document_id"] = 999
+    assert result() == "unavailable"
