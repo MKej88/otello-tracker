@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from decimal import Decimal, InvalidOperation
 
 EX = "2026-11-18"
@@ -115,6 +116,59 @@ def evaluate(action, holding, fx, movements, cash, ona, nav, interval, full):
     return {"verified": all(checks.values()), "checks": checks, "amounts": amounts}
 
 
+
+def cash_bridge_evidence(cash, anchor, movements):
+    """Reproduce the documented known-flows-only cash timing policy, with evidence."""
+    anchor_date = anchor["as_of_date"]
+    if len(movements) > 500:
+        raise ValueError("Too many cash movements for bounded audit")
+    if not anchor_date <= PRE:
+        raise ValueError("Unexpected reported cash anchor")
+    modeled = {PRE: Decimal("0"), PAID: Decimal("0")}
+    raw_interval = Decimal("0")
+    interval_rows = []
+    exclusions = []
+    for row in movements:
+        day = row["movement_date"]
+        if not anchor_date < day <= PAID:
+            raise ValueError("Movement outside audit interval")
+        raw = num(row["amount_nok"])
+        amount = raw
+        match = re.search(r"during\s+(20\d{2}-\d{2}-\d{2})[–-](20\d{2}-\d{2}-\d{2})",
+                          str(row.get("description") or ""), re.I)
+        if row["movement_type"] == "OTELLO_BUYBACK" and match and match.group(1) <= anchor_date < day:
+            amount = Decimal("0")
+            exclusions.append(dict(id=row["id"], movement_date=day,
+                period_start=match.group(1), period_end=match.group(2), amount_nok=str(raw)))
+        for target in modeled:
+            if day <= target:
+                modeled[target] += amount
+        if day > PRE:
+            raw_interval += raw
+            interval_rows.append(dict(id=row["id"], movement_date=day,
+                movement_type=row["movement_type"], source_document_id=row["source_document_id"],
+                raw_nok=str(raw), modeled_nok=str(amount),
+                period=list(match.groups()) if match else None))
+    dates = {}
+    for target, expected in modeled.items():
+        stored = cash[target]
+        cumulative = num(stored["cumulative_known_movements_nok"])
+        dates[target] = {
+            "stored_cash_nok": str(num(stored["cash_nok"])),
+            "stored_cumulative_nok": str(cumulative),
+            "expected_cumulative_nok": str(expected),
+            "cumulative_difference_nok": str(cumulative - expected),
+            "implied_anchor_cash_nok": str(num(stored["cash_nok"]) - cumulative),
+            "stored_anchor_date": stored["period_start_date"],
+            "matches": stored["period_start_date"] == anchor_date and near(cumulative, expected),
+        }
+    interval = modeled[PAID] - modeled[PRE]
+    return {"anchor": anchor, "dates": dates, "interval_rows": interval_rows,
+            "cross_anchor_exclusions": exclusions, "raw_interval_nok": str(raw_interval),
+            "modeled_interval_nok": str(interval),
+            "verified": all(d["matches"] for d in dates.values())}
+
+
 def report(query):
     def rows(sql, params=()):
         if not sql.lstrip().upper().startswith("SELECT "):
@@ -156,12 +210,22 @@ def report(query):
     nav = one("""SELECT nav_scope,status,cash_estimate_nok,other_net_assets_nok,bemobi_value_nok,nav_total_nok
         FROM nav_snapshots WHERE nav_scope='FULL' AND calculation_version='full-market-nav-daily-v2'
         AND substr(as_of_at,1,10)=? ORDER BY as_of_at DESC,id DESC LIMIT 1""", (PAID,))
-    interval = one("""SELECT COALESCE(SUM(CAST(amount_nok AS REAL)),0) AS total
-        FROM cash_movements WHERE movement_date>? AND movement_date<=?""", (PRE, PAID))["total"]
+    anchor = one("""SELECT id,as_of_date,amount_nok,reported_amount,reported_currency,source_document_id
+        FROM cash_anchors WHERE anchor_type='REPORTED' AND as_of_date<=?
+        ORDER BY as_of_date DESC,id DESC LIMIT 1""", (PAID,))
+    bridge_rows = rows("""SELECT id,movement_date,movement_type,amount_nok,source_document_id,description
+        FROM cash_movements WHERE movement_date>? AND movement_date<=?
+        ORDER BY movement_date,id LIMIT 501""", (anchor["as_of_date"], PAID))
+    bridge = cash_bridge_evidence(cash, anchor, bridge_rows)
+    print("CASH_BRIDGE_1235", json.dumps(bridge, ensure_ascii=False, sort_keys=True))
+    interval = bridge["modeled_interval_nok"]
     full = one("""SELECT id,status,json_extract(metadata_json,'$.target_date') AS target_date
         FROM job_runs WHERE job_name='cloudflare_full_refresh' AND json_valid(metadata_json)
         AND json_extract(metadata_json,'$.target_date')>=? ORDER BY id DESC LIMIT 1""", (PAID,))
-    return evaluate(action, holding, fx, movements, cash, ona, nav, interval, full)
+    result = evaluate(action, holding, fx, movements, cash, ona, nav, interval, full)
+    result["checks"]["cash_cumulative_reconciled"] = bridge["verified"]
+    result["verified"] = result["verified"] and bridge["verified"]
+    return result
 
 
 
