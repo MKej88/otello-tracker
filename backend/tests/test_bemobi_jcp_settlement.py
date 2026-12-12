@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4
+from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, cash_bridge_evidence
 
 
 class SettlementTest(unittest.TestCase):
@@ -108,3 +108,44 @@ class Q4AnnouncementTest(unittest.TestCase):
             receivable_components_json='[{"corporate_action_id":21}]')])["verified"])
         self.assertFalse(self.check([action], cash=[dict(id=1,
             movement_date="2026-12-12", movement_type="BEMOBI_JCP")])["verified"])
+
+
+class CashBridgeEvidenceTest(unittest.TestCase):
+    def fixture(self):
+        anchor = dict(as_of_date="2026-09-30", id=1)
+        cash = {
+            PRE: dict(cash_nok="90", cumulative_known_movements_nok="-10", period_start_date="2026-09-30"),
+            PAID: dict(cash_nok="120", cumulative_known_movements_nok="20", period_start_date="2026-09-30"),
+        }
+        rows = [
+            dict(id=1, movement_date="2026-11-27", movement_type="OTELLO_BUYBACK",
+                 amount_nok="-10", source_document_id=1, description="during 2026-11-23–2026-11-27"),
+            dict(id=2, movement_date=PAID, movement_type="BEMOBI_JCP",
+                 amount_nok="30", source_document_id=2, description=""),
+            dict(id=3, movement_date=PAID, movement_type="OTELLO_BUYBACK",
+                 amount_nok="-5", source_document_id=3, description="during 2026-09-28–2026-11-30"),
+        ]
+        return cash, anchor, rows
+
+    def test_cross_anchor_exclusion_matches_policy(self):
+        result = cash_bridge_evidence(*self.fixture())
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["raw_interval_nok"], "25")
+        self.assertEqual(result["modeled_interval_nok"], "30")
+        self.assertEqual(result["cross_anchor_exclusions"][0]["id"], 3)
+
+    def test_late_buyback_requires_updated_estimates(self):
+        cash, anchor, rows = self.fixture()
+        rows[2]["description"] = "during 2026-11-23–2026-11-30"
+        result = cash_bridge_evidence(cash, anchor, rows)
+        self.assertFalse(result["verified"])
+        self.assertEqual(result["modeled_interval_nok"], "25")
+        self.assertEqual(result["dates"][PAID]["cumulative_difference_nok"], "5")
+        cash[PAID].update(cash_nok="115", cumulative_known_movements_nok="15")
+        self.assertTrue(cash_bridge_evidence(cash, anchor, rows)["verified"])
+
+    def test_both_stale_even_if_interval_unchanged(self):
+        cash, anchor, rows = self.fixture()
+        cash[PRE].update(cash_nok="91", cumulative_known_movements_nok="-9")
+        cash[PAID].update(cash_nok="121", cumulative_known_movements_nok="21")
+        self.assertFalse(cash_bridge_evidence(cash, anchor, rows)["verified"])
