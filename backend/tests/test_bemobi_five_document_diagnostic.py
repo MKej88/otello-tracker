@@ -794,3 +794,41 @@ def test_edge_retry_diagnostic_uses_actual_guard_and_separate_marker(capsys):
     row["document_id"] = 999
     assert result() == "unavailable"
 
+
+
+def test_format_retry_diagnostic_uses_actual_guard_and_separate_marker(capsys):
+    import json
+    from unittest.mock import patch
+    from diagnose_bemobi_five_documents import collect_format_retry_evidence, FORMAT_RETRY_SQL
+    row = {"document_id": 1475, "status": "FAILED", "attempts": 3,
+           "eligible": 1, "idle": 1, "marked": 0, "private": "never_log"}
+
+    def query(sql, params):
+        assert sql == FORMAT_RETRY_SQL and params == (1475,)
+        assert "translation_edge_retry_1475" in sql
+        assert "translation_format_retry_1475" in sql
+        assert "bemobi_1475_edge_probe_punctuation_v2" in sql
+        assert "2026-12-12T14:32:31.431Z" in sql
+        return {"results": [row]}
+
+    def result():
+        collect_format_retry_evidence(query)
+        output = capsys.readouterr().out
+        assert "never_log" not in output
+        return json.loads(output)["targeted_format_retry_1475"]
+
+    with patch("diagnose_bemobi_five_documents.format_1475_retry_open", return_value=True):
+        assert result()["eligible_before_source_and_ai_checks"] is True
+        row["idle"] = 0
+        assert result()["eligible_before_source_and_ai_checks"] is False
+        row.update(status="FAILED", idle=1, eligible=0, marked=1)
+        assert result()["marked"] == 1
+        assert result()["eligible_before_source_and_ai_checks"] is False
+        row["status"] = "READY"
+        assert result()["status"] == "READY"
+    row.update(eligible=1, marked=0)
+    with patch("diagnose_bemobi_five_documents.format_1475_retry_open", return_value=False):
+        assert result()["eligible_before_source_and_ai_checks"] is False
+    row["document_id"] = 999
+    assert result() == "unavailable"
+
