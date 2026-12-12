@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import deque
 
 from bemobi_financial_rows import _table_response
@@ -26,6 +27,33 @@ BATCH_FAILURE_DETAILS = frozenset({
     "retry_budget", "single_field_json", "provider_response",
 })
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
+
+
+def _canonical_single_json_edge(value, boundaries):
+    """Only remove unambiguous wrapping or source-duplicated punctuation.
+
+    No signs, brackets, digits, units, or arbitrary edge characters are stripped.
+    A duplicated suffix must already exist at every occurrence of the fragment.
+    The caller revalidates the entire string and reconstructed source.
+    """
+    if not isinstance(value, str) or len(value) > MAX_SOURCE_CHARS:
+        return value
+    original = value.strip()
+    if not original or re.search(_LINE_BREAKS, original):
+        return value
+    candidate = unicodedata.normalize("NFC", original)
+    # A single pair of ASCII double quotes surrounding a complete value in
+    # an already strictly parsed JSON string is a redundant output wrapper.
+    if (len(candidate) > 2 and candidate[0] == candidate[-1] == '"'
+            and '"' not in candidate[1:-1]):
+        candidate = candidate[1:-1]
+    # Only punctuation already copied verbatim from each source slot.
+    if (candidate and candidate[-1] in ".:,;!?" and boundaries
+            and all(suffix.startswith(candidate[-1]) for _, suffix in boundaries)):
+        candidate = candidate[:-1]
+    if not candidate or not candidate[0].isalpha() or not candidate[-1].isalpha():
+        return value
+    return candidate
 
 
 async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace):
@@ -194,6 +222,15 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     detail(reason or "key_mismatch", "single_json")
                     return reject("invalid_batch")
                 cleaned = clean(values[key], "single_json")
+                if (cleaned is None and trace.get("numeric_recovery_batch_detail")
+                        == "fragment_nonalpha_edge"):
+                    boundaries = [(prefix, suffix) for _, prefix, suffix, slot_key in slots
+                                  if slot_key == key]
+                    normalized = _canonical_single_json_edge(values[key], boundaries)
+                    if normalized != values[key]:
+                        cleaned = clean(normalized, "single_json")
+                        if cleaned is not None:
+                            trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
                     return reject("invalid_batch")
             output[key] = cleaned
