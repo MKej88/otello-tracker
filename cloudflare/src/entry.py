@@ -269,6 +269,7 @@ class FullRefreshWorkflow(WorkflowEntrypoint):
         )
         from bemobi_receivable_history_repair import repair_late_bemobi_receivable_history
         from cash_history_repair import repair_late_cash_history
+        from bemobi_distribution_reconciliation import reconcile_bemobi_distributions
         from bemobi_web_refresh_runtime import refresh_bemobi_web
         from bemobi_document_translation import (
             DEFAULT_WORKERS_AI_MODEL,
@@ -735,6 +736,26 @@ class FullRefreshWorkflow(WorkflowEntrypoint):
             if late_cash.get("status") != "ok" and nav_result.get("status") == "ok":
                 nav_result["status"] = "partial"
             await renew_lock("after historical cash")
+
+            @step.do(
+                "reconcile Bemobi distribution lifecycle",
+                config={"retries": {"limit": 2, "delay": "15 seconds"}, "timeout": "5 minutes"},
+            )
+            async def distribution_reconciliation_step():
+                repository = PerformanceD1WriteRepository(self.env.DB)
+                result = await reconcile_bemobi_distributions(
+                    repository, target_date=target_date, nav_date=nav_result.get("nav_date"),
+                )
+                return {**result, "repository": repository.performance_metrics()}
+
+            try:
+                distribution_reconciliation = await distribution_reconciliation_step()
+            except Exception as exc:
+                distribution_reconciliation = error_result(exc)
+            nav_result["distribution_reconciliation"] = distribution_reconciliation
+            if distribution_reconciliation.get("status") != "ok" and nav_result.get("status") == "ok":
+                nav_result["status"] = "partial"
+            await renew_lock("after distribution reconciliation")
 
             @step.do(
                 "D1 data health preflight",
