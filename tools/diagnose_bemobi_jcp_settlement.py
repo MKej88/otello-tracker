@@ -281,10 +281,29 @@ def report_q4(query):
     return result
 
 
+def report_lifecycle(query):
+    """Read the persisted general lifecycle control, including failure reasons."""
+    rows = query("""SELECT id,status,finished_at,
+        json_extract(metadata_json,'$.target_date') AS target_date,
+        json_extract(metadata_json,'$.nav.distribution_reconciliation') AS lifecycle,
+        json_extract(metadata_json,'$.critical_errors') AS critical_errors,
+        json_extract(metadata_json,'$.nav.cash_history_repair') AS cash_repair
+        FROM job_runs WHERE job_name='cloudflare_full_refresh'
+        AND json_valid(metadata_json) ORDER BY id DESC LIMIT 1""", ())["results"]
+    if len(rows) != 1:
+        raise ValueError("Missing full refresh")
+    row = rows[0]
+    for key in ("lifecycle", "critical_errors", "cash_repair"):
+        if isinstance(row.get(key), str):
+            row[key] = json.loads(row[key])
+    return row
+
+
 if __name__ == "__main__":
     from reactivate_bemobi_translation_documents import d1_client
     try:
         query = d1_client("CLOUDFLARE_READ_TOKEN")
+        print("BEMOBI_LIFECYCLE", json.dumps(report_lifecycle(query), ensure_ascii=False, sort_keys=True))
         q4 = report_q4(query)
         print("JCP_4T26", json.dumps(q4, ensure_ascii=False, sort_keys=True))
         result = report(query)
