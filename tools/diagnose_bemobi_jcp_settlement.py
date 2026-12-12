@@ -164,13 +164,71 @@ def report(query):
     return evaluate(action, holding, fx, movements, cash, ona, nav, interval, full)
 
 
+
+def report_q4(query):
+    """Issue #1233: read-only announcement check, independent of future settlement."""
+    def rows(sql, params=()):
+        if not sql.lstrip().upper().startswith("SELECT "):
+            raise ValueError("Only SELECT is allowed")
+        return query(sql, params)["results"]
+
+    actions = rows("""SELECT ca.id, ca.external_action_id, ca.source_document_id,
+        ca.record_date, ca.ex_date, ca.payment_date,
+        COALESCE(ca.gross_amount_per_share,ca.amount_per_share) AS gross_per_share,
+        ca.net_amount_per_share, ca.withholding_rate, ca.tax_treatment
+        FROM corporate_actions ca JOIN instruments i ON i.id=ca.issuer_instrument_id
+        WHERE i.symbol='BMOB3' AND ca.action_type='JCP'
+        AND (ca.record_date>=? OR ca.ex_date>=? OR ca.payment_date>=?)
+        ORDER BY ca.id LIMIT 20""", ("2026-12-01",)*3)
+    matching = [a for a in actions if a["record_date"] == "2026-12-16"
+        or a["ex_date"] == "2026-12-17" or a["payment_date"] == "2026-12-30"]
+    checks = {"unique_action": len(matching) == 1}
+    result = {"checks": checks, "actions": actions, "verified": False}
+    if not checks["unique_action"]:
+        return result
+    action = matching[0]
+    try:
+        checks["terms"] = (
+            action["source_document_id"] is not None
+            and action["record_date"] == "2026-12-16"
+            and action["ex_date"] == "2026-12-17"
+            and action["payment_date"] == "2026-12-30"
+            and num(action["gross_per_share"]) == Decimal("0.28767439")
+            and num(action["net_amount_per_share"]) == Decimal("0.23733137")
+            and num(action["withholding_rate"]) == Decimal("0.175")
+            and action["tax_treatment"] == "PUBLISHED_NET")
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        checks["terms"] = False
+    pre = rows("""SELECT estimate_date, receivable_components_json
+        FROM other_net_assets_daily_estimates
+        WHERE estimate_date>=? AND estimate_date<?
+        ORDER BY estimate_date DESC LIMIT 1""", ("2026-12-11","2026-12-17"))
+    checks["no_pre_ex_receivable"] = bool(pre) and not any(
+        c.get("corporate_action_id") == action["id"]
+        for c in json.loads(pre[0]["receivable_components_json"] or "[]"))
+    result["pre_ex_date_checked"] = pre[0]["estimate_date"] if pre else None
+    early_cash = rows("""SELECT id,movement_date,movement_type FROM cash_movements
+        WHERE (corporate_action_id=? OR external_movement_id=?)
+        AND movement_date<? ORDER BY id LIMIT 20""",
+        (action["id"], "bemobi-withholding:" + action["external_action_id"], "2026-12-30"))
+    checks["no_early_cash"] = not early_cash
+    result["early_cash"] = early_cash
+    result["verified"] = all(checks.values())
+    return result
+
+
 if __name__ == "__main__":
     from reactivate_bemobi_translation_documents import d1_client
     try:
-        result = report(d1_client("CLOUDFLARE_READ_TOKEN"))
+        query = d1_client("CLOUDFLARE_READ_TOKEN")
+        q4 = report_q4(query)
+        print("JCP_4T26", json.dumps(q4, ensure_ascii=False, sort_keys=True))
+        result = report(query)
     except Exception:
         raise SystemExit("Oppgjørsgrunnlag ikke tilgjengelig eller entydig; ikke verifisert.") from None
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     print("Modellert oppgjør; faktisk bankbetaling og Otello-spesifikk skatt er ikke bekreftet.")
+    if not q4["verified"]:
+        raise SystemExit("JCP 4T26 ikke verifisert; behold #1233 åpen.")
     if not result["verified"]:
         raise SystemExit("Oppgjørsavstemming ikke bestått; behold #928 åpen.")
