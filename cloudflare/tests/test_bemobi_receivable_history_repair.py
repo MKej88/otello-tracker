@@ -27,7 +27,8 @@ class Repository:
     async def all(self, sql, params):
         assert "FROM other_net_assets_daily_estimates o" in sql
         assert "n.nav_scope='FULL'" in sql
-        assert params == (repair.FULL_CALCULATION_VERSION, "2026-11-06", "2026-12-11")
+        assert params == (repair.FULL_CALCULATION_VERSION, repair.ESTIMATED_NAV_CALCULATION_VERSION,
+                          "2026-11-06", "2026-12-11")
         return list(self.rows.values())
 
     async def first(self, sql, params):
