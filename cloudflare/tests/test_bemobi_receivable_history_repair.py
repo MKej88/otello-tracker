@@ -1,172 +1,121 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from decimal import Decimal
 
 import bemobi_receivable_history_repair as repair
 
 
-class FakeRepository:
-    def __init__(self, dates=("2026-11-18", "2026-11-19")):
-        self.zero_days = set(dates)
-        self.reads = []
-        self.writes = []
+def component(amount="82.5", rate="1.65", **changes):
+    return {"corporate_action_id": 20, "amount_nok": amount,
+            "holding_shares": 100, "brl_nok": rate, "brl_nok_date": "2026-11-24",
+            "quality": "ESTIMATED_NET", **changes}
+
+
+def row(day, amount="0", components=None, quality="NONE", full="100", ona="100"):
+    return dict(estimate_date=day, associated_receivable_nok=amount,
+                receivable_components_json=json.dumps(components or []),
+                receivable_quality=quality, ona_nok=ona, full_ona_nok=full)
+
+
+class Repository:
+    def __init__(self, rows):
+        self.rows = {r["estimate_date"]: r for r in rows}
         self.materialized = []
 
-    async def all(self, sql, params=()):
+    async def all(self, sql, params):
         assert "FROM other_net_assets_daily_estimates o" in sql
         assert "n.nav_scope='FULL'" in sql
-        assert params[0] == repair.FULL_CALCULATION_VERSION
-        from datetime import date, timedelta
-        assert params[1] == (date.fromisoformat(params[2]) - timedelta(days=21)).isoformat()
-        assert params[2] in {"2026-11-21", "2026-11-29"}
-        return [{"estimate_date": d, "associated_receivable_nok": "0"}
-                for d in sorted(self.zero_days)]
+        assert params == (repair.FULL_CALCULATION_VERSION, "2026-11-06", "2026-12-11")
+        return list(self.rows.values())
 
-    async def first(self, sql, params=()):
-        assert "SELECT associated_receivable_nok" in sql
-        self.reads.append(params[0])
-        if params[0] in self.zero_days:
-            return {"associated_receivable_nok": "0"}
-        return {"associated_receivable_nok": "10319333.091227880720"}
+    async def first(self, sql, params):
+        return self.rows[params[0]]
 
 
-def _action():
-    return {
-        "id": 20, "ex_date": "2026-11-18", "payment_date": "2026-11-30",
-        "source_document_id": 88,
-    }
+def setup(monkeypatch, repo, *, fx_ready=True, point_ready=True, source=True):
+    async def actions(repository):
+        return [{"id": 20, "ex_date": "2026-11-18", "payment_date": "2026-11-30",
+                 "source_document_id": 88 if source else None}]
 
-
-def _setup(monkeypatch, repo, *, actions=None, fx_ready=True, history_ready=True,
-           quality='ESTIMATED_GROSS', amount='10319333.091227880720'):
-    events = []
-    async def get_actions(repository):
-        assert repository is repo
-        return [_action()] if actions is None else actions
-
-    async def expected(repository, day, selected):
-        assert repository is repo and len(selected) == 1
-        events.append(("expected", day))
-        if not fx_ready:
-            return None
-        return (
-            Decimal(amount), quality,
-            [{"corporate_action_id": 20}],
-        )
+    async def expected(repository, day, actions):
+        if "2026-11-18" <= day < "2026-11-30":
+            return (Decimal("82.5"), "ESTIMATED_NET", [component()]) if fx_ready else None
+        return Decimal("0"), "NONE", []
 
     async def ona(repository, day):
-        assert repository is repo
-        assert day in repo.zero_days
-        events.append(("ona", day))
-        repo.zero_days.remove(day)
-        return {"status": "ok", "dirty": True}
+        amount, quality, components = await expected(repository, day, None)
+        old = repo.rows[day]
+        repo.rows[day] = row(day, str(amount), components, quality,
+                             full=old["full_ona_nok"], ona="200")
+        return {"status": "ok"}
 
     async def full(repository, day):
-        assert repository is repo
-        events.append(("full", day))
-        return {"status": "ok", "dirty": True}
+        repo.rows[day]["full_ona_nok"] = repo.rows[day]["ona_nok"]
+        return {"status": "ok"}
 
-    async def estimated(repository, day):
-        assert repository is repo
-        events.append(("estimated", day))
-        return {"ready": history_ready, "reason": "missing_source" if not history_ready else None}
+    async def point(repository, day):
+        return {"ready": point_ready}
 
-    async def materialize(repository, day, point):
-        assert repository is repo and point.get("ready") is True
-        events.append(("materialize", day))
+    async def write(repository, day, point):
         repo.materialized.append(day)
 
-    monkeypatch.setattr(repair, "_receivable_actions", get_actions)
+    monkeypatch.setattr(repair, "_receivable_actions", actions)
     monkeypatch.setattr(repair, "_receivable_for_day", expected)
     monkeypatch.setattr(repair, "refresh_other_net_assets_if_dirty", ona)
     monkeypatch.setattr(repair, "refresh_full_nav_if_dirty", full)
-    monkeypatch.setattr(repair, "_estimated_point", estimated)
-    monkeypatch.setattr(repair, "_write_point_and_remove_retry", materialize)
-    return events
+    monkeypatch.setattr(repair, "_estimated_point", point)
+    monkeypatch.setattr(repair, "_write_point_and_remove_retry", write)
 
 
-def test_replays_missing_ex_date_and_next_day_via_existing_nav_model(monkeypatch):
-    repo = FakeRepository()
-    events = _setup(monkeypatch, repo)
-    result = asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-21",
-    ))
+def run(repo):
+    return asyncio.run(repair.repair_late_bemobi_receivable_history(
+        repo, target_date="2026-12-11"))
+
+
+def test_repair_missing_gross_and_stale_net_receivables(monkeypatch):
+    repo = Repository([
+        row("2026-11-18"),
+        row("2026-11-23", "100", [component("100", "2", quality="ESTIMATED_GROSS")], "ESTIMATED_GROSS"),
+        row("2026-11-24", "80", [component("80", "1.6")], "ESTIMATED_NET"),
+        row("2026-11-25", "82.5", [component()], "ESTIMATED_NET"),
+    ])
+    setup(monkeypatch, repo)
+    result = run(repo)
     assert result["status"] == "ok"
-    assert result["attempted"] == 2
-    assert [x["date"] for x in result["repaired"]] == ["2026-11-18", "2026-11-19"]
-    assert all(x["receivable_nok"] == "10319333.091227880720" for x in result["repaired"])
-    assert events == [
-        (kind, day) for day in ("2026-11-18", "2026-11-19")
-        for kind in ("expected", "ona", "full", "estimated", "materialize")
-    ]
-    assert repo.materialized == ["2026-11-18", "2026-11-19"]
-    assert asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-21",
-    ))["attempted"] == 0
+    assert repo.materialized == ["2026-11-18", "2026-11-23", "2026-11-24"]
+    assert run(repo)["attempted"] == 0
 
 
-def test_does_not_repair_unproven_action_or_unready_historical_rate(monkeypatch):
-    repo = FakeRepository()
-    events = _setup(monkeypatch, repo, actions=[])
-    first = asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-21",
-    ))
-    assert first["status"] == "ok"
-    assert first["repaired"] == [] and not events
-
-    events = _setup(monkeypatch, repo, fx_ready=False)
-    second = asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-21",
-    ))
-    assert second["status"] == "partial"
-    assert [x["reason"] for x in second["errors"]] == ["missing_brl_nok", "missing_brl_nok"]
-    assert repo.zero_days == {"2026-11-18", "2026-11-19"}
-    assert all(e[0] == "expected" for e in events)
+def test_repair_early_or_lingering_receivable_and_stale_full_nav(monkeypatch):
+    repo = Repository([
+        row("2026-11-17", "82.5", [component()], "ESTIMATED_NET"),
+        row("2026-11-26", "82.5", [component()], "ESTIMATED_NET", full="99"),
+        row("2026-11-30", "82.5", [component()], "ESTIMATED_NET"),
+    ])
+    setup(monkeypatch, repo)
+    assert run(repo)["status"] == "ok"
+    assert repo.materialized == ["2026-11-17", "2026-11-26", "2026-11-30"]
+    assert run(repo)["attempted"] == 0
 
 
-def test_never_replays_unbounded_history_or_unready_estimated_history(monkeypatch):
-    repo = FakeRepository(tuple(f"2026-11-{d:02}" for d in range(18, 30)))
-    events = _setup(monkeypatch, repo)
-    result = asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-29",
-    ))
-    assert result["status"] == "partial"
-    assert result["reason"] == "bounded_replay_limit"
-    assert repo.materialized == [] and not events
-
-    repo = FakeRepository(("2026-11-18",))
-    events = _setup(monkeypatch, repo, history_ready=False)
-    fail = asyncio.run(repair.repair_late_bemobi_receivable_history(
-        repo, target_date="2026-11-21",
-    ))
-    assert fail["status"] == "partial"
-    assert fail["errors"][0]["reason"] == "estimated_history_not_ready"
-    assert events[-1] == ("estimated", "2026-11-18")
+def test_missing_source_fx_and_unready_history(monkeypatch):
+    repo = Repository([row("2026-11-24")])
+    setup(monkeypatch, repo, source=False)
+    assert run(repo)["attempted"] == 0
+    setup(monkeypatch, repo, fx_ready=False)
+    assert run(repo)["errors"][0]["reason"] == "missing_brl_nok"
+    setup(monkeypatch, repo, point_ready=False)
+    assert run(repo)["errors"][0]["reason"] == "estimated_history_not_ready"
     assert repo.materialized == []
 
 
-def test_replays_gross_history_only_when_source_supports_net(monkeypatch):
-    class GrossRepository(FakeRepository):
-        async def all(self, sql, params=()):
-            rows = await super().all(sql, params)
-            assert "o.receivable_quality='ESTIMATED_GROSS'" in sql
-            return [{**row, "associated_receivable_nok": "100",
-                     "receivable_quality": "ESTIMATED_GROSS"} for row in rows]
-
-        async def first(self, sql, params=()):
-            assert "SELECT associated_receivable_nok" in sql
-            return {"associated_receivable_nok": "82.5", "receivable_quality": "ESTIMATED_NET"}
-
-    repo = GrossRepository(("2026-11-18",))
-    events = _setup(monkeypatch, repo)
-    first = asyncio.run(repair.repair_late_bemobi_receivable_history(repo, target_date="2026-11-21"))
-    assert first["repaired"] == []
-    assert events == [("expected", "2026-11-18")]
-
-    events = _setup(monkeypatch, repo, quality="ESTIMATED_NET", amount="82.5")
-    result = asyncio.run(repair.repair_late_bemobi_receivable_history(repo, target_date="2026-11-21"))
-    assert result["status"] == "ok"
-    assert result["repaired"][0]["receivable_nok"] == "82.5"
-    assert result["repaired"][0]["quality"] == "ESTIMATED_NET"
-    assert repo.materialized == ["2026-11-18"]
+def test_bounded_repair_makes_progress(monkeypatch):
+    repo = Repository([row(f"2026-11-{day:02}") for day in range(18, 30)])
+    setup(monkeypatch, repo)
+    first = run(repo)
+    assert first["status"] == "partial" and first["remaining"] == 2
+    assert len(repo.materialized) == 10
+    assert run(repo)["status"] == "ok"
+    assert len(repo.materialized) == 12
