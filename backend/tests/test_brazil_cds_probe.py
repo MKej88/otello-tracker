@@ -42,3 +42,35 @@ def test_spread_screen():
 def test_coupon_does_not_count_as_spread():
     row = {**candidate(), "Spread-Leg 1": "", "Fixed rate-Leg 1": "0.01"}
     assert screen_candidate(row, "2026-12-10") == "missing_or_ambiguous_spread"
+
+
+def test_lineage_excludes_referenced_and_duplicate_records_and_separates_contracts():
+    from probe_brazil_cds import LineageScreen
+    screen = LineageScreen()
+    def add(identity, day, upi="product-a", expiry="2031-12-20", original=""):
+        row = {"Dissemination Identifier": identity, "Original Dissemination Identifier": original,
+               "Unique Product Identifier": upi, "Expiration Date": expiry}
+        screen.observe(row)
+        screen.candidate(row, day)
+    add("a", "2026-12-07")
+    add("b", "2026-12-08")
+    add("c", "2026-12-08")
+    add("d", "2026-12-07", expiry="2031-06-20")
+    add("e", "2026-12-07")
+    add("f", "2026-12-07")
+    add("g", "2026-12-07", upi="")
+    add("h", "2026-12-07", original="old")
+    screen.observe({"Dissemination Identifier": "later", "Original Dissemination Identifier": "e"})
+    screen.observe({"Dissemination Identifier": "f"})
+    result = screen.summary(["2026-12-07", "2026-12-08"])
+    assert result["remaining_candidates"] == 4
+    assert result["exact_upi_expiry_groups"] == 2
+    assert result["best_single_contract_days"] == 2
+    assert result["best_single_contract_days_ge2"] == 1
+    assert result["best_single_contract_days_ge3"] == 0
+    assert result["excluded"] == {"referenced_by_later_or_linked_event": 1,
+                                   "duplicate_dissemination_id": 1, "missing_upi": 1,
+                                   "missing_or_linked_identity": 1}
+    assert "product-a" not in str(result)
+    screen.complete_schema = False
+    assert screen.summary(["2026-12-07", "2026-12-08"])["remaining_candidates"] == 0
