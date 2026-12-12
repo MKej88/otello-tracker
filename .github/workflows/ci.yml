@@ -209,6 +209,7 @@ jobs:
           tests/test_d1_preflight_derived_layers.py
           tests/test_bemobi_result_gap_policy.py
           tests/test_bemobi_distribution_reconciliation.py
+          tests/test_bemobi_receivable_history_repair.py
           tests/test_cash_history_repair.py
           tests/test_health_server_timing.py
           tests/test_origin_server_timing.py

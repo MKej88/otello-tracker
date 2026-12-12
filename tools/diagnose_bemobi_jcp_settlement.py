@@ -287,13 +287,14 @@ def report_lifecycle(query):
         json_extract(metadata_json,'$.target_date') AS target_date,
         json_extract(metadata_json,'$.nav.distribution_reconciliation') AS lifecycle,
         json_extract(metadata_json,'$.critical_errors') AS critical_errors,
-        json_extract(metadata_json,'$.nav.cash_history_repair') AS cash_repair
+        json_extract(metadata_json,'$.nav.cash_history_repair') AS cash_repair,
+        json_extract(metadata_json,'$.nav.receivable_history_repair') AS receivable_repair
         FROM job_runs WHERE job_name='cloudflare_full_refresh'
         AND json_valid(metadata_json) ORDER BY id DESC LIMIT 1""", ())["results"]
     if len(rows) != 1:
         raise ValueError("Missing full refresh")
     row = rows[0]
-    for key in ("lifecycle", "critical_errors", "cash_repair"):
+    for key in ("lifecycle", "critical_errors", "cash_repair", "receivable_repair"):
         if isinstance(row.get(key), str):
             row[key] = json.loads(row[key])
     return row
