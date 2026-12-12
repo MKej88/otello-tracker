@@ -323,3 +323,75 @@ def test_unwrapped_line_break_representation_is_rejected(bad):
     trace = {}
     assert recover(Provider(), "Receita 100", trace) is None
     assert trace["numeric_recovery_batch_detail"] == "fragment_line_break"
+
+
+def test_edge_probe_records_categories_not_response():
+    from bemobi_1475_edge_probe import probe_block, safe_result
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return "-Inntekt"
+            return json.dumps({key: "-Inntekt" for key in json.loads(payload)})
+    result = asyncio.run(probe_block(Provider(), "Receita 100"))
+    assert result == {
+        "status": "rejected", "calls": 3,
+        "numeric_edge_first_class": "punctuation", "numeric_edge_last_class": "letter",
+        "numeric_recovery_batch_detail": "fragment_nonalpha_edge",
+        "numeric_recovery_batch_phase": "single_json",
+    }
+    assert "Inntekt" not in str(result)
+    assert safe_result({"status": "rejected", "numeric_edge_first_class": "private",
+                        "calls": 999, "raw": "private"}) == {"status": "rejected"}
+
+
+def test_edge_probe_acceptance_has_no_translation_text():
+    from bemobi_1475_edge_probe import probe_block
+    class Provider:
+        async def complete(self, instruction, payload):
+            return json.dumps({key: "Inntekt" for key in json.loads(payload)})
+    assert asyncio.run(probe_block(Provider(), "Receita 100")) == {"status": "accepted", "calls": 1}
+
+
+def test_edge_probe_requires_atomic_claim_and_exact_source(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import hashlib
+    import bemobi_1475_edge_probe as module
+    from bemobi_document_translation import WorkersAIProvider, DEFAULT_WORKERS_AI_MODEL
+
+    async def scenario():
+        raw = b"verified"
+        digest = hashlib.sha256(raw).hexdigest()
+        metadata = {"translation_edge_retry_1475": {"verified_pdf_sha256": digest,
+                    "queued_at": "2026-12-12T14:30:00.000Z"}}
+        row = {"url": "official", "metadata_json": json.dumps(metadata)}
+        source = "a" * 75519
+        chunks = [("chunk-0002", "Receita 100")] + [(f"other-{i}", "x") for i in range(23)]
+        monkeypatch.setattr(module, "read_translation_mirror", AsyncMock(return_value=raw))
+        monkeypatch.setattr(module, "extract_pdf_text", lambda value: source)
+        monkeypatch.setattr(module, "stable_chunks", lambda value: chunks)
+        mocked_probe = AsyncMock(return_value={"status": "accepted", "calls": 1})
+        monkeypatch.setattr(module, "probe_block", mocked_probe)
+        repo = SimpleNamespace(all=AsyncMock(return_value=[row]), run=AsyncMock(
+            return_value=SimpleNamespace(meta=SimpleNamespace(changes=0))))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+        assert await module.run_edge_probe(repo, None, provider, now=now) is None
+        mocked_probe.assert_not_called()
+        repo.run.return_value = SimpleNamespace(meta=SimpleNamespace(changes=1))
+        assert await module.run_edge_probe(repo, None, provider, now=now) == {"status": "accepted", "calls": 1}
+        mocked_probe.assert_awaited_once_with(provider, "Receita 100")
+        assert repo.run.await_args.args[0] == module.SAVE
+        assert "Receita" not in str(repo.run.await_args.args)
+        repo.all.return_value = []
+        assert await module.run_edge_probe(repo, None, provider, now=now) is None
+        assert mocked_probe.await_count == 1
+        repo.all.return_value = [row]
+        monkeypatch.setattr(module, "read_translation_mirror", AsyncMock(return_value=b"wrong"))
+        assert await module.run_edge_probe(repo, None, provider, now=now) is None
+        assert await module.run_edge_probe(repo, None, provider,
+                                          now=datetime(2026,12,23,tzinfo=timezone.utc)) is None
+        assert mocked_probe.await_count == 1
+
+    asyncio.run(scenario())
