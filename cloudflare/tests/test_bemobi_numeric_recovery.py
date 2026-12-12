@@ -262,3 +262,64 @@ def test_numeric_failure_reports_safe_reason_and_root_chunk():
     assert trace["numeric_recovery_batch_detail"] == "fragment_digit"
     assert trace["numeric_recovery_batch_phase"] == "single_json"
     assert "999" not in str(trace)
+
+
+@pytest.mark.parametrize("source,wrapped,expected", [
+    ("Receita 100", '"Inntekt"', "Inntekt 100"),
+    ("Receita: 100", "Inntekt:", "Inntekt: 100"),
+    ("Receita. 100", "Inntekt.", "Inntekt. 100"),
+    ("Receita 100", "Inntekte\u0301", "Inntekté 100"),
+])
+def test_single_json_edge_recovery_is_bounded_and_preserves_original(source, wrapped, expected):
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return wrapped
+            return json.dumps({k: wrapped for k in json.loads(payload)})
+    provider = Provider()
+    trace = {}
+    assert recover(provider, source, trace) == expected
+    assert provider.calls == 3
+    assert trace["numeric_recovery_edge_recovered"] == 1
+    assert numeric_occurrences_match(source, expected)
+    assert financial_row_signature(source) == financial_row_signature(expected)
+
+
+@pytest.mark.parametrize("source,wrapped", [
+    ("Receita 100", "Inntekt."),
+    ("Receita: 100\nReceita 200", "Inntekt:"),
+    ("Receita 100", "-Inntekt"),
+    ("Receita 100", "(Inntekt)"),
+    ("Receita 100", '"Inntekt 999"'),
+    ("Receita 100", '"Inntekt\\nNy"'),
+    ("Receita 100", '"Inntekt\nNy"'),
+    ("Receita 100", '"Inntekt\\rNy"'),
+    ("Receita 100", '"Inntekt\\vNy"'),
+    ("Receita 100", '"Inntekt\\fNy"'),
+    ("Receita 100", '"ZXQVALUEAAAAQXZ"'),
+    ("Receita 100", '""Inntekt""'),
+])
+def test_single_json_edge_recovery_rejects_nonredundant_or_unsafe_content(source, wrapped):
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return wrapped
+            return json.dumps({k: wrapped for k in json.loads(payload)})
+    trace = {}
+    assert recover(Provider(), source, trace) is None
+    assert trace.get("numeric_recovery_edge_recovered", 0) == 0
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+@pytest.mark.parametrize("bad", ["Inntekt\\nNy", "Inntekt\\rNy", "Inntekt\nNy"])
+def test_unwrapped_line_break_representation_is_rejected(bad):
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return bad
+            return json.dumps({key: bad for key in json.loads(payload)})
+    trace = {}
+    assert recover(Provider(), "Receita 100", trace) is None
+    assert trace["numeric_recovery_batch_detail"] == "fragment_line_break"

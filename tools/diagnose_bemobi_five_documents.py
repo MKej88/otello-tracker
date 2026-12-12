@@ -145,7 +145,7 @@ TRACE_COUNTERS = (
     "immutable_row_attempts", "immutable_row_recovered",
     "table_attempts", "table_fallbacks", "table_rows_unverified",
     "table_batch_attempts", "table_batch_recovered", "numeric_recovery_attempts",
-    "numeric_recovery_calls", "numeric_recovery_successes", "numeric_recovery_partial_fields", "ai_provider_calls",
+    "numeric_recovery_calls", "numeric_recovery_successes", "numeric_recovery_partial_fields", "numeric_recovery_edge_recovered", "ai_provider_calls",
     "ai_binding_calls", "ai_responses", "parts_saved", "parts_reused",
 )
 
@@ -1474,7 +1474,7 @@ def unicode_recovery_diagnostic(source):
     return result
 
 
-def numeric_batch_replay(source):
+def numeric_batch_replay(source, *, wrap_single=False):
     """Exercise original source chunks with synthetic missing fields, no AI or writes."""
     import asyncio
     from bemobi_document_translation import _VALUE_RE
@@ -1483,13 +1483,16 @@ def numeric_batch_replay(source):
     class PartialIdentityProvider:
         async def complete(self, instruction, payload):
             if not payload.startswith("{"):
-                return payload
+                return '"' + payload + '"' if wrap_single and '"' not in payload else payload
             try:
                 fields = json.loads(payload)
             except ValueError:
                 return payload
             if len(fields) > 1:
                 return json.dumps(dict(list(fields.items())[:-1]), ensure_ascii=False)
+            if wrap_single and "Behold nøkkelen" in instruction:
+                return json.dumps({key: '"' + value + '"' if '"' not in value else value
+                                   for key, value in fields.items()}, ensure_ascii=False)
             return payload
 
     details = []
@@ -1503,9 +1506,11 @@ def numeric_batch_replay(source):
         details.append({"chunk": chunk_id, "identity_roundtrip": recovered == chunk,
                         "local_calls": trace.get("numeric_recovery_calls", 0),
                         "partial_fields": trace.get("numeric_recovery_partial_fields", 0),
+                        "edge_recovered": trace.get("numeric_recovery_edge_recovered", 0),
                         "rejection": trace.get("numeric_recovery_rejection"),
                         "detail": trace.get("numeric_recovery_batch_detail")})
-    return {"synthetic_missing_fields": True, "chunks_checked": len(details),
+    return {"synthetic_missing_fields": True, "synthetic_wrapped_single_fields": wrap_single,
+            "chunks_checked": len(details),
             "identity_roundtrips": sum(item["identity_roundtrip"] for item in details),
             "details": details}
 
@@ -1554,6 +1559,7 @@ def diagnose(folder):
             if document_id == 1475:
                 try:
                     print(json.dumps({"document_id": document_id, "numeric_batch_replay": numeric_batch_replay(source)}, sort_keys=True))
+                    print(json.dumps({"document_id": document_id, "numeric_edge_replay": numeric_batch_replay(source, wrap_single=True)}, sort_keys=True))
                 except Exception:
                     print(json.dumps({"document_id": document_id, "numeric_batch_replay": "unavailable"}))
             if document_id == 292:
