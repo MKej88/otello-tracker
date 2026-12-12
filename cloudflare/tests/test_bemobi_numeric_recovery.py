@@ -294,6 +294,10 @@ def test_single_json_edge_recovery_is_bounded_and_preserves_original(source, wra
     ("Receita 100", "(Inntekt)"),
     ("Receita 100", '"Inntekt 999"'),
     ("Receita 100", '"Inntekt\\nNy"'),
+    ("Receita 100", '"Inntekt\nNy"'),
+    ("Receita 100", '"Inntekt\\rNy"'),
+    ("Receita 100", '"Inntekt\\vNy"'),
+    ("Receita 100", '"Inntekt\\fNy"'),
     ("Receita 100", '"ZXQVALUEAAAAQXZ"'),
     ("Receita 100", '""Inntekt""'),
 ])
@@ -307,3 +311,15 @@ def test_single_json_edge_recovery_rejects_nonredundant_or_unsafe_content(source
     assert recover(Provider(), source, trace) is None
     assert trace.get("numeric_recovery_edge_recovered", 0) == 0
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+@pytest.mark.parametrize("bad", ["Inntekt\\nNy", "Inntekt\\rNy", "Inntekt\nNy"])
+def test_unwrapped_line_break_representation_is_rejected(bad):
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return bad
+            return json.dumps({key: bad for key in json.loads(payload)})
+    trace = {}
+    assert recover(Provider(), "Receita 100", trace) is None
+    assert trace["numeric_recovery_batch_detail"] == "fragment_line_break"
