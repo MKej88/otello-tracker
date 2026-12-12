@@ -395,3 +395,39 @@ def test_edge_probe_requires_atomic_claim_and_exact_source(monkeypatch):
         assert mocked_probe.await_count == 1
 
     asyncio.run(scenario())
+
+
+def test_trailing_punctuation_gets_one_validated_format_retry():
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return "Inntekt."
+            assert all(v == "Receita" for v in json.loads(payload).values())
+            if self.calls == 4:
+                assert "Siste tegn INNE" in instruction
+            return json.dumps({k: "Inntekt" if self.calls == 4 else "Inntekt."
+                               for k in json.loads(payload)})
+    provider = Provider()
+    trace = {}
+    assert recover(provider, "Receita 100", trace) == "Inntekt 100"
+    assert provider.calls == trace["numeric_recovery_calls"] == 4
+    assert "numeric_recovery_rejection" not in trace
+
+
+@pytest.mark.parametrize("bad", ["Inntekt.", "Inntekt 999", "-Inntekt", "Inntekt\\nNy", "ZXQVALUEAAAAQXZ"])
+def test_format_retry_never_accepts_invalid_result(bad):
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return "Inntekt."
+            return json.dumps({k: bad if self.calls == 4 else "Inntekt."
+                               for k in json.loads(payload)})
+    provider = Provider()
+    trace = {}
+    assert recover(provider, "Receita 100", trace) is None
+    assert provider.calls == 4
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
