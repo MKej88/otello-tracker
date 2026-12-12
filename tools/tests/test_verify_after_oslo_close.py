@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+import io
+from contextlib import redirect_stdout
 import unittest
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
@@ -11,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "cloudflare" / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from verify_after_oslo_close import evaluate, fetch_json, should_verify, http_failure_evidence  # noqa: E402
+from verify_after_oslo_close import evaluate, fetch_json, should_verify, http_failure_evidence, main  # noqa: E402
 from diagnose_oslo_close_fx import latest_close, safe_attempt, safe_post_close, schedule_summary, diagnostic_close
 
 
@@ -26,14 +28,50 @@ class LiveProbeTests(unittest.TestCase):
                     "2026-07-08T16:15:00Z"):
             self.assertTrue(should_verify(dt(iso)), iso)
         for iso in ("2026-11-18T15:15:00Z", "2026-07-08T14:15:00Z",
-                    "2026-11-21T16:15:00Z", "2026-12-25T16:15:00Z"):
+                    "2026-12-04T16:02:59Z", "2026-12-07T08:00:00Z"):
             self.assertFalse(should_verify(dt(iso)), iso)
+        for iso in ("2026-11-21T16:15:00Z", "2026-12-25T16:15:00Z",
+                    "2026-04-05T12:00:00Z", "2026-04-07T06:59:59Z"):
+            self.assertTrue(should_verify(dt(iso)), iso)
+        self.assertFalse(should_verify(dt("2026-04-07T07:00:00Z")))
 
     def test_delayed_run_after_midnight_checks_recent_close(self):
         self.assertTrue(should_verify(dt("2026-12-09T01:18:00Z")))
         self.assertTrue(should_verify(dt("2026-12-05T01:00:00Z")))
-        self.assertFalse(should_verify(dt("2026-12-09T05:00:00Z")))
+        self.assertTrue(should_verify(dt("2026-12-09T05:00:00Z")))
+        self.assertTrue(should_verify(dt("2026-12-12T04:35:07Z")))
+        self.assertTrue(should_verify(dt("2026-12-14T07:59:59Z")))
+        self.assertFalse(should_verify(dt("2026-12-14T08:00:00Z")))
         self.assertFalse(should_verify(dt("2026-12-07T08:00:00Z")))
+
+    @patch("verify_after_oslo_close.fetch_json")
+    @patch("verify_after_oslo_close.datetime")
+    def test_delayed_saturday_verifies_friday_and_rejects_wrong_date(self, clock, fetch):
+        clock.now.return_value = dt("2026-12-12T04:35:07Z")
+        healthy = {"ready": True, "status": "ready", "fx_movement": {"ready": True},
+                   "otec_effect": {"ready": True}, "oslo_close_at": "2026-12-11T15:25:00Z"}
+        fetch.return_value = healthy
+        with patch.object(sys, "argv", ["verify"]), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(main(), 0)
+        self.assertIn("Target Oslo close: 2026-12-11T15:25:00Z", log.getvalue())
+        self.assertIn("verified", log.getvalue())
+        fetch.return_value = {**healthy, "oslo_close_at": "2026-12-10T15:25:00Z"}
+        with patch.object(sys, "argv", ["verify"]), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(main(), 1)
+        self.assertIn("session:wrong_close_date", log.getvalue())
+        self.assertEqual(fetch.call_count, 2)
+
+    @patch("verify_after_oslo_close.fetch_json")
+    @patch("verify_after_oslo_close.datetime")
+    def test_after_reopening_does_not_claim_public_verification(self, clock, fetch):
+        clock.now.return_value = dt("2026-12-14T08:00:00Z")
+        with patch.object(sys, "argv", ["verify"]), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(main(), 0)
+        self.assertIn("public data not verified", log.getvalue())
+        with patch.object(sys, "argv", ["verify", "--force"]), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(main(), 1)
+        self.assertIn("read-only D1 diagnostics", log.getvalue())
+        fetch.assert_not_called()
 
     @patch("verify_after_oslo_close.time.sleep")
     @patch("verify_after_oslo_close.urlopen")

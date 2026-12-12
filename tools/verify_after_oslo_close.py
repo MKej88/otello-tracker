@@ -16,12 +16,14 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from diagnose_oslo_close_fx import latest_close
+from oslo_calendar import next_oslo_open_after
 
 def should_verify(now: datetime) -> bool:
-    # A delayed scheduled check may start after midnight. Only verify a
-    # recently completed session; never verify a previous session all day.
-    delta = now - latest_close(now)
-    return timedelta(minutes=38) <= delta <= timedelta(hours=12)
+    # The public cards remain valid until the next trading-day opening,
+    # including weekends and holidays. The API deliberately hides the cards
+    # while Oslo is open, so never treat that period as a failed capture.
+    close = latest_close(now)
+    return close + timedelta(minutes=38) <= now < next_oslo_open_after(close)
 
 
 def evaluate(payload: dict, *, require_fx: bool = True) -> list[str]:
@@ -87,8 +89,18 @@ def main() -> int:
     args = parser.parse_args()
 
     now = datetime.now(UTC)
+    close = latest_close(now)
+    expected_close = close.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    next_open = next_oslo_open_after(close)
+    print("Target Oslo close: " + expected_close + "; next opening: " + next_open.isoformat())
+    if now >= next_open:
+        if args.force:
+            print("FAILURE: public cards no longer expose this session; use read-only D1 diagnostics")
+            return 1
+        print("SKIPPED: Oslo has reopened; public data not verified; historical D1 diagnostics required")
+        return 0
     if not args.force and not should_verify(now):
-        print("SKIPPED: not within the Oslo post-close verification window")
+        print("SKIPPED: awaiting post-close capture window; public data not verified")
         return 0
     try:
         response = fetch_json(args.url)
@@ -100,7 +112,7 @@ def main() -> int:
         return 1
 
     issues = evaluate(response, require_fx=not args.no_fx)
-    if response.get("oslo_close_at") != latest_close(now).astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"):
+    if response.get("oslo_close_at") != expected_close:
         issues.append("session:wrong_close_date")
     if issues:
         print("FAILURE: " + ", ".join(issues))
