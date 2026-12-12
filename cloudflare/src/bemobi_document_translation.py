@@ -1121,6 +1121,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_hash_retry_1475",
     "translation_batch_retry_1475",
     "translation_edge_retry_1475",
+    "translation_format_retry_1475",
 )
 
 
@@ -1566,6 +1567,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     HASH_1475_SELECT, hash_1475_retry_open,
                     BATCH_1475_SELECT, batch_1475_retry_open,
                     EDGE_1475_SELECT, edge_1475_retry_open,
+                    FORMAT_1475_SELECT, format_1475_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1578,6 +1580,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     candidates = await repository.all(BATCH_1475_SELECT, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and edge_1475_retry_open():
                     candidates = await repository.all(EDGE_1475_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and format_1475_retry_open():
+                    candidates = await repository.all(FORMAT_1475_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
