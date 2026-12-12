@@ -119,7 +119,9 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 reason = "fragment_size"
             elif any(ch.isdigit() for ch in value):
                 reason = "fragment_digit"
-            elif re.search(_LINE_BREAKS, value):
+            elif re.search(_LINE_BREAKS, value) or re.search(r"\\[nrvf]", value):
+                # A literal escaped line break is not an actual newline after
+                # JSON decoding, but still represents malformed fragment text.
                 reason = "fragment_line_break"
             elif "ZXQVALUE" in value.upper() or "QXZ" in value.upper():
                 reason = "fragment_reserved_marker"
