@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX
+from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4
 
 
 class SettlementTest(unittest.TestCase):
@@ -59,3 +59,52 @@ class SettlementTest(unittest.TestCase):
         a = self.fixture()
         a[6]["status"] = "UNKNOWN"
         self.assertFalse(evaluate(*a)["verified"])
+
+
+class Q4AnnouncementTest(unittest.TestCase):
+    def fixture(self):
+        return dict(id=21, source_document_id=99, external_action_id="q4",
+                    record_date="2026-12-16", ex_date="2026-12-17",
+                    payment_date="2026-12-30", gross_per_share="0.28767439",
+                    net_amount_per_share="0.23733137", withholding_rate="0.175",
+                    tax_treatment="PUBLISHED_NET")
+
+    def check(self, actions, pre=None, cash=None):
+        if pre is None:
+            pre = [dict(estimate_date="2026-12-12", receivable_components_json="[]")]
+        if cash is None:
+            cash = []
+        def query(sql, params):
+            self.assertTrue(sql.lstrip().upper().startswith("SELECT "))
+            if "FROM corporate_actions" in sql:
+                return {"results": actions}
+            if "FROM other_net_assets_daily_estimates" in sql:
+                self.assertEqual(params, ("2026-12-11", "2026-12-17"))
+                return {"results": pre}
+            if "FROM cash_movements" in sql:
+                self.assertEqual(params[-1], "2026-12-30")
+                return {"results": cash}
+            self.fail("Unexpected query")
+        return report_q4(query)
+
+    def test_announcement_before_ex_date(self):
+        self.assertTrue(self.check([self.fixture()])["verified"])
+
+    def test_missing_duplicate_or_incorrect_terms(self):
+        self.assertFalse(self.check([])["verified"])
+        self.assertFalse(self.check([self.fixture(), self.fixture()])["verified"])
+        for field, value in (("net_amount_per_share", "0.20"),
+                             ("source_document_id", None),
+                             ("payment_date", "2026-12-29")):
+            action = self.fixture()
+            action[field] = value
+            self.assertFalse(self.check([action])["verified"])
+
+    def test_early_receivable_cash_and_missing_nav(self):
+        action = self.fixture()
+        self.assertFalse(self.check([action], pre=[])["verified"])
+        self.assertFalse(self.check([action], pre=[dict(
+            estimate_date="2026-12-12",
+            receivable_components_json='[{"corporate_action_id":21}]')])["verified"])
+        self.assertFalse(self.check([action], cash=[dict(id=1,
+            movement_date="2026-12-12", movement_type="BEMOBI_JCP")])["verified"])
