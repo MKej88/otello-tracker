@@ -40,6 +40,7 @@ on:
       - backend/tests/test_brazil_fiscal.py
       - backend/tests/test_brazil_parliament.py
       - backend/tests/test_brazil_treasury_yield.py
+      - tools/probe_brazil_cds.py
 
 permissions:
   contents: read
@@ -244,3 +245,20 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 tools/refresh_brazil_treasury_yield.py publish "$RUNNER_TEMP/brazil-treasury-yield.json"
+
+  qualify-cds-sample:
+    # One scoped research PR only, no production access or scheduled collection.
+    if: github.event_name == 'pull_request' && github.head_ref == 'research/1180-dtcc-cds-sample'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Read three dated SEC PPD archives without credentials
+        run: python3 tools/probe_brazil_cds.py
