@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, cash_bridge_evidence
+from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, cash_bridge_evidence, evaluate_public_jcp
 
 
 class SettlementTest(unittest.TestCase):
@@ -149,3 +149,45 @@ class CashBridgeEvidenceTest(unittest.TestCase):
         cash[PRE].update(cash_nok="91", cumulative_known_movements_nok="-9")
         cash[PAID].update(cash_nok="121", cumulative_known_movements_nok="21")
         self.assertFalse(cash_bridge_evidence(cash, anchor, rows)["verified"])
+
+
+class PublicJcpTest(unittest.TestCase):
+    def fixture(self):
+        shares = 32719588
+        def row(ex, paid, gross, per_share, net_share):
+            return dict(type="JCP", ex_date=ex, payment_date=paid, gross_total_mbrl=gross,
+                        gross_per_share_brl=per_share, net_per_share_brl=net_share,
+                        source_url="https://example.com/official.pdf",
+                        otello_withholding_rate_pct=15,
+                        otello_treaty_net_mbrl=per_share*shares*0.85/1_000_000)
+        return dict(ready=True, otello=dict(shares=shares), jcp_2026_distributions=[
+            row(EX, PAID, 16, 0.19178292, 0.15822091),
+            row("2026-12-17", "2026-12-30", 24, 0.28767439, 0.23733137)])
+
+    def test_both_confirmed_actions(self):
+        result = evaluate_public_jcp(self.fixture())
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["amounts"]["q4"]["gross_mbrl"], "24")
+
+    def test_rejects_missing_duplicate_or_stale_estimate(self):
+        for mode in ("missing", "duplicate", "estimate", "tax", "net", "source", "date", "not_ready"):
+            with self.subTest(mode=mode):
+                payload = self.fixture()
+                rows = payload["jcp_2026_distributions"]
+                if mode == "missing":
+                    rows.pop(0)
+                elif mode == "duplicate":
+                    rows.append(rows[1])
+                elif mode == "estimate":
+                    rows[1]["gross_total_mbrl"] = 16
+                elif mode == "tax":
+                    rows[1]["otello_withholding_rate_pct"] = 17.5
+                elif mode == "net":
+                    rows[1]["otello_treaty_net_mbrl"] = 0
+                elif mode == "source":
+                    rows[1]["source_url"] = None
+                elif mode == "date":
+                    rows[1]["payment_date"] = "2026-12-29"
+                else:
+                    payload["ready"] = False
+                self.assertFalse(evaluate_public_jcp(payload)["verified"])

@@ -300,6 +300,75 @@ def report_lifecycle(query):
     return row
 
 
+def evaluate_public_jcp(payload):
+    """Kontroller API-grunnlaget for kontantsiden, ikke faktisk bankoppgjør."""
+    checks = {"ready": isinstance(payload, dict) and payload.get("ready") is True}
+    result = {"verified": False, "checks": checks}
+    if not checks["ready"]:
+        return result
+    rows = payload.get("jcp_2026_distributions")
+    checks["history_shape"] = isinstance(rows, list) and len(rows) <= 20 and all(
+        isinstance(row, dict) for row in rows)
+    if not checks["history_shape"]:
+        return result
+    amounts = {}
+    for label, ex, paid, gross, per_share, net_share in (
+        ("q3", EX, PAID, "16", "0.19178292", "0.15822091"),
+        ("q4", "2026-12-17", "2026-12-30", "24", "0.28767439", "0.23733137"),
+    ):
+        matches = [row for row in rows if row.get("type") == "JCP" and row.get("ex_date") == ex]
+        checks[label + "_unique"] = len(matches) == 1
+        if len(matches) != 1:
+            continue
+        row = matches[0]
+        try:
+            checks[label + "_terms"] = (
+                row.get("payment_date") == paid
+                and num(row["gross_total_mbrl"]) == Decimal(gross)
+                and num(row["gross_per_share_brl"]) == Decimal(per_share)
+                and num(row["net_per_share_brl"]) == Decimal(net_share)
+                and isinstance(row.get("source_url"), str)
+                and row["source_url"].startswith("https://")
+            )
+            shares = num(payload["otello"]["shares"])
+            rate = num(row["otello_withholding_rate_pct"])
+            modeled = num(row["otello_treaty_net_mbrl"])
+            checks[label + "_modeled_net"] = (
+                shares > 0 and shares == shares.to_integral_value()
+                and rate == Decimal("15")
+                and abs(modeled - Decimal(per_share) * shares * (1-rate/100) / 1_000_000) < Decimal("0.000001")
+            )
+            amounts[label] = {"gross_mbrl": gross, "modeled_otello_net_mbrl": str(modeled),
+                              "modeled_otello_tax_pct": str(rate)}
+        except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError):
+            checks[label + "_valid"] = False
+    result["amounts"] = amounts
+    result["verified"] = all(checks.values())
+    return result
+
+
+def report_public_jcp():
+    import urllib.request
+    import urllib.error
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    url = "https://otellotracker.com/api/bemobi/dashboard"
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "OtelloTracker-Diagnostics/1.0"})
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as response:
+            data = response.read(4_000_001)
+            if len(data) > 4_000_000:
+                return {"verified": False, "reason": "response_too_large"}
+            return evaluate_public_jcp(json.loads(data))
+    except urllib.error.HTTPError as exc:
+        return {"verified": False, "reason": "http_error", "http_status": exc.code}
+    except (OSError, ValueError, TypeError):
+        return {"verified": False, "reason": "transport_or_invalid_response"}
+
+
 if __name__ == "__main__":
     from reactivate_bemobi_translation_documents import d1_client
     try:
@@ -310,9 +379,14 @@ if __name__ == "__main__":
         result = report(query)
     except Exception:
         raise SystemExit("Oppgjørsgrunnlag ikke tilgjengelig eller entydig; ikke verifisert.") from None
+    public = report_public_jcp()
+    print("JCP_PUBLIC_API", json.dumps(public, ensure_ascii=False, sort_keys=True))
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     print("Modellert oppgjør; faktisk bankbetaling og Otello-spesifikk skatt er ikke bekreftet.")
     if not q4["verified"]:
         raise SystemExit("JCP 4T26 ikke verifisert; behold #1233 åpen.")
     if not result["verified"]:
         raise SystemExit("Oppgjørsavstemming ikke bestått; behold #928 åpen.")
+
+    if not public["verified"]:
+        raise SystemExit("Offentlig API for Q3/Q4 ikke verifisert; behold #1233 åpen.")
