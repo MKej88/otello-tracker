@@ -212,7 +212,11 @@ def safe_failure_trace(row, document_id):
     if numeric_rejection in ("source_ineligible", "fragment_limit", "source_digit",
                              "call_budget", "invalid_batch", "incomplete", "reconstruction_mismatch"):
         result["numeric_recovery_rejection"] = numeric_rejection
-    from bemobi_numeric_recovery import BATCH_FAILURE_DETAILS
+    from bemobi_numeric_recovery import BATCH_FAILURE_DETAILS, EDGE_CLASSES
+    for key in ("numeric_edge_first_class", "numeric_edge_last_class"):
+        value = trace.get(key)
+        if isinstance(value, str) and value in EDGE_CLASSES:
+            result[key] = value
     detail = trace.get("numeric_recovery_batch_detail")
     if isinstance(detail, str) and detail in BATCH_FAILURE_DETAILS:
         result["numeric_recovery_batch_detail"] = detail
