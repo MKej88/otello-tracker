@@ -431,3 +431,38 @@ def test_format_retry_never_accepts_invalid_result(bad):
     assert recover(provider, "Receita 100", trace) is None
     assert provider.calls == 4
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+def test_batch_reuses_strictly_validated_redundant_edges_without_extra_calls():
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            assert "Dette er fragmenter" in instruction
+            translations = {"Receita": "Inntekt:", "Custos": '"Kostnader"',
+                            "Margem": "Margin"}
+            return json.dumps({key: translations[value] for key, value in json.loads(payload).items()})
+    provider = Provider()
+    trace = {}
+    source = "Receita: 100\nCustos 200\nMargem 300"
+    expected = "Inntekt: 100\nKostnader 200\nMargin 300"
+    assert recover(provider, source, trace) == expected
+    assert provider.calls == 1
+    assert trace["numeric_recovery_edge_recovered"] == 2
+    assert numeric_occurrences_match(source, expected)
+    assert financial_row_signature(source) == financial_row_signature(expected)
+
+
+@pytest.mark.parametrize("bad", ["Inntekt.", "-Inntekt", "Inntekt 999", "Inntekt\\nNy",
+                                 '"Inntekt 999"', "ZXQVALUEAAAAQXZ"])
+def test_multifield_recovery_does_not_accept_unsafe_edges_or_values(bad):
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return bad
+            return json.dumps({key: bad if value == "Receita" else "Kostnader"
+                               for key, value in json.loads(payload).items()})
+    trace = {}
+    assert recover(Provider(), "Receita 100\nCustos 200", trace) is None
+    assert trace.get("numeric_recovery_edge_recovered", 0) == 0
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
