@@ -79,6 +79,29 @@ def _latest_distribution(connection) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
+def _jcp_2026_distributions(connection) -> list[dict[str, Any]]:
+    # Hent begge vedtakene uavhengig av hvilken utdeling som er nyest.
+    return [dict(row) for row in connection.execute("""
+        SELECT ca.action_type, ca.announcement_date, ca.record_date, ca.ex_date,
+               ca.payment_date,
+               COALESCE(ca.gross_amount_per_share, ca.amount_per_share) AS gross_per_share,
+               ca.net_amount_per_share AS net_per_share,
+               COALESCE(ca.gross_total_amount, ca.total_amount) AS gross_total,
+               ca.net_total_amount AS net_total,
+               ca.withholding_rate, ca.tax_treatment, ca.external_action_id,
+               sd.url AS source_url, s.code AS source_code, sd.title AS source_title
+        FROM corporate_actions ca
+        JOIN instruments i ON i.id = ca.issuer_instrument_id
+        JOIN source_documents sd ON sd.id = ca.source_document_id
+        JOIN sources s ON s.id = sd.source_id
+        WHERE i.symbol = 'BMOB3'
+          AND ca.action_type = 'JCP'
+          AND ca.ex_date IN ('2026-11-18', '2026-12-17')
+        ORDER BY COALESCE(ca.ex_date, ca.record_date, ca.announcement_date, ca.payment_date) DESC,
+                 ca.id DESC
+        LIMIT 20
+        """).fetchall()]
+
 def _latest_result_source(connection) -> dict[str, Any] | None:
     row = connection.execute(
         """
@@ -383,6 +406,7 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
 
     with get_connection(database_path) as connection:
         distribution_row = _latest_distribution(connection)
+        jcp_rows = _jcp_2026_distributions(connection)
         result_source = _latest_result_source(connection)
         latest_result_fact = latest_bemobi_fact(connection, "RESULT")
         ownership_fact = latest_bemobi_fact(connection, "OWNERSHIP")
@@ -572,6 +596,7 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
         "latest_result": latest_result,
         "distribution_estimate": distribution_estimate,
         "latest_distribution": distribution,
+        "jcp_2026_distributions": [_distribution_payload(row, shares) for row in jcp_rows],
         "next_report": {
             "period": next_quarter.get("period"),
             "date": next_quarter.get("report_date"),
