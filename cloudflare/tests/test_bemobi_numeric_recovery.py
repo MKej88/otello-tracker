@@ -466,3 +466,42 @@ def test_multifield_recovery_does_not_accept_unsafe_edges_or_values(bad):
     assert recover(Provider(), "Receita 100\nCustos 200", trace) is None
     assert trace.get("numeric_recovery_edge_recovered", 0) == 0
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
+
+
+def test_budget_probe_uses_exact_new_failure_and_only_block_twelve(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import hashlib
+    import bemobi_1475_edge_probe as module
+    from bemobi_document_translation import WorkersAIProvider, DEFAULT_WORKERS_AI_MODEL
+
+    async def scenario():
+        raw = b"verified"
+        digest = hashlib.sha256(raw).hexdigest()
+        metadata = {"translation_format_retry_1475": {"verified_pdf_sha256": digest,
+                    "queued_at": "2026-12-12T20:00:43.000Z"}}
+        row = {"url": "official", "metadata_json": json.dumps(metadata)}
+        chunks = [("chunk-0012", "Receita 100")] + [(f"other-{i}", "x") for i in range(23)]
+        monkeypatch.setattr(module, "read_translation_mirror", AsyncMock(return_value=raw))
+        monkeypatch.setattr(module, "extract_pdf_text", lambda value: "a" * 75519)
+        monkeypatch.setattr(module, "stable_chunks", lambda value: chunks)
+        mocked_probe = AsyncMock(return_value={"status": "accepted", "calls": 1})
+        monkeypatch.setattr(module, "probe_block", mocked_probe)
+        repo = SimpleNamespace(all=AsyncMock(return_value=[row]), run=AsyncMock(
+            return_value=SimpleNamespace(meta=SimpleNamespace(changes=1))))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+        assert "2026-12-12T22:02:47.151Z" in module.BUDGET_SELECT
+        assert "json_extract(value,'$.status')='accepted'" in module.BUDGET_SELECT
+        assert "numeric_edge_first_class" not in module.BUDGET_SELECT
+        assert await module.run_budget_probe(repo, None, provider, now=now) == {"status": "accepted", "calls": 1}
+        repo.all.assert_awaited_once_with(module.BUDGET_SELECT, (module.BUDGET_KEY, module.KEY))
+        mocked_probe.assert_awaited_once_with(provider, "Receita 100")
+        assert repo.run.await_args.args[0] == module.SAVE
+        assert "Receita" not in str(repo.run.await_args.args)
+        repo.run.return_value = SimpleNamespace(meta=SimpleNamespace(changes=0))
+        assert await module.run_budget_probe(repo, None, provider, now=now) is None
+        assert mocked_probe.await_count == 1
+
+    asyncio.run(scenario())
