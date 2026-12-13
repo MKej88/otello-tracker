@@ -81,12 +81,11 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             trace["numeric_recovery_batch_detail"] = reason
             trace["numeric_recovery_batch_phase"] = phase
     if (not source or len(source) > MAX_SOURCE_CHARS or "ZXQVALUE" in source.upper()
-            or not value_pattern.search(source)):
+            or not any(ch.isnumeric() for ch in source)):
         return reject("source_ineligible")
-    # Python's regex \\d matches decimal digits only, while isdigit() also
-    # recognizes e.g. superscript and subscript digits in PDF text. Copy all
-    # such source characters verbatim rather than sending them to the model.
-    extra_digits = "".join(sorted({ch for ch in source if ch.isdigit() and not ch.isdecimal()}))
+    # Kopier også Unicode-tall som brøker, hevede og senkede sifre direkte.
+    # Regex \\d dekker bare desimale sifre.
+    extra_digits = "".join(sorted({ch for ch in source if ch.isnumeric() and not ch.isdecimal()}))
     digit_pattern = r"\d+" if not extra_digits else r"[\d" + re.escape(extra_digits) + "]+"
     pieces = re.split(
         "(" + value_pattern.pattern + "|" + digit_pattern + "|" + _LINE_BREAKS + ")",
@@ -109,9 +108,12 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             fields[key] = fragment
             by_text[fragment] = key
         slots.append((index, part[:start], part[end:], key))
-    if not fields or len(fields) > MAX_UNIQUE_FRAGMENTS:
+    # Rene tall- og symbolblokker trenger ingen AI-behandling.
+    if not fields:
+        return source
+    if len(fields) > MAX_UNIQUE_FRAGMENTS:
         return reject("fragment_limit")
-    if any(any(c.isdigit() for c in fragment) for fragment in fields.values()):
+    if any(any(c.isnumeric() for c in fragment) for fragment in fields.values()):
         return reject("source_digit")
     items = list(fields.items())
     batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
@@ -128,7 +130,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 reason = "fragment_empty"
             elif len(value) > 4000:
                 reason = "fragment_size"
-            elif any(ch.isdigit() for ch in value):
+            elif any(ch.isnumeric() for ch in value):
                 reason = "fragment_digit"
             elif re.search(_LINE_BREAKS, value) or re.search(r"\\[nrvf]", value):
                 # A literal escaped line break is not an actual newline after
@@ -316,7 +318,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     # Check exact occurrence order, per-line grouping, and signed table cells.
     if ([value_pattern.findall(line) for line in source.splitlines()]
             != [value_pattern.findall(line) for line in result.splitlines()]
-            or [ch for ch in source if ch.isdigit()] != [ch for ch in result if ch.isdigit()]
+            or [ch for ch in source if ch.isnumeric()] != [ch for ch in result if ch.isnumeric()]
             or row_signature(source) != row_signature(result)):
         return reject("reconstruction_mismatch")
     trace.pop("numeric_recovery_batch_detail", None)

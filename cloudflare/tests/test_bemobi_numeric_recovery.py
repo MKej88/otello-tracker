@@ -505,3 +505,67 @@ def test_budget_probe_uses_exact_new_failure_and_only_block_twelve(monkeypatch):
         assert mocked_probe.await_count == 1
 
     asyncio.run(scenario())
+
+
+def test_text_only_primary_never_sends_source_numbers_to_provider():
+    from bemobi_document_translation import translate_text_only_chunk
+
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            fields = json.loads(payload)
+            assert all(not any(ch.isnumeric() for ch in value) for value in fields.values())
+            assert all("ZXQVALUE" not in value for value in fields.values())
+            return json.dumps({key: value.replace("Receita", "Inntekt")
+                               .replace("Custos", "Kostnader").replace("Nota", "Merknad")
+                               for key, value in fields.items()})
+
+    source = "Receita  -100  R$ 18,50\nCustos  (100)  12,5 %\nNota½ 09/09/2026"
+    expected = source.replace("Receita", "Inntekt").replace("Custos", "Kostnader").replace("Nota", "Merknad")
+    trace = {}
+    provider = Provider()
+    assert asyncio.run(translate_text_only_chunk(provider, "chunk-0001", source, trace)) == expected
+    assert provider.calls == 1
+    assert trace["numeric_recovery_successes"] == 1
+
+
+@pytest.mark.parametrize("source", ["-100  12,5 %\n(100)  09/09/2026", "R$ 100", "BRL 200", "½"])
+def test_text_only_primary_copies_number_only_content_without_ai(source):
+    from bemobi_document_translation import translate_text_only_chunk
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            raise AssertionError("Tallblokken skal ikke sendes til AI")
+
+    assert asyncio.run(translate_text_only_chunk(Provider(), "chunk-0001", source, {})) == source
+
+
+def test_text_only_primary_handles_unicode_numbers_without_decimal_values():
+    from bemobi_document_translation import translate_text_only_chunk
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            fields = json.loads(payload)
+            assert all(not any(ch.isnumeric() for ch in value) for value in fields.values())
+            return json.dumps({key: value.replace("Nota", "Merknad") for key, value in fields.items()})
+
+    assert asyncio.run(translate_text_only_chunk(Provider(), "chunk-0001", "Nota½", {})) == "Merknad½"
+
+
+def test_text_only_primary_fails_closed_without_sending_original_numbers():
+    from bemobi_document_translation import translate_text_only_chunk, NumericOccurrenceError
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            if payload.startswith("{"):
+                fields = json.loads(payload)
+                assert all(not any(ch.isnumeric() for ch in value) for value in fields.values())
+                return json.dumps({key: "Inntekt 999" for key in fields})
+            assert not any(ch.isnumeric() for ch in payload)
+            return "Inntekt 999"
+
+    trace = {}
+    with pytest.raises(NumericOccurrenceError):
+        asyncio.run(translate_text_only_chunk(Provider(), "chunk-0001", "Receita 100", trace))
+    assert trace["numeric_recovery_failed_chunk"] == "chunk-0001"
