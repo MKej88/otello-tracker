@@ -241,9 +241,12 @@ class SummaryRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 self.translations = 0
                 self.summaries = 0
             async def complete(self, instruction, text):
-                if instruction.startswith("Oversett hele"):
+                if instruction.startswith("Oversett bare tekstverdiene"):
                     self.translations += 1
-                    return "Selskapet har 123 aksjer. " * 10
+                    fields = json.loads(text)
+                    assert all(not any(ch.isnumeric() for ch in value) for value in fields.values())
+                    return json.dumps({key: value.replace("A companhia informa que tem", "Selskapet opplyser at det har")
+                                       .replace("ações", "aksjer") for key, value in fields.items()})
                 self.summaries += 1
                 return ("ugyldig" if self.summaries <= 2 else
                         '{"title":"Tittel","summary":"Kort fortalt: Selskapet har 123 aksjer."}')
