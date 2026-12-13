@@ -13,7 +13,7 @@ def test_independent_bemobi_reads_run_concurrently(monkeypatch) -> None:
 
     async def read(name: str, result):
         started.append(name)
-        if len(started) == 7:
+        if len(started) == 8:
             all_started.set()
         await asyncio.wait_for(all_started.wait(), timeout=0.5)
         return result
@@ -31,6 +31,7 @@ def test_independent_bemobi_reads_run_concurrently(monkeypatch) -> None:
         "_latest_distribution",
         lambda _repository: read("distribution", None),
     )
+    monkeypatch.setattr(bemobi_dashboard_base, "_jcp_2026_distributions", lambda _repository: read("jcp_history", []))
     monkeypatch.setattr(
         bemobi_dashboard_base,
         "_latest_result_source",
@@ -51,6 +52,7 @@ def test_independent_bemobi_reads_run_concurrently(monkeypatch) -> None:
 
     assert set(started) == {
         "distribution",
+        "jcp_history",
         "result_source",
         "RESULT",
         "OWNERSHIP",
@@ -84,6 +86,7 @@ def test_bemobi_read_errors_are_not_hidden(monkeypatch) -> None:
     monkeypatch.setattr(bemobi_dashboard_base, "dashboard_summary", summary)
     monkeypatch.setattr(bemobi_dashboard_base, "enrich_dashboard_summary", enrich)
     monkeypatch.setattr(bemobi_dashboard_base, "_latest_distribution", fail)
+    monkeypatch.setattr(bemobi_dashboard_base, "_jcp_2026_distributions", fail)
     monkeypatch.setattr(bemobi_dashboard_base, "_latest_result_source", fail)
     monkeypatch.setattr(bemobi_dashboard_base, "latest_bemobi_fact", no_fact)
     monkeypatch.setattr(bemobi_dashboard_base, "load_bemobi_facts", no_facts)

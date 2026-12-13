@@ -139,5 +139,6 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
     if not payload.get("ready"):
         return payload
     payload["latest_distribution"] = _apply_distribution_tax(payload.get("latest_distribution"))
+    payload["jcp_2026_distributions"] = [_apply_distribution_tax(item) for item in payload.get("jcp_2026_distributions", [])]
     payload["distribution_estimate"] = _apply_estimate_tax(payload.get("distribution_estimate"))
     return payload

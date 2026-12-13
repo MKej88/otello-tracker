@@ -4,7 +4,7 @@ import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { currentPeriodNetCash, netCashUnavailableReason, reportedQ3Jcp, verifiedReportedCash } from "./bemobiCashQuality";
+import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
 import "./cash-page.css";
 
 type Summary = {
@@ -43,6 +43,7 @@ type BemobiDashboard = {
     ebitda_less_capex_mbrl?: number | null;
     cash_conversion_pct?: number | null;
   };
+  jcp_2026_distributions?: BemobiDistribution[] | null;
   latest_distribution?: {
     type?: string | null;
     announcement_date?: string | null;
@@ -415,11 +416,20 @@ export default function CashPage() {
     return { netOtecMnok };
   };
 
-  const jcp3QGrossMbrl = reportedQ3Jcp(bemobi.latest_distribution);
-  const jcp3Q = jcpEstimate(jcp3QGrossMbrl);
-  const jcp4Q = jcpEstimate(JCP_4Q26_ESTIMATE_MBRL);
+  const q3Action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, 3);
+  const q4Action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, 4);
+  const jcp3QGrossMbrl = q3Action?.gross_total_mbrl ?? null;
+  const jcp4QGrossMbrl = q4Action?.gross_total_mbrl ?? JCP_4Q26_ESTIMATE_MBRL;
+  // Bruk vedtakets egen beregnede netto, ikke dagens utdelingsandel på historiske vedtak.
+  const announcedNet = (action: BemobiDistribution | null) => {
+    const net = action?.otello_treaty_net_mbrl;
+    return net != null && Number.isFinite(net) && net >= 0 && distributionBrlNok != null
+      ? net * distributionBrlNok : null;
+  };
+  const jcp3Q = { netOtecMnok: announcedNet(q3Action) };
+  const jcp4Q = q4Action ? { netOtecMnok: announcedNet(q4Action) } : jcpEstimate(jcp4QGrossMbrl);
   const jcp2H26GrossMbrl = jcp3QGrossMbrl == null
-    ? null : jcp3QGrossMbrl + JCP_4Q26_ESTIMATE_MBRL;
+    ? null : jcp3QGrossMbrl + jcp4QGrossMbrl;
   const jcp2H26NetOtecMnok =
     jcp3Q.netOtecMnok == null || jcp4Q.netOtecMnok == null
       ? null
@@ -427,7 +437,7 @@ export default function CashPage() {
   const jcpFullYearGrossMbrl = jcp3QGrossMbrl == null
     ? null
     : JCP_1Q26_ACTUAL_MBRL + JCP_2Q26_ACTUAL_MBRL
-      + jcp3QGrossMbrl + JCP_4Q26_ESTIMATE_MBRL;
+      + jcp3QGrossMbrl + jcp4QGrossMbrl;
 
   return (
     <div className="investorPage cashPage">
@@ -684,7 +694,7 @@ export default function CashPage() {
           <div className="cardHeader">
             <div>
               <span className="label">KVARTALSVISE RENTER PÅ EGENKAPITAL</span>
-              <h2 className="numeric">Annonsert 1H26 · {jcp3QGrossMbrl == null ? "Q3 avventer" : "annonsert Q3"} · estimert Q4</h2>
+              <h2 className="numeric">Annonsert 1H26 · {jcp3QGrossMbrl == null ? "Q3 avventer" : "annonsert Q3"} · {q4Action ? "annonsert Q4" : "estimert Q4"}</h2>
             </div>
             <span className="pill numeric">15 % KILDESKATT</span>
           </div>
@@ -706,21 +716,21 @@ export default function CashPage() {
               <small>{jcp3QGrossMbrl == null
                 ? "avventer registrert selskapsmelding"
                 : "annonsert · offisiell melding"}
-                {jcp3QGrossMbrl != null && bemobi.latest_distribution?.source_url && (
-                  <> · <a href={bemobi.latest_distribution.source_url} target="_blank" rel="noreferrer">kilde</a></>
+                {q3Action?.source_url && (
+                  <> · <a href={q3Action.source_url} target="_blank" rel="noreferrer">kilde</a></>
                 )}
               </small>
             </div>
             <div>
-              <span className="numeric">4Q26E</span>
-              <strong className="numeric">R$ {formatNumber(JCP_4Q26_ESTIMATE_MBRL, 1)}m</strong>
-              <small>tracker-estimat · lavere sikkerhet</small>
+              <span className="numeric">{q4Action ? "4Q26" : "4Q26E"}</span>
+              <strong className="numeric">R$ {formatNumber(jcp4QGrossMbrl, 1)}m</strong>
+              <small>{q4Action ? <>annonsert · <a href={q4Action.source_url ?? undefined} target="_blank" rel="noreferrer">kilde</a></> : "tracker-estimat · lavere sikkerhet"}</small>
             </div>
           </div>
 
           <div className="cashInterestStrip">
             <div>
-              <span className="numeric">Renter på egenkapital · 3Q annonsert + 4Q estimert</span>
+              <span className="numeric">Renter på egenkapital · 3Q + 4Q {q4Action ? "annonsert" : "estimert"}</span>
               <strong className="numeric">R$ {formatNumber(jcp2H26GrossMbrl, 1)}m</strong>
               <small>Bemobi brutto</small>
             </div>
@@ -737,11 +747,11 @@ export default function CashPage() {
               <strong className="numeric">{moneyM(jcp3Q.netOtecMnok)}</strong>
             </div>
             <div>
-              <span className="numeric">4Q26E netto til Otello</span>
+              <span className="numeric">{q4Action ? "4Q26" : "4Q26E"} netto til Otello</span>
               <strong className="numeric">{moneyM(jcp4Q.netOtecMnok)}</strong>
             </div>
             <div>
-              <span className="numeric">Renter på egenkapital 2026 · annonsert + 4Q-estimat</span>
+              <span className="numeric">Renter på egenkapital 2026 · {q4Action ? "annonsert" : "annonsert + 4Q-estimat"}</span>
               <strong className="numeric">R$ {formatNumber(jcpFullYearGrossMbrl, 1)}m</strong>
             </div>
             <div>
@@ -754,7 +764,7 @@ export default function CashPage() {
             1Q26 og 2Q26 er annonserte renter på egenkapital. {jcp3QGrossMbrl == null
               ? "Q3 er offentliggjort, men ikke verifisert i trackerens selskapsmeldingsdata. Verdien utelates fra summer til innhentingen er bekreftet."
               : "Q3 er hentet fra verifisert selskapsmelding; beløpet inngår som annonsert, ikke som TJLP-estimat."}
-            {" "}Q4 er fortsatt et usikkert scenario på om lag R$16m, ikke en annonsert utdeling. Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
+            {" "}{q4Action ? "Q4 er hentet fra registrert selskapsmelding og erstatter prognosen. Netto til Otello er modellert med Otello-spesifikk brasiliansk kildeskatt, ikke bekreftet bankoppgjør." : "Q4 er fortsatt et usikkert scenario, ikke en kildeverifisert annonsert utdeling."} Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
           </p>
         </article>
 

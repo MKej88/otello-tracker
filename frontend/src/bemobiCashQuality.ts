@@ -22,6 +22,10 @@ export type BemobiDistribution = {
   announcement_date?: string | null;
   ex_date?: string | null;
   gross_total_mbrl?: number | null;
+  otello_treaty_net_mbrl?: number | null;
+  withholding_rate_pct?: number | null;
+  otello_withholding_rate_pct?: number | null;
+  payment_date?: string | null;
   source_url?: string | null;
 };
 
@@ -95,4 +99,22 @@ export function reportedQ3Jcp(distribution: BemobiDistribution | null | undefine
     || gross == null || !Number.isFinite(gross) || gross <= 0 || gross >= 200
   ) return null;
   return gross;
+}
+
+/** Velg det enkelte vedtaket, ikke bare siste utdeling. Avvis duplikater. */
+export function jcp2026Quarter(
+  distributions: BemobiDistribution[] | null | undefined,
+  latest: BemobiDistribution | null | undefined,
+  quarter: 3 | 4,
+): BemobiDistribution | null {
+  const rows = distributions ?? (latest ? [latest] : []);
+  const ex = quarter === 3 ? "2026-11-18" : "2026-12-17";
+  const matching = rows.filter(item => item.type === "JCP" && item.ex_date === ex);
+  if (matching.length !== 1) return null;
+  const item = matching[0];
+  const gross = item.gross_total_mbrl;
+  const month = quarter === 3 ? "2026-11-" : "2026-12-";
+  if (!item.announcement_date?.startsWith(month) || !item.source_url
+    || gross == null || !Number.isFinite(gross) || gross <= 0 || gross >= 200) return null;
+  return item;
 }
