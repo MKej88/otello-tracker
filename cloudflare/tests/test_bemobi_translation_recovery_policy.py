@@ -521,3 +521,80 @@ def test_format_1475_retry_requires_exact_failure_and_verified_digest():
             assert await requeue_format_1475(repo, None, provider, now=now) is None
         assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=999").fetchone()[0] == "FAILED"
     asyncio.run(scenario())
+
+
+def test_text_only_campaign_requeues_exact_eleven_once_in_order():
+    from bemobi_translation_recovery import TEXT_ONLY_CASES, TEXT_ONLY_SELECT, requeue_text_only_failure
+    from bemobi_document_translation import recovery_source_digest
+
+    async def scenario():
+        repo = Repository()
+        errors = {
+            "numeric": "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres",
+            "missing1": "value_validation:ValuePreservationError: verdikontroll feilet (1 mangler)",
+            "missing2": "value_validation:ValuePreservationError: verdikontroll feilet (2 mangler)",
+            "interrupted": "Maksimalt antall behandlingsforsøk etter avbrutt kjøring",
+        }
+        for doc, delivery, processed, attempts, kind in TEXT_ONLY_CASES:
+            repo.add(doc, policy=TRANSLATION_ATTEMPT_POLICY, processed=processed,
+                     attempts=attempts, error=errors[kind])
+            repo.db.execute("UPDATE source_documents SET published_at=? WHERE id=?", (delivery, doc))
+        row = repo.db.execute("SELECT metadata_json FROM source_documents WHERE id=1475").fetchone()
+        metadata = json.loads(row[0])
+        metadata["translation_format_retry_1475"] = {
+            "verified_pdf_sha256": "c"*64, "queued_at": "2026-12-12T20:00:43.000Z"}
+        repo.db.execute("UPDATE source_documents SET metadata_json=? WHERE id=1475", (json.dumps(metadata),))
+        repo.add(999, policy=TRANSLATION_ATTEMPT_POLICY)
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026,12,13,tzinfo=timezone.utc)
+        assert len(await repo.all(TEXT_ONLY_SELECT, ())) == 11
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="c"*64)):
+            assert await requeue_text_only_failure(repo, None, provider,
+                now=datetime(2026,12,23,tzinfo=timezone.utc)) is None
+            repo.add(888, status="PROCESSING")
+            assert await requeue_text_only_failure(repo, None, provider, now=now) is None
+            repo.db.execute("DELETE FROM source_documents WHERE id=888")
+            for doc, delivery, processed, attempts, kind in TEXT_ONLY_CASES:
+                result = await requeue_text_only_failure(repo, None, provider, now=now)
+                assert result == {"status": "requeued", "document_id": doc, "kind": "text_only_retry_1245"}
+                row = repo.db.execute("SELECT * FROM source_documents WHERE id=?", (doc,)).fetchone()
+                assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+                metadata = json.loads(row["metadata_json"])
+                marker = metadata["translation_text_only_retry_1245"]
+                assert marker["previous_attempts"] == attempts
+                assert marker["previous_processed_at"] == processed
+                assert marker["verified_pdf_sha256"] == "c"*64
+                assert await requeue_text_only_failure(repo, None, provider, now=now) is None
+                # Selv samme feil på nytt skal ikke gi et nytt kampanjeforsøk.
+                repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=?,"
+                                "translation_processed_at=?,translation_error=? WHERE id=?",
+                                (attempts, processed, errors[kind], doc))
+            assert await requeue_text_only_failure(repo, None, provider, now=now) is None
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=999").fetchone()[0] == "FAILED"
+    asyncio.run(scenario())
+
+
+def test_text_only_campaign_rejects_changed_failure_and_unverified_hash():
+    from bemobi_translation_recovery import TEXT_ONLY_CASES, requeue_text_only_failure
+
+    async def scenario():
+        repo = Repository()
+        doc, delivery, processed, attempts, kind = TEXT_ONLY_CASES[0]
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        repo.add(doc, policy=TRANSLATION_ATTEMPT_POLICY, processed=processed, error=error)
+        repo.db.execute("UPDATE source_documents SET published_at=? WHERE id=?", (delivery, doc))
+        row = repo.db.execute("SELECT metadata_json FROM source_documents WHERE id=?", (doc,)).fetchone()
+        metadata = json.loads(row[0])
+        metadata["translation_format_retry_1475"] = {"verified_pdf_sha256": "c"*64,
+                                                     "queued_at": "2026-12-12T20:00:43.000Z"}
+        repo.db.execute("UPDATE source_documents SET metadata_json=? WHERE id=?", (json.dumps(metadata), doc))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026,12,13,tzinfo=timezone.utc)
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="d"*64)):
+            assert await requeue_text_only_failure(repo, None, provider, now=now) is None
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="c"*64)) as verify:
+            repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-13T00:00:00.000Z' WHERE id=?", (doc,))
+            assert await requeue_text_only_failure(repo, None, provider, now=now) is None
+            verify.assert_not_awaited()
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=?", (doc,)).fetchone()[0] == "FAILED"
+    asyncio.run(scenario())
