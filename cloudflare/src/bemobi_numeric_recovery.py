@@ -156,6 +156,8 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             "fragmentene settes tilbake fra originalen automatisk. Ikke legg "
             "til tall, linjeskift, markører, anførselstegn rundt fragmentene "
             "eller annen tekst. Hver verdi må begynne og slutte med en bokstav. "
+            "Dette er fragmenter, ikke hele setninger. Ikke avslutt strengverdier med punktum, kolon, "
+            "komma, parentes eller annet skilletegn. Eksempel på gyldig strengverdi: \"Netto inntekter\". "
             "Returner nøyaktig ett gyldig JSON-objekt.",
                 json.dumps(batch, ensure_ascii=False),
             )
@@ -180,6 +182,17 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             partial = bool(values) and set(values) != set(batch)
             for key, value in values.items():
                 cleaned = clean(value, "batch")
+                # Bruk samme avgrensede kanttegnskontroll allerede i flerfeltsresponsen.
+                # Unngå å splitte eller sende godkjennbare fragmenter tilbake til modellen.
+                if (len(batch) > 1 and cleaned is None
+                        and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"):
+                    boundaries = [(prefix, suffix) for _, prefix, suffix, slot_key in slots
+                                  if slot_key == key]
+                    normalized = _canonical_single_json_edge(value, boundaries)
+                    if normalized != value:
+                        cleaned = clean(normalized, "batch")
+                        if cleaned is not None:
+                            trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is not None:
                     output[key] = cleaned
                     pending.pop(key)
