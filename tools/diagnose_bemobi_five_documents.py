@@ -557,6 +557,7 @@ from bemobi_translation_recovery import (
     BATCH_1475_GUARD, batch_1475_retry_open,
     EDGE_1475_GUARD, edge_1475_retry_open,
     FORMAT_1475_GUARD, format_1475_retry_open,
+    TEXT_ONLY_GUARD, TEXT_ONLY_CASES, text_only_retry_open,
 )
 from bemobi_document_translation import (
     TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
@@ -880,6 +881,53 @@ def collect_format_retry_evidence(query):
         print(json.dumps({"targeted_format_retry_1475": "unavailable"}))
 
 
+TEXT_ONLY_RETRY_SQL = """
+SELECT sd.id AS document_id,sd.translation_status AS status,
+ sd.translation_attempts AS attempts,
+ CASE WHEN """ + TEXT_ONLY_GUARD + """ THEN 1 ELSE 0 END AS eligible,
+ CASE WHEN """ + BUSY + """ THEN 1 ELSE 0 END AS idle,
+ CASE WHEN json_valid(sd.metadata_json) THEN
+   CASE WHEN json_type(sd.metadata_json,'$.translation_text_only_retry_1245')='object'
+     THEN 1 ELSE 0 END ELSE NULL END AS marked
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE s.code='CVM' AND sd.id IN (?,?,?,?,?,?,?,?,?,?,?)
+"""
+
+
+def collect_text_only_retry_evidence(query):
+    ids = tuple(case[0] for case in TEXT_ONLY_CASES)
+    try:
+        rows = query(TEXT_ONLY_RETRY_SQL, ids)["results"]
+        if len(rows) > len(ids):
+            raise ValueError("For mange rader")
+        indexed = {}
+        window = text_only_retry_open()
+        for row in rows:
+            doc = row.get("document_id")
+            if (doc not in ids or doc in indexed or row.get("eligible") not in (0, 1)
+                    or row.get("idle") not in (0, 1) or row.get("marked") not in (0, 1, None)):
+                raise ValueError("Ugyldig kampanjestatus")
+            status = row.get("status")
+            attempts = row.get("attempts")
+            indexed[doc] = {"document_id": doc,
+                            "status": status if status in ("FAILED", "PENDING", "PROCESSING", "READY", "NOT_REQUIRED") else "unknown",
+                            "attempts": attempts if type(attempts) is int and 0 <= attempts <= 100 else None,
+                            "marked": row["marked"],
+                            "guard_matches": bool(row["eligible"]),
+                            "queue_idle": bool(row["idle"]),
+                            "eligible_before_source_and_ai_checks": bool(row["eligible"] and row["idle"] and window)}
+        documents = [indexed[doc] for doc in ids if doc in indexed]
+        print(json.dumps({"text_only_retry_1245": {
+            "complete": len(documents) == len(ids), "window_open": window,
+            "documents": documents, "missing": [doc for doc in ids if doc not in indexed],
+            "marked_count": sum(item["marked"] == 1 for item in documents),
+            "ready_count": sum(item["status"] == "READY" for item in documents),
+            "eligible_count": sum(item["eligible_before_source_and_ai_checks"] for item in documents)
+        }}, sort_keys=True))
+    except Exception:
+        print(json.dumps({"text_only_retry_1245": "unavailable"}))
+
+
 RECOVERY_SOURCE_SQL = """
 SELECT sd.id AS document_id, sd.metadata_json
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
@@ -1186,6 +1234,7 @@ def collect(folder):
     collect_batch_retry_evidence(query)
     collect_edge_retry_evidence(query)
     collect_format_retry_evidence(query)
+    collect_text_only_retry_evidence(query)
     # Kun faste kategorier fra engangsdiagnosen, aldri modelltekst.
     try:
         from bemobi_1475_edge_probe import KEY, PREVIOUS_KEY, safe_result
