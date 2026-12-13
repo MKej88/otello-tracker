@@ -294,6 +294,21 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                         return reject("invalid_batch")
                     values = retry_values
                     cleaned = clean(values[key], "single_json")
+                    # Også siste svar må gjennom samme strenge normalisering.
+                    # Etter eksplisitt formatforsøk kan ett rent setningspunktum
+                    # fjernes: kildens egen tegnsetting eies av de urørte slottene.
+                    # Ikke fjern andre ikke-redundante tegn, parenteser eller fortegn.
+                    if (cleaned is None and trace.get("numeric_recovery_batch_detail")
+                            == "fragment_nonalpha_edge"):
+                        candidate = _canonical_single_json_edge(values[key], boundaries)
+                        if isinstance(candidate, str):
+                            candidate = candidate.strip()
+                            if (len(candidate) > 1 and candidate[0].isalpha()
+                                    and candidate.endswith(".") and candidate[-2].isalpha()):
+                                candidate = candidate[:-1]
+                            cleaned = clean(candidate, "single_json")
+                            if cleaned is not None:
+                                trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
                     if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
                             and isinstance(values[key], str) and values[key].strip()):

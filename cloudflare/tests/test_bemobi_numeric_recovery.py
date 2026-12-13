@@ -288,7 +288,6 @@ def test_single_json_edge_recovery_is_bounded_and_preserves_original(source, wra
 
 
 @pytest.mark.parametrize("source,wrapped", [
-    ("Receita 100", "Inntekt."),
     ("Receita: 100\nReceita 200", "Inntekt:"),
     ("Receita 100", "-Inntekt"),
     ("Receita 100", "(Inntekt)"),
@@ -416,7 +415,7 @@ def test_trailing_punctuation_gets_one_validated_format_retry():
     assert "numeric_recovery_rejection" not in trace
 
 
-@pytest.mark.parametrize("bad", ["Inntekt.", "Inntekt 999", "-Inntekt", "Inntekt\\nNy", "ZXQVALUEAAAAQXZ"])
+@pytest.mark.parametrize("bad", ["Inntekt:", "Inntekt..", "Inntekt?", "Inntekt!", "Inntekt 999", "-Inntekt", "Inntekt\\nNy", "ZXQVALUEAAAAQXZ"])
 def test_format_retry_never_accepts_invalid_result(bad):
     class Provider:
         calls = 0
@@ -453,7 +452,7 @@ def test_batch_reuses_strictly_validated_redundant_edges_without_extra_calls():
     assert financial_row_signature(source) == financial_row_signature(expected)
 
 
-@pytest.mark.parametrize("bad", ["Inntekt.", "-Inntekt", "Inntekt 999", "Inntekt\\nNy",
+@pytest.mark.parametrize("bad", ["Inntekt:", "-Inntekt", "Inntekt 999", "Inntekt\\nNy",
                                  '"Inntekt 999"', "ZXQVALUEAAAAQXZ"])
 def test_multifield_recovery_does_not_accept_unsafe_edges_or_values(bad):
     class Provider:
@@ -569,3 +568,44 @@ def test_text_only_primary_fails_closed_without_sending_original_numbers():
     with pytest.raises(NumericOccurrenceError):
         asyncio.run(translate_text_only_chunk(Provider(), "chunk-0001", "Receita 100", trace))
     assert trace["numeric_recovery_failed_chunk"] == "chunk-0001"
+
+
+@pytest.mark.parametrize("last,source,expected", [
+    ("Inntekt.", "Receita 100", "Inntekt 100"),
+    ("Inntekt:", "Receita: 100", "Inntekt: 100"),
+    ('"Inntekt"', "Receita 100", "Inntekt 100"),
+    ("Inntekte\u0301", "Receita 100", "Inntekté 100"),
+])
+def test_final_format_retry_reuses_safe_normalization(last, source, expected):
+    class Provider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return "Inntekt."
+            return json.dumps({key: last if self.calls == 4 else "Inntekt."
+                               for key in json.loads(payload)})
+    provider = Provider()
+    trace = {}
+    assert recover(provider, source, trace) == expected
+    assert provider.calls == 4
+    assert trace["numeric_recovery_edge_recovered"] == 1
+    assert numeric_occurrences_match(source, expected)
+    assert financial_row_signature(source) == financial_row_signature(expected)
+
+
+def test_final_format_retry_does_not_change_financial_row():
+    class Provider:
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                return "Inntekt."
+            return json.dumps({key: "Inntekt." if fragment == "Receita" else fragment
+                               for key, fragment in json.loads(payload).items()})
+
+    source = "Receita  -100  R$ 18,50\nMargem  12,5 %\nReceita  (100)"
+    expected = source.replace("Receita", "Inntekt")
+    trace = {}
+    assert recover(Provider(), source, trace) == expected
+    assert numeric_occurrences_match(source, expected)
+    assert financial_row_signature(source) == financial_row_signature(expected)

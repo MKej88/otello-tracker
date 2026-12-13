@@ -832,3 +832,18 @@ def test_format_retry_diagnostic_uses_actual_guard_and_separate_marker(capsys):
     row["document_id"] = 999
     assert result() == "unavailable"
 
+
+
+def test_failure_trace_only_reports_allowlisted_edge_categories():
+    from diagnose_bemobi_five_documents import safe_failure_trace
+    trace = {"document_id": 250, "outcome": "error",
+             "numeric_edge_first_class": "letter", "numeric_edge_last_class": "punctuation"}
+    result = safe_failure_trace({"trace": trace}, 250)
+    assert result["numeric_edge_first_class"] == "letter"
+    assert result["numeric_edge_last_class"] == "punctuation"
+    trace["numeric_edge_last_class"] = "private raw response"
+    trace["numeric_edge_first_class"] = ["letter"]
+    result = safe_failure_trace({"trace": trace}, 250)
+    assert "numeric_edge_first_class" not in result
+    assert "numeric_edge_last_class" not in result
+    assert "private" not in str(result)
