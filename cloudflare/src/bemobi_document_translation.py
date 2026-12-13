@@ -650,6 +650,31 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
         return recovered
 
 
+
+async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: dict) -> str:
+    """Oversett tekst; originalens numeriske innhold genereres aldri av modellen."""
+    if not any(ch.isalpha() for ch in chunk):
+        return chunk
+    if not any(ch.isnumeric() for ch in chunk):
+        translated = await translate_verified_chunk(provider, chunk_id, chunk, trace)
+        if any(ch.isnumeric() for ch in translated):
+            raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
+        return translated
+
+    from bemobi_numeric_recovery import recover_numeric_text
+    trace["numeric_recovery_attempts"] = trace.get("numeric_recovery_attempts", 0) + 1
+    translated = await recover_numeric_text(
+        provider, chunk, value_pattern=_VALUE_RE,
+        row_signature=financial_row_signature, trace=trace,
+    )
+    if translated is None or not numeric_occurrences_match(chunk, translated):
+        trace["numeric_recovery_failed_chunk"] = chunk_id
+        raise NumericOccurrenceError("Tallforekomster kunne ikke verifiseres")
+    trace.pop("numeric_recovery_failed_chunk", None)
+    trace["numeric_recovery_successes"] = trace.get("numeric_recovery_successes", 0) + 1
+    return translated
+
+
 def translated_object_key(content_hash: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", content_hash):
         raise ValueError("Ugyldig innholdshash")
@@ -897,7 +922,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
                 return None
-            translated = await translate_verified_chunk(provider, chunk_id, chunk, trace)
+            translated = await translate_text_only_chunk(provider, chunk_id, chunk, trace)
             # Progress is not acknowledged unless this verified part is durable.
             await _write_translation_checkpoint(bucket, part_identity, translated)
             new += 1
