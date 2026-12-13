@@ -119,3 +119,47 @@ async def run_edge_probe(repository, bucket, provider, *, now=None):
     safe = await probe_block(provider, block)
     await repository.run(SAVE, (json.dumps(safe, sort_keys=True), KEY, claim))
     return safe
+
+
+# Ny avgrenset diagnose etter at #1243 kom forbi blokk 0002.
+BUDGET_KEY = "bemobi_1475_budget_probe_1243"
+BUDGET_SELECT = SELECT.replace(
+    "2026-12-12T14:32:31.431Z", "2026-12-12T22:02:47.151Z"
+).replace(
+    "'$.translation_edge_retry_1475'", "'$.translation_format_retry_1475'"
+).replace(
+    "json_extract(value,'$.status')='rejected'\n     AND json_extract(value,'$.numeric_edge_first_class')='letter'\n     AND json_extract(value,'$.numeric_edge_last_class')='punctuation'\n     AND json_extract(value,'$.numeric_recovery_batch_detail')='fragment_nonalpha_edge'",
+    "json_extract(value,'$.status')='accepted'"
+)
+
+
+async def run_budget_probe(repository, bucket, provider, *, now=None):
+    """Undersøk kun blokk 0012; ikke endre dokumentstatus eller publisere tekst."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or (now or datetime.now(timezone.utc)) >= EXPIRES):
+        return None
+    rows = await repository.all(BUDGET_SELECT, (BUDGET_KEY, KEY))
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    try:
+        marker, digest = recovery_source_digest(json.loads(row["metadata_json"]))
+        if marker != "translation_format_retry_1475":
+            return None
+        raw = await read_translation_mirror(bucket, row["url"], delivery="2026-08-27")
+        if hashlib.sha256(raw).hexdigest() != digest:
+            return None
+        source = extract_pdf_text(raw)
+        chunks = stable_chunks(source)
+        block = dict(chunks).get("chunk-0012")
+        if len(source) != 75519 or len(chunks) != 24 or not block or not _VALUE_RE.search(block):
+            return None
+    except Exception:
+        return None
+    claim = json.dumps({"status": "claimed"}, sort_keys=True)
+    result = await repository.run(CLAIM, (BUDGET_KEY, claim))
+    if int(getattr(getattr(result, "meta", None), "changes", 0)) != 1:
+        return None
+    safe = await probe_block(provider, block)
+    await repository.run(SAVE, (json.dumps(safe, sort_keys=True), BUDGET_KEY, claim))
+    return safe

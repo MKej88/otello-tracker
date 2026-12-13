@@ -1602,10 +1602,13 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Diagnose kun når ordinær oversettelse ikke har valgt dokumenter.
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
+    budget_probe = None
     if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
         try:
-            from bemobi_1475_edge_probe import run_edge_probe
+            from bemobi_1475_edge_probe import run_edge_probe, run_budget_probe
             edge_probe = await run_edge_probe(repository, bucket, provider)
+            if edge_probe is None:
+                budget_probe = await run_budget_probe(repository, bucket, provider)
         except Exception:
             edge_probe = {"status": "unavailable"}
     queue = await translation_queue_health(repository)
@@ -1617,6 +1620,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         "diagnostics": diagnostics,
         **({"numeric_recovery_campaign": recovery} if recovery is not None else {}),
         **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
+        **({"numeric_budget_probe_1475": budget_probe} if budget_probe is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "

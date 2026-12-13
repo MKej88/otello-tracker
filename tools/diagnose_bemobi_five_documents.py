@@ -1200,6 +1200,13 @@ def collect(folder):
     except Exception:
         prior = {"status": "unavailable"}
     print(json.dumps({"document_id": 1475, "numeric_edge_probe_previous": prior}, sort_keys=True))
+    try:
+        from bemobi_1475_edge_probe import BUDGET_KEY, safe_result
+        rows = query("SELECT value FROM runtime_state WHERE key=?", (BUDGET_KEY,))["results"]
+        budget = safe_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
+    except Exception:
+        budget = {"status": "unavailable"}
+    print(json.dumps({"document_id": 1475, "numeric_budget_probe": budget}, sort_keys=True))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
