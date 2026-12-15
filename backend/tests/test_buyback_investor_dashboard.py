@@ -437,3 +437,64 @@ def test_newsweb_completion_wording_in_both_runtimes() -> None:
         assert classifier("Share buyback program status", body + end) == {
             "kind": "COMPLETED", "max_shares": 2192046, "program_start": "2026-06-08",
         }
+
+
+def test_completed_program_remains_visible_after_status_change_and_expiry(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    with get_connection(database) as connection:
+        connection.execute("""
+            UPDATE buybacks SET cumulative_program_shares=2192046,
+                cumulative_program_amount_nok='39010195',
+                cumulative_program_avg_price_nok='17.80'
+            WHERE id=(SELECT id FROM buybacks ORDER BY trade_date DESC, id DESC LIMIT 1)
+        """)
+        connection.commit()
+    def check(as_of):
+        result = reference_dashboard(database, as_of_date=as_of)
+        assert asyncio.run(worker_dashboard(SQLiteAsyncRepository(database), as_of_date=as_of)) == result
+        return result
+
+    for as_of in ("2026-08-17", "2027-01-02"):
+        result = check(as_of)
+        assert result["ready"]
+        assert result["program"]["status"] == "COMPLETED"
+        assert result["program"]["remaining_shares"] == 0
+        assert result["program"]["cash_spent_nok"] == -39010195
+        assert not result["forecast"]["ready"]
+
+    with get_connection(database) as connection:
+        connection.execute("UPDATE buyback_programs SET status='COMPLETED'")
+        connection.commit()
+    result = check("2027-01-02")
+    assert result["ready"]
+    assert result["program"]["status"] == "COMPLETED"
+    assert result["program"]["completion_date"] == "2026-08-14"
+
+    with get_connection(database) as connection:
+        document_id = connection.execute("SELECT source_document_id FROM buyback_programs LIMIT 1").fetchone()["source_document_id"]
+        program_id = connection.execute("""
+            INSERT INTO buyback_programs(external_program_id, announced_at, start_date, end_date,
+                max_shares, max_price_nok, status, source_document_id)
+            VALUES ('new-program', '2027-01-04', '2027-01-04', '2027-06-30',
+                100000, '25', 'ACTIVE', ?)
+        """, (document_id,)).lastrowid
+        connection.commit()
+    assert check("2027-01-05")["latest_week"] is None
+
+    with get_connection(database) as connection:
+        document_id = create_source_document(
+            connection, source_code="NEWSWEB", external_id="new-program-first-purchase",
+            document_type="REGULATORY_NEWS", title="New program first purchase",
+            url="https://newsweb.oslobors.no/message/new-program-first-purchase",
+        )
+        connection.execute("""
+            INSERT INTO buybacks(program_id, trade_date, shares, avg_price_nok, amount_nok,
+                cumulative_program_shares, cumulative_program_amount_nok, source_document_id)
+            VALUES (?, '2027-01-08', 10000, '20', '200000', 10000, '200000', ?)
+        """, (program_id, document_id))
+        connection.commit()
+    result = check("2027-01-11")
+    assert result["ready"]
+    assert result["latest_week"]["external_program_id"] == "new-program"
+    assert result["program"]["remaining_shares"] == 90000
+    assert result["program"].get("status") != "COMPLETED"
