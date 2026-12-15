@@ -247,12 +247,20 @@ def buyback_dashboard(
                        ORDER BY cap.effective_at DESC, cap.id DESC LIMIT 1
                    ), p.max_price_nok) AS max_price_nok, p.start_date, p.end_date
             FROM buybacks b JOIN buyback_programs p ON p.id=b.program_id
-            WHERE b.trade_date <= ? AND p.status = 'ACTIVE'
+            WHERE b.trade_date <= ?
               AND (p.start_date IS NULL OR p.start_date <= ?)
-              AND (p.end_date IS NULL OR p.end_date >= ?)
+              AND (
+                  (p.status = 'ACTIVE' AND (p.end_date IS NULL OR p.end_date >= ?))
+                  OR (p.status IN ('ACTIVE', 'COMPLETED') AND p.max_shares > 0
+                      AND b.cumulative_program_shares = p.max_shares)
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM buyback_programs newer
+                  WHERE newer.start_date > p.start_date AND newer.start_date <= ?
+              )
             ORDER BY b.trade_date DESC, b.id DESC LIMIT 1
             """,
-            (as_of, as_of, as_of, as_of),
+            (as_of, as_of, as_of, as_of, as_of),
         ).fetchone()
         share_count = connection.execute(
             """
