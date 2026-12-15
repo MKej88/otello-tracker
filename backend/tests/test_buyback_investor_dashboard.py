@@ -398,3 +398,42 @@ def test_overview_buyback_card_is_compact_and_keeps_value_creation_fields() -> N
     assert "buybackStatus?.nav_effect?.per_share_nok" in page
     assert "finiteNumber" in page
     assert "return Number.isFinite(parsed) ? parsed : null" in page
+
+
+def test_final_buyback_stops_live_forecast_in_both_runtimes(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    with get_connection(database) as connection:
+        connection.execute("""
+            UPDATE buybacks SET cumulative_program_shares=2192046,
+                cumulative_program_amount_nok='39010195',
+                cumulative_program_avg_price_nok='17.80',
+                treasury_shares_after=7379050
+            WHERE id=(SELECT id FROM buybacks ORDER BY trade_date DESC, id DESC LIMIT 1)
+            """)
+        connection.commit()
+    result = reference_dashboard(database, as_of_date="2026-08-17")
+    assert result["ready"]
+    assert result["program"]["remaining_shares"] == 0
+    assert result["program"]["progress_pct"] == 100
+    assert result["program"]["status"] == "COMPLETED"
+    assert result["forecast"]["status"] == "PROGRAM_EXHAUSTED"
+    assert not result["forecast"]["ready"]
+    assert result["completion"]["estimated_completion_date"] is None
+    assert asyncio.run(worker_dashboard(SQLiteAsyncRepository(database), as_of_date="2026-08-17")) == result
+
+
+def test_newsweb_completion_wording_in_both_runtimes() -> None:
+    from app.history_events import classify_buyback_lifecycle
+    from history_events import classify_buyback_lifecycle as worker_classifier
+
+    body = (
+        "Reference is made to the stock exchange notice from 8 June 2026 announcing the initiation "
+        "of the share buyback program. The maximum number of shares that can be purchased under "
+        "this buyback program is 2,192,046. "
+    )
+    end = "The maximum number of shares that can be purchased under this buyback program has now been reached."
+    for classifier in (classify_buyback_lifecycle, worker_classifier):
+        assert classifier("Share buyback program status", body) == {}
+        assert classifier("Share buyback program status", body + end) == {
+            "kind": "COMPLETED", "max_shares": 2192046, "program_start": "2026-06-08",
+        }

@@ -44,6 +44,8 @@ ORDER BY published_date, fact_key
 _START_TITLE = re.compile(r"\b(?:initiation|launch|commencement|start)\s+of\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+program(?:me)?\b", re.I)
 _START_BODY = re.compile(r"\b(?:has\s+decided|have\s+decided|decided)\s+to\s+initiate\s+(?:(?:a|the|new|its)\s+)*(?:share\s+)?buy[\s-]?back\s+program(?:me)?\b", re.I)
 _MAXIMUM = re.compile(r"\bmaximum number of shares that can be purchased(?: under this (?:share )?buy[\s-]?back program(?:me)?)? is\s+([\d, .\u00a0]+?)\s*,?\s+all of which have now been purchased\b", re.I)
+_LIMIT_REACHED = re.compile(r"\bmaximum number of shares that can be purchased under this (?:share )?buy[\s-]?back program(?:me)? has now been reached\b", re.I)
+_STATED_CAP = re.compile(r"\bmaximum number of shares that can be purchased under this (?:share )?buy[\s-]?back program(?:me)? is\s+(\d+(?:[,\u00a0 ]\d{3})*)(?=\s*[.;]|\s*,?\s*all of which|$)", re.I)
 _REFERENCE = re.compile(r"\bnotice(?:s)? from (\d{1,2} [A-Za-z]+ \d{4}) announcing the initiation", re.I)
 _OFFICIAL_OTELLO = ("oslobors.no", "euronext.com", "otellocorp.com")
 
@@ -57,6 +59,8 @@ def classify_buyback_lifecycle(title: str, body: str) -> dict:
         if _START_TITLE.search(title) or _START_BODY.search(clean):
             return {"kind": "START"}
     match = _MAXIMUM.search(clean)
+    if not match and _LIMIT_REACHED.search(clean):
+        match = _STATED_CAP.search(clean)
     if match:
         cap = _positive_int(re.sub(r"\D", "", match.group(1)))
         if cap:
@@ -152,6 +156,8 @@ _FINAL_STATEMENTS = (
      "https://newsweb.oslobors.no/message/664780", "COMPLETED"),
     ("2026-02-09", "2026-06-06", "2026-06-02", 3689541, 1497463, "27519982",
      "https://live.euronext.com/en/products/equities/company-news/2026-06-06-otello-corporation-share-buyback-program-status", "EXPIRED"),
+    ("2026-06-08", "2026-12-14", "2026-12-14", 2192046, 2192046, "39010195",
+     "https://newsweb.oslobors.no/message/688954", "COMPLETED"),
 )
 
 
