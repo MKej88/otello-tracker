@@ -5,6 +5,7 @@ import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
+import { isCompletedBuybackProgram, type BuybackProgramCompletion } from "./buybackProgramCompletion";
 import "./cash-page.css";
 
 type Summary = {
@@ -80,7 +81,7 @@ type BemobiDashboard = {
 
 type BuybackDashboard = {
   ready: boolean;
-  program?: {
+  program?: BuybackProgramCompletion & {
     remaining_shares?: number | null;
     max_price_nok?: number | null;
     cash_spent_nok?: number | string | null;
@@ -289,7 +290,9 @@ export default function CashPage() {
     };
   }, [summary, bemobi, economic, buyback]);
 
+  const completedBuyback = buyback?.ready === true && isCompletedBuybackProgram(buyback.program);
   const buybackCalc = useMemo(() => {
+    if (completedBuyback) return null;
     const directCashM = metrics.directCashM;
     const shares = metrics.shares;
     const navPerShare = summary?.nav_per_share ?? null;
@@ -345,7 +348,7 @@ export default function CashPage() {
       limitingFactor,
       price,
     };
-  }, [metrics, summary, buyback, bufferM, priceAssumption]);
+  }, [metrics, summary, buyback, bufferM, priceAssumption, completedBuyback]);
 
   if (coreFailed && (!summary || !bemobi || !economic)) {
     return (
@@ -804,7 +807,16 @@ export default function CashPage() {
         </article>
       </section>
 
-      <section className="card cardStandard cashBuybackCard">
+      {completedBuyback ? <section className="card cardStandard cashBuybackCard">
+        <div className="cardHeader"><div><span className="label">TILBAKEKJØP</span><h2>Tilbakekjøpsprogrammet er fullført</h2></div><span className="pill">FULLFØRT</span></div>
+        <div className="cashBuybackResults cashBuybackResultsPrimary">
+          <div><span>Fullført</span><strong>{formatDate(buyback?.program?.completion_date)}</strong></div>
+          <div><span>Gjenstående mandat</span><strong className="numeric">0 aksjer</strong></div>
+          <div><span>Kapital brukt i programmet</span><strong className="numeric">{moneyM(programSpentMnok)}</strong></div>
+          <div><span>Historisk pristak</span><strong className="numeric">{formatNumber(buyback?.program?.max_price_nok, 2)} kr</strong></div>
+        </div>
+        <p className="cashNote">Ingen ytterligere kjøp kan gjennomføres under dette programmet. Kalkulatoren vises igjen når et nytt aktivt mandat er registrert.</p>
+      </section> : <section className="card cardStandard cashBuybackCard">
         <div className="cardHeader">
           <div>
             <span className="label">TILBAKEKJØPSKAPASITET</span>
@@ -928,7 +940,7 @@ export default function CashPage() {
         <p className="cashNote">
           Kalkulatoren viser hva som faktisk kan kjøpes innen både tilgjengelig cash, valgt minimumsnivå, programmets makspris og gjenstående mandat. NAV-effekten er en matematisk sensitivitetsanalyse, ikke en prognose for faktiske tilbakekjøp.
         </p>
-      </section>
+      </section>}
 
       <section className="card cardStandard cashMethodCard">
         <div className="cardHeader">
