@@ -428,7 +428,7 @@ def test_format_retry_never_accepts_invalid_result(bad):
     provider = Provider()
     trace = {}
     assert recover(provider, "Receita 100", trace) is None
-    assert provider.calls == 4
+    assert provider.calls == (5 if bad in {"Inntekt:", "Inntekt..", "Inntekt?", "Inntekt!"} else 4)
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
 
 
@@ -609,3 +609,39 @@ def test_final_format_retry_does_not_change_financial_row():
     assert recover(Provider(), source, trace) == expected
     assert numeric_occurrences_match(source, expected)
     assert financial_row_signature(source) == financial_row_signature(expected)
+
+
+@pytest.mark.parametrize("framed,expected", [
+    ("Inntekt QXZ", "Inntekt 100"),
+    ("Inntekt: QXZ", None),
+    ("Inntekt QXZ QXZ", None),
+    ("Inntekt 999 QXZ", None),
+    ("-Inntekt QXZ", None),
+    ("Inntekt", None),
+])
+def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
+    class Provider:
+        calls = 0
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return "Inntekt:"
+            fields = json.loads(payload)
+            assert all(value == "Receita" for value in fields.values())
+            if self.calls == 5:
+                assert "faste markøren QXZ" in instruction
+            return json.dumps({key: framed if self.calls == 5 else "Inntekt:"
+                               for key in fields})
+
+    provider = Provider()
+    trace = {}
+    source = "Receita 100"
+    result = recover(provider, source, trace)
+    assert result == expected
+    assert provider.calls == 5
+    assert trace["numeric_recovery_calls"] <= MAX_CALLS
+    if expected is not None:
+        assert numeric_occurrences_match(source, result)
+        assert financial_row_signature(source) == financial_row_signature(result)
+    else:
+        assert trace.get("numeric_recovery_edge_recovered", 0) == 0
