@@ -247,7 +247,7 @@ def buyback_forecast(
     with get_connection(database_path) as connection:
         program = _active_program(connection, frozen_at)
         if program is None:
-            return {"ready": False, "status": "NO_ACTIVE_PROGRAM", "methodology_version": METHOD_VERSION}
+            return {"ready": False, "status": "NO_ACTIVE_PROGRAM", "as_of_date": as_of.isoformat(), "methodology_version": METHOD_VERSION}
         last_purchase_end = date.fromisoformat(program["latest_period_end"])
         zero_purchase_end = _latest_no_purchase_period_end(connection, frozen_at, program["start_date"])
         latest_reported_end = max(last_purchase_end, zero_purchase_end or last_purchase_end)
