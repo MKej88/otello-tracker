@@ -312,6 +312,8 @@ async def buyback_dashboard(
     shares = _resolve_share_count(share_count, latest_payload)
 
     program = forecast.get("program") or (latest_payload or {})
+    if latest_payload and (program.get("external_id") or program.get("external_program_id")) != latest_payload.get("external_program_id"):
+        program = latest_payload
     max_shares = int(program.get("max_shares") or 0)
     # Programstatus remains live while the forecast is frozen at Friday close.
     cumulative = int(
@@ -328,8 +330,14 @@ async def buyback_dashboard(
     if average_price is None and vwap is not None:
         average_price = str(vwap)
     program_end = program.get("end_date")
+    exhausted = bool(latest_payload and max_shares > 0 and cumulative == max_shares)
+    if exhausted:
+        # Keep the Friday-locked archived forecast, not an active forecast after exhaustion.
+        forecast = {"ready": False, "status": "PROGRAM_EXHAUSTED", "as_of_date": as_of}
+        history = []
     program_summary = {
         **program,
+        **({"status": "COMPLETED", "completion_date": latest_payload["trade_date"]} if exhausted else {}),
         "max_price_nok": (latest_payload or {}).get("max_price_nok", program.get("max_price_nok")),
         "max_shares": max_shares or None,
         "cumulative_shares": cumulative,
