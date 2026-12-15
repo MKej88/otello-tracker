@@ -309,6 +309,43 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                             cleaned = clean(candidate, "single_json")
                             if cleaned is not None:
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
+                # A distinct response envelope avoids the model's tendency to
+                # treat a bare fragment as a complete sentence. Remove only the
+                # exact protocol suffix, not arbitrary punctuation. All ordinary
+                # fragment and reconstructed financial-row checks still apply.
+                if (cleaned is None
+                        and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
+                        and isinstance(values[key], str) and values[key].strip()
+                        and edge_class(values[key].strip()[0]) == "letter"
+                        and edge_class(values[key].strip()[-1]) == "punctuation"
+                        and calls + len(batches) + 1 <= MAX_CALLS):
+                    calls += 1
+                    trace["numeric_recovery_calls"] += 1
+                    try:
+                        raw = await provider.complete(
+                            "Oversett bare strengverdien til norsk bokmål. "
+                            "Behold alle ord, betydning og negasjoner. Avslutt verdien "
+                            "med et mellomrom og den faste markøren QXZ. "
+                            "Umiddelbart før mellomrommet skal det stå en bokstav, "
+                            "ikke tegnsetting. Eksempel: \"Netto inntekter QXZ\". "
+                            "Returner kun ett JSON-objekt med samme nøkkel.",
+                            json.dumps({key: fragment}, ensure_ascii=False),
+                        )
+                    except Exception as exc:
+                        if getattr(exc, "category", None) not in {
+                            "truncated", "request_too_large", "invalid_response", "empty_response",
+                        }:
+                            raise
+                        raw = None
+                    framed, reason, _ = _table_response(raw)
+                    if reason is None and set(framed) == {key}:
+                        framed_value = framed[key]
+                        if (isinstance(framed_value, str)
+                                and framed_value.endswith(" QXZ")
+                                and framed_value.count("QXZ") == 1):
+                            cleaned = clean(framed_value[:-4], "single_json")
+                            if cleaned is not None:
+                                trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
                     if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
                             and isinstance(values[key], str) and values[key].strip()):
