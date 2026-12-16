@@ -67,3 +67,16 @@ Halvtimekjøringen 16. desember 2026 kl. 20.30 norsk tid publiserte «49% (ført
 | Korrigert utgave | `e9918267e6c9391f7762b5556bc00b6d698c5e65bb5bc5693eaf25b1ecfe78e9` |
 
 Ved etterkontrollen var fire eldre dokumenter fortsatt merket som feilet (251, 252, 253 og 296). For dokument 250 var del 19 av 66 verifisert og del 20 utilgjengelig. [#1266](https://github.com/MKej88/otello-tracker/pull/1266) åpner for ett gjenopptak når akkurat dette forsøket er eldre enn seks timer og dokumentidentitet, hash og del 19 er verifisert på nytt.
+
+## Arkivkontroll av dokument 306 og 8624
+
+[Kontrollen 16. desember](https://github.com/MKej88/otello-tracker/actions/runs/49888825585/job/153744026566) åpnet begge norske PDF-er med riktig kildeidentitet, men klarte ikke å bekrefte R2-parene. Begge er portugisiske tabellskjemaer på én side. Samme binærfil gir forskjellige linjeskift mellom tabellceller i pypdf 7.1.0 og 7.3.0. Dette ble gjenskapt for begge originalene og begge behandlingskopiene med de låste leserversjonene fra henholdsvis november og desember.
+
+| Dokument | SHA-256 av sidetekst med pypdf 7.1.0 | SHA-256 av sidetekst med pypdf 7.3.0 |
+| --- | --- | --- |
+| [306](https://otellotracker.com/api/bemobi-translations/893.pdf) | `1eee8d4bef0ff7254ece56b49fb966f99822001d0eeed76e057d7a5558ef7dc4` | `ac8bb9acedc582e6247cdfa500ec9319fa46bd75deb8e6a995e769190a3cdcb6` |
+| [8624](https://otellotracker.com/api/bemobi-translations/872.pdf) | `0c1734d23cf84e2e8bd0af4541568f57f69a45b688c9f1d7a997087910878343` | `391712af2ca8060c38052814ed8923315c85c3b3a60b7ec3c5b15022e8db773d` |
+
+Hashene gjelder listen av sidetekster kodet som JSON i UTF-8. Først kontrolleres blant annet identitet, dato, filstørrelser, filhasher, PDF-prefikser og at original og kopi gir samme sidetekst. Bare for disse to skjemaene kan leseren deretter gjenskape det gamle linjeskiftet mellom celler. Ord og tall må stå i samme rekkefølge. Begge filene må hver for seg gi eksakt teksthash fra arkivmanifestet.
+
+Den norske utgaven har «1. kvartal 2026» i 306 og «3. kvartal 2026» i 8624. Originalene bruker «1º Trimestre» og «3º Trimestre». Det strenge tallmønsteret teller det norske ordenstallet som én ekstra forekomst. Lesediagnostikken rapporterer `quarter_ordinal_equivalent` separat når både kvartal, år og alle øvrige tall i rekkefølge stemmer. Dette påvirker ikke publiseringskravene.

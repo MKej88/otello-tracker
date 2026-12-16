@@ -618,6 +618,21 @@ def test_ready_pdf_readback_checks_body_numbers_and_original_digest():
     assert verify_ready_pdf(row,original,b"not PDF")["pdf_opened"] is False
 
 
+def test_quarter_ordinal_evidence_is_supplementary_and_requires_every_other_value():
+    from diagnose_bemobi_five_documents import quarter_ordinal_evidence, numeric_occurrences_match
+
+    for quarter in (1, 3, 4):
+        source = f"100 {quarter}º Trimestre 2026 30/11/2026"
+        body = f"100 {quarter}. kvartal\n2026 30/11/2026"
+        assert not numeric_occurrences_match(source, body)
+        assert quarter_ordinal_evidence(source, body)
+        for changed in (body.replace("100", "101"), body.replace("2026", "2025"),
+                        body.replace(f"{quarter}.", "2."), body + " 100", body[4:],
+                        body.replace("kvartal", "måned")):
+            assert not quarter_ordinal_evidence(source, changed)
+        assert not quarter_ordinal_evidence("0," + source[4:], body[4:])
+
+
 def test_checkpoint_attribution_distinguishes_translation_and_rendering():
     import hashlib
     import json
