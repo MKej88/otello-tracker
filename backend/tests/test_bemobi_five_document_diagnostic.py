@@ -523,13 +523,83 @@ def test_campaign_evidence_uses_actual_guard_and_redacts(capsys):
     db.close()
 
 
+def test_audit_mirror_authenticates_both_files_before_using_normalized_pdf(tmp_path):
+    import json
+    import pytest
+    import diagnose_bemobi_five_documents as diag
+    from bemobi_cvm_padding_normalization import build_manifest
+    from bemobi_translation_mirror import manifest_key, official_urls
+    from test_bemobi_7540_normalization import sample_pdf
+    from test_bemobi_translation_mirror import IDENTITY, DELIVERY, fixture
+
+    padded = sample_pdf() + b"\0" * 31167
+    manifest, processing = build_manifest(
+        IDENTITY, DELIVERY, fixture()["listing"], padded + b"canonical", padded)
+    key = manifest_key(IDENTITY)
+    files = {key: json.dumps(manifest).encode(),
+             manifest["original"]["key"]: padded, manifest["processing"]["key"]: processing}
+    reads = []
+
+    def download(name, path):
+        reads.append(name)
+        path.write_bytes(files[name])
+
+    assert PDF_PROBE_IDS <= set(diag.READY_AUDIT_IDS)
+    for doc in PDF_PROBE_IDS:
+        row = {"document_id": doc, "url": official_urls(IDENTITY)[0], "delivery": DELIVERY}
+        diag.verify_audit_mirror(row, tmp_path, download)
+        local = tmp_path / str(doc)
+        assert (local / "original.pdf").read_bytes() == padded
+        assert diag.audit_source_bytes(local, doc) == processing != padded
+        for role in ("original", "processing"):
+            name = manifest[role]["key"]
+            original = files[name]
+            files[name] = original[:-1] + b"X"
+            with pytest.raises(ValueError):
+                diag.verify_audit_mirror(row, tmp_path, download)
+            files[name] = original
+        reads.clear()
+        with pytest.raises(ValueError):
+            diag.verify_audit_mirror({**row, "delivery": "2025-01-01"}, tmp_path, download)
+        assert reads == [key]
+
+    manifest["processing"]["key"] = "other.pdf"
+    files[key] = json.dumps(manifest).encode()
+    reads.clear()
+    with pytest.raises(ValueError):
+        diag.verify_audit_mirror(row, tmp_path, download)
+    assert reads == [key]
+
+
+def test_official_probe_checks_both_archived_files_before_pdf_audit(tmp_path, monkeypatch, capsys):
+    import json
+    import diagnose_bemobi_five_documents as diag
+    from test_bemobi_7540_normalization import sample_pdf
+
+    processing = sample_pdf()
+    padded = processing + b"\0" * 31167
+    local = tmp_path / "306"
+    local.mkdir()
+    (local / "verified").touch()
+    (tmp_path / "rows.json").write_text(json.dumps([{"document_id": 306}]))
+    monkeypatch.setattr(diag, "build_document", lambda *a, **kw: ({"schema": 2}, padded))
+    monkeypatch.setattr("bemobi_cvm_padding_normalization.processing_copy", lambda *a: processing)
+    seen = []
+    monkeypatch.setattr(diag, "audit_ready_original", lambda *args: seen.append(args[-1]))
+    for bad in ("original", "processing", None):
+        (local / "original.pdf").write_bytes(b"changed" if bad == "original" else padded)
+        (local / "processing.pdf").write_bytes(b"changed" if bad == "processing" else processing)
+        diag.diagnose(tmp_path)
+        result = json.loads(capsys.readouterr().out.splitlines()[0])
+        assert result["r2_matches_official_original"] is (bad != "original")
+        assert result["r2_matches_official_processing"] is (bad != "processing")
+        assert seen == ([] if bad else [processing])
+
+
 def test_ready_pdf_readback_checks_body_numbers_and_original_digest():
     import hashlib
     from bemobi_document_translation import render_norwegian_pdf, translated_object_key
     from diagnose_bemobi_five_documents import verify_ready_pdf
-    # A source PDF with only its body, not the generated translation header.
-    from pypdf import PdfReader, PdfWriter
-    import io
     # Use the simple renderer for the fixture and treat all of its text as the source.
     original = render_norwegian_pdf("Original", "2026-11-12", "A companhia tem 100 ações e 100 ações.")
     from bemobi_document_translation import extract_pdf_text

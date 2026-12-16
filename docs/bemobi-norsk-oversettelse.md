@@ -6,22 +6,64 @@ registrerer dem. Original-URL-en endres aldri. Workflowen henter PDF-en, bruker
 portugisisk tekst i nummererte deler og validerer tall, prosenter, valuta og datoer.
 Den norske PDF-en lagres innholdsadressert i den eksisterende
 `SOURCE_ARCHIVE`-bøtten. Dokumenter uten lesbar tekst feiler trygt med beskjed om
-at OCR er nødvendig; det kjøres ikke kostbar OCR på PDF-er som allerede har tekst.
+at OCR er nødvendig. PDF-er med lesbar tekst behandles uten OCR.
 
 ## Produksjonsoppsett
 
 Kjør migrasjon `0033`. Worker-konfigurasjonen binder Cloudflare Workers AI som
-`AI`; det kreves ingen separat API-nøkkel eller ekstern oversettelsestjeneste.
-Standardmodellen er `@cf/meta/llama-3.1-8b-instruct`, som er en flerspråklig
-instruksjonsmodell med god margin til dokumentdelene på maksimalt 12 000 tegn.
+`AI`. Det kreves ingen separat API-nøkkel eller ekstern oversettelsestjeneste.
+Standardmodellen er `@cf/google/gemma-4-26b-a4b-it`. Et dokument kan ha opptil
+120 oversettelsesdeler på normalt inntil 4 000 tegn hver.
 Workers AI-priser, gratiskvote og modelltilgang kan endres hos Cloudflare.
 Modellen kan derfor overstyres med Worker-variabelen `BEMOBI_TRANSLATION_MODEL`.
 Hvis AI-bindingen mangler, fortsetter all vanlig nyhetsinnhenting mens
 oversettelsessteget hoppes over.
 
-## Kontrollert backfill
+## Kø og historikk
 
-Funksjonen `queue_translation_backfill` kan kalles fra en kontrollert
-driftsjobb med enten `document_id`, `after` (ISO-dato) og/eller `limit`. Ingen
-historiske dokumenter køes automatisk av migrasjonen. For ett dokument: kall
-funksjonen med `document_id=<id>, limit=1`, og start deretter full-refresh-workflowen.
+Halvtimekjøringen behandler ett dokument om gangen etter markedsdata og NAV.
+Nattkjøringen bruker samme kø. Hver arbeidsøkt lagrer normalt opptil seks nye
+deler. Etter 16 modellkall eller 150 sekunder kan den avslutte tidligere ved
+neste lagrede del. En økt med lagret fremdrift lar dokumentet stå i kø uten å
+bruke et feilforsøk. Ved gjenopptak kontrolleres kilde, modell og lagret tekst
+før hver del gjenbrukes.
+
+[Arbeidsflyt 22](https://github.com/MKej88/otello-tracker/actions/workflows/bemobi-translation-history.yml)
+velger gjeldende, ubehandlede CVM-dokumenter fra de siste 24 månedene.
+Den sjekker inntil 12 om gangen og fyller opp en buffer på inntil 24.
+Historiske dokumenter legges i kø først etter at kilden og det lagrede
+eksemplaret er verifisert. Dokument 306 og 8624 har både uendret original og
+en behandlingskopi uten utfyllingsbyte etter PDF-slutten. Lesekontrollen
+sjekker begge mot manifestet og de offisielle dokumentene.
+
+Den manuelle funksjonen `queue_translation_backfill` kan nullstille
+forsøkstelleren. Bruk [arbeidsflyt 23](https://github.com/MKej88/otello-tracker/actions/workflows/bemobi-diagnostics.yml)
+med `fem-dokumenter` eller `oversettelsesarkiv` for å følge køen med lesetilgang.
+
+## Produksjonskontroll av fem dokumenter i [#983](https://github.com/MKej88/otello-tracker/issues/983)
+
+[Kontrollen før retting](https://github.com/MKej88/otello-tracker/actions/runs/49883399758/job/153724888343) sammenlignet offisiell CVM-identitet, PDF- og teksthash, mellomlagret tekst, gjengitt norsk PDF, tall og sammendrag. Alle fem var merket som ferdige. Én norsk PDF hadde en motstridende prosent med bokstaver selv om alle sifre stemte.
+
+Alle fem [offentlige PDF-er](https://otellotracker.com/#nyheter) ble lastet ned, åpnet og sammenholdt med de offisielle dokumentene. Sidetallene under «Kildesider» er sidene i PDF-filene fra CVM, regnet fra første side. Sammendragene er kontrollert mot de oppgitte faktaene. Dette er en stikkprøve av den språklige kvaliteten.
+
+| Dokument og norsk PDF | CVM-protokoll | Kildesider | Kontrollert i sammendraget |
+| --- | --- | --- | --- |
+| [7538, 112 sider](https://otellotracker.com/api/bemobi-translations/883.pdf) | 1588729 | 26, 29, 36, 90 | Nettoinntekter 1 505 434 mot 1 234 504, kontanter 287 345 og mulige forpliktelser 122 682. Alle beløp i tusen BRL. Kjøp av 49 % av 7AZ for inntil 25 mill. BRL |
+| [7537, 17 sider](https://otellotracker.com/api/bemobi-translations/881.pdf) | 1589034 | 11–18, 21 | TPV 4,6 mrd. BRL, opp 58 %. Inntektsvekst 15 % organisk og 31 % med Paytime, justert EBITDA-vekst 27 % og 38 %, kontantkonvertering rundt 80 % |
+| [5282, 4 sider](https://otellotracker.com/api/bemobi-translations/882.pdf) | 1577237 | 1–2 | SPX-fondene beholdt 239 567 aksjer, rundt 0,28 % av aksjene |
+| [1475, 29 sider](https://otellotracker.com/api/bemobi-translations/824.pdf) | 1562202 | 18, 23, 28 | Erverv av 49 % for inntil 25 mill. BRL, etterpå 100 % eierskap. Bokført egenkapital 24 875 798 BRL og foreslått kostnadsramme 40 000 BRL |
+| [292, 22 sider](https://otellotracker.com/api/bemobi-translations/906.pdf) | 1556176 | 22–32 | TPV 3,9 mrd. BRL, opp 54 %. Inntektsvekst 15 % og 30 %, justert EBITDA-vekst 24 % og 33 %, kontantkonvertering 81,5 % |
+
+Den strenge tekstsammenligningen av sammendragene ga henholdsvis 5, 2, 2, 7 og 2 avvik. I 7538, 5282 og 1475 delte mønsteret tusentall med mellomrom og skilte valutaen fra enkelte beløp i originalen. I 7537 og 292 stod «R$» etter «4,6 milliarder» og «3,9 milliarder», mens kilden bruker «R$ 4,6» og «R$3,9». Mønsteret talte også «R$,» som en verdi. Alle disse avvikene ble vurdert manuelt. Ved separat lesing av den kanoniske CVM-kopien av 292 traff tallmønsteret to ganger på «4. kvartal 2025» der portugisisk bruker «4º trimestre de 2025». Begge gjelder Qualicorp og angir samme kvartal. Arkivkontrollen mot den verifiserte R2-originalen fant null manglende og null ekstra tall i alle fem PDF-er.
+
+I dokument 1475 skrev CVM «49% (quarenta e nove por cento)». Den første norske PDF-en hadde «49% (førtifem prosent». [#1267](https://github.com/MKej88/otello-tracker/pull/1267) sammenholder slike uttrykk med tallord i originalen. Før publisering ble kilden bekreftet, den forrige PDF-en gjenskapt byte for byte og begge filene lest tilbake fra R2.
+
+Halvtimekjøringen 16. desember 2026 kl. 20.30 norsk tid publiserte «49% (førtini prosent)».
+[Etterkontrollen](https://github.com/MKej88/otello-tracker/actions/runs/49885496986/job/153732317758) bekreftet tidligere versjon, ny PDF, gjengivelse fra lagret tekst og tallkontroll. Den offentlige PDF-en har fortsatt 29 sider. Den gamle filen er bevart i arkivet.
+
+| Norsk PDF 1475 | SHA-256 |
+| --- | --- |
+| Tidligere utgave | `acb840f28a1ca13699ba9f38a72234b377a50ed84092623c1a8bb2b2a09f0b2b` |
+| Korrigert utgave | `e9918267e6c9391f7762b5556bc00b6d698c5e65bb5bc5693eaf25b1ecfe78e9` |
+
+Ved etterkontrollen var fire eldre dokumenter fortsatt merket som feilet (251, 252, 253 og 296). For dokument 250 var del 19 av 66 verifisert og del 20 utilgjengelig. [#1266](https://github.com/MKej88/otello-tracker/pull/1266) åpner for ett gjenopptak når akkurat dette forsøket er eldre enn seks timer og dokumentidentitet, hash og del 19 er verifisert på nytt.
