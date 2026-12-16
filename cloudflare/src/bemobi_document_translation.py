@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from pypdf import PdfReader
 
+from bemobi_translation_keys import is_safe_translated_key, translated_object_key
 from bounded_response import read_response_bytes
 from bemobi_financial_rows import (
     financial_row_signature, plan_financial_rows, translate_financial_rows,
@@ -49,7 +50,6 @@ _ELIGIBLE = """(
     OR (translation_status='PROCESSING'
         AND (translation_processed_at IS NULL OR translation_processed_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-6 hours')))
 )"""
-_SAFE_KEY = re.compile(r"^translated/bemobi/[0-9a-f]{64}/bemobi-norsk\.pdf$")
 _VALUE_RE = re.compile(
     r"(?:R\$|BRL)\s*[\d.,]+|\d+(?:[.,]\d+)?\s*%|"
     r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|\b\d[\d.,]*\b",
@@ -673,16 +673,6 @@ async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: 
     trace.pop("numeric_recovery_failed_chunk", None)
     trace["numeric_recovery_successes"] = trace.get("numeric_recovery_successes", 0) + 1
     return translated
-
-
-def translated_object_key(content_hash: str) -> str:
-    if not re.fullmatch(r"[0-9a-f]{64}", content_hash):
-        raise ValueError("Ugyldig innholdshash")
-    return f"translated/bemobi/{content_hash}/bemobi-norsk.pdf"
-
-
-def is_safe_translated_key(key: str) -> bool:
-    return _SAFE_KEY.fullmatch(key) is not None
 
 
 def _is_retryable_external_error(error: Exception) -> bool:
