@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   browserProbeDetail, classifyColdFailure, createApiDiagnostics, fetchWithRateLimitRetry, httpCategory,
-  isRateLimitError, isTimeoutError, parseHealthD1Timing, parseRetryAfterMs, probeColdWithRetry, retryOnTimeout, withBrowserCleanup,
+  isRateLimitError, isTimeoutError, parseHealthD1Timing, parseRetryAfterMs, probeColdWithRetry, removeBrowserProfile, retryOnTimeout, withBrowserCleanup,
 } from "./performance-diagnostics.mjs";
 
 const origin = "https://otellotracker.com";
@@ -303,6 +303,33 @@ test("Cleanup cannot overwrite the original HTTP failure and all steps run", asy
     return true;
   });
   assert.deepEqual(steps, ["close", "stop", "remove"]);
+});
+
+test("A late Chrome writer retries only its own directory without repeating the page load", async () => {
+  const events = [];
+  const remove = async (dir) => {
+    events.push(dir);
+    if (events.length === 2) throw Object.assign(new Error(), { code: "ENOTEMPTY" });
+  };
+  const result = await probeColdWithRetry(() => withBrowserCleanup(async () => {
+    events.push("probe");
+    return { firstDataMs: 260 };
+  }, [["profile_remove", () => removeBrowserProfile("profile", remove, (ms) => events.push(ms))]]));
+  assert.deepEqual(events, ["probe", "profile", 350, "profile"]);
+  assert.equal(result.metrics.firstDataMs, 260);
+  assert.equal(result.attempts.length, 1);
+});
+
+test("Profile removal skips a missing profile and reports permanent failures", async () => {
+  for (const code of ["ENOTEMPTY", "EACCES"]) {
+    const failure = Object.assign(new Error(), { code });
+    let calls = 0;
+    const run = (dir) => removeBrowserProfile(dir, async () => { calls++; throw failure; }, async () => {});
+    await run(null);
+    assert.equal(calls, 0);
+    await assert.rejects(run("profile"), failure);
+    assert.equal(calls, code === "ENOTEMPTY" ? 2 : 1);
+  }
 });
 
 test("Cleanup-only failure remains a failed attempt with the precise stage", async () => {

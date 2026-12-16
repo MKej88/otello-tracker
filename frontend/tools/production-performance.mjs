@@ -3,7 +3,7 @@
  * Runs in GitHub Actions with a fresh headless Chrome profile per route.
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -15,7 +15,7 @@ import { summarizeCpuProfile } from "./cpu-profile-summary.mjs";
 import { parseBrazilServerTiming, parseNavHistoryServerTiming, parseOtelloOriginTiming, parseWorkerFetchTiming, parseFxServerTiming } from "./server-timing.mjs";
 import {
   API_PROBE_INTERVAL_MS, classifyColdFailure, createApiDiagnostics,
-  fetchWithRateLimitRetry, isRateLimitError, isTimeoutError, parseHealthD1Timing, probeColdWithRetry, retryOnTimeout, withBrowserCleanup,
+  fetchWithRateLimitRetry, isRateLimitError, isTimeoutError, parseHealthD1Timing, probeColdWithRetry, removeBrowserProfile, retryOnTimeout, withBrowserCleanup,
 } from "./performance-diagnostics.mjs";
 
 const base = new URL(process.env.OTELLO_SITE_URL || "https://otellotracker.com/");
@@ -481,9 +481,7 @@ async function probeBrowserAttempt(hash, { profileCpu = false } = {}) {
   }, [
     ["cdp_close", () => session?.close()],
     ["chrome_stop", () => chrome && !spawnError ? stopChrome(chrome) : undefined],
-    ["profile_remove", () => {
-      if (profileDir) rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-    }],
+    ["profile_remove", () => removeBrowserProfile(profileDir)],
   ]);
 }
 
@@ -591,9 +589,7 @@ async function probeSpaNavigationAttempt() {
   }, [
     ["cdp_close", () => session?.close()],
     ["chrome_stop", () => chrome && !spawnError ? stopChrome(chrome) : undefined],
-    ["profile_remove", () => {
-      if (profileDir) rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-    }],
+    ["profile_remove", () => removeBrowserProfile(profileDir)],
   ]);
 }
 
@@ -702,7 +698,9 @@ async function main() {
       }
     }
   }
-  await sleep(3000);
+  // Let the 12 cold loads settle before a separate browser clicks through
+  // all routes. Keep the pause outside both the API probes and click timings.
+  await sleep(12_000);
   try {
     const spa = await probeSpaNavigation();
     result.navigation = spa.navigation;
