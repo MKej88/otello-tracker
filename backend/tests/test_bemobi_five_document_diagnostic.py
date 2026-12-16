@@ -915,3 +915,39 @@ def test_format_progress_redacts_untrusted_metadata(capsys):
         diag.collect_format_progress(query)
         rows = json.loads(capsys.readouterr().out)["format_progress"]
         assert rows[0]["interrupted_claim"] and not rows[0]["resumed"]
+
+
+def test_percentage_revision_requires_original_digest_and_reproduces_rendering():
+    import hashlib
+    import json
+    from bemobi_document_translation import render_norwegian_pdf, translated_object_key, extract_pdf_text
+    from diagnose_bemobi_five_documents import verify_ready_pdf, ready_checkpoint_identity
+    date = "2026-08-27"
+    original = render_norwegian_pdf("Proposta", date, "49% (quarenta e nove por cento) da 7AZ.")
+    source = extract_pdf_text(original)
+    digest = hashlib.sha256(original).hexdigest()
+    row = {"document_id": 1475, "key": translated_object_key(digest, percent_revision=True),
+           "title": "Forslag", "summary": "Bemobi kjøpte 49 %.", "summary_ready": True,
+           "delivery": date, "checkpoint_supported": True}
+    wrong = source.replace("quarenta e nove por cento)", "førtifem prosent")
+    correct = wrong.replace("førtifem prosent", "førtini prosent)")
+    checkpoint = json.dumps({"identity": ready_checkpoint_identity(row, source), "translation": wrong,
+                             "translation_sha256": hashlib.sha256(wrong.encode()).hexdigest()}).encode()
+    for text, expected in ((wrong, False), (correct, True)):
+        pdf = render_norwegian_pdf("Forslag", date, text)
+        audit = verify_ready_pdf(row, original, pdf, checkpoint=checkpoint)
+        assert audit["source_identity"] and audit["numeric_occurrences_match"]
+        assert audit["percentage_words_consistent"] is expected
+        assert audit["pdf_matches_checkpoint_render"] is expected
+        assert (audit["status"] == "structural_and_numeric_verified") is expected
+
+
+def test_percentage_revision_readback_only_reports_allowlisted_status(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_percentage_revision
+    for value, status in (("published", "published"), ("secret", "unavailable"), (None, "not_observed")):
+        def query(sql, args):
+            assert sql.startswith("SELECT ") and not args
+            return {"results": [{"outcome":value}] if value else []}
+        collect_percentage_revision(query)
+        assert json.loads(capsys.readouterr().out) == {"percentage_revision_1475": status}

@@ -1093,3 +1093,146 @@ class RecoverySourceDigestTest(unittest.IsolatedAsyncioTestCase):
                 mirror.assert_awaited_once()
                 download.assert_not_awaited()
                 self.assertEqual(extract.call_count, int(expected_hash == "match"))
+
+
+class PercentageWordsTest(unittest.TestCase):
+    def test_pairs_require_explicit_consistent_original_and_preserve_digits(self):
+        from bemobi_percentage_words import reconcile_percentage_words
+        from bemobi_document_translation import numeric_occurrences_match, verified_duplicate_pdf
+
+        source = "49% (quarenta e nove por cento) e 100% (cem por\ncento)"
+        wrong = "49% (førtifem prosent av selskapet og 100% (hundre\nprosent)"
+        correct = "49% (førtini prosent) av selskapet og 100% (hundre\nprosent)"
+        self.assertTrue(numeric_occurrences_match(source, wrong))
+        self.assertEqual(reconcile_percentage_words(source, wrong), correct)
+        self.assertEqual(reconcile_percentage_words(source, correct), correct)
+        for body, ok in ((wrong, False), (correct, True)):
+            pdf = render_norwegian_pdf("Forslag", "2026-08-27", body)
+            self.assertEqual(verified_duplicate_pdf(source, pdf, "2026-08-27"), ok)
+        for unconfirmed in ("49%", "49% (quarenta e cinco por cento)", "45% (quarenta e cinco por cento)"):
+            with self.assertRaises(ValueError):
+                reconcile_percentage_words(unconfirmed, wrong)
+
+    def test_other_rates_decimals_and_parenthetical_explanations(self):
+        from bemobi_percentage_words import reconcile_percentage_words
+        source = "23 % (vinte e três por cento) e 12,49% (FXN)"
+        self.assertEqual(reconcile_percentage_words(source, "23 % (tjuefem prosent) og 12,49% (FXN)"),
+                         "23 % (tjuetre prosent) og 12,49% (FXN)")
+        for value in ("12,49% (førtifem prosent)", "12.49% (førtifem prosent)",
+                      "49% (FXN)", "−49% (førtifem prosent)", "49% (ny andel)"):
+            self.assertEqual(reconcile_percentage_words(source, value), value)
+
+    def test_revision_key_still_requires_exact_source_and_fixed_filename(self):
+        from bemobi_translation_keys import translated_object_key, matches_original
+        digest = "a" * 64
+        key = translated_object_key(digest, percent_revision=True)
+        self.assertNotEqual(key, translated_object_key(digest))
+        self.assertTrue(matches_original(key, digest))
+        self.assertFalse(matches_original(key, "b" * 64))
+        for bad in (key + "/xyz", key.replace("-pct-v1", "-v1"), key.replace("translated", "private"),
+                    key.replace(digest, "../" + digest), key + "\n"):
+            self.assertFalse(is_safe_translated_key(bad))
+
+
+class PercentageRevisionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        from bemobi_translation_keys import translated_object_key
+        from bemobi_document_translation import TRANSLATOR_VERSION
+        from bemobi_1475_revision import publish_verified_revision
+
+        self.now = datetime(2026, 12, 16, 19, tzinfo=timezone.utc)
+        self.raw = b"exact verified CVM original"
+        self.digest = hashlib.sha256(self.raw).hexdigest()
+        self.key = translated_object_key(self.digest)
+        self.revised = translated_object_key(self.digest, percent_revision=True)
+        source = "49% (quarenta e nove por cento) do capital da 7AZ."
+        text = "49% (førtifem prosent av aksjekapitalen i 7AZ."
+        self.old = render_norwegian_pdf("Forslag", "2026-08-27", text)
+        self.identity = _checkpoint_identity(self.digest, source, DEFAULT_WORKERS_AI_MODEL)
+        self.files = {self.key: self.old, _checkpoint_key(self.identity): json.dumps({
+            "identity": self.identity, "translation": text,
+            "translation_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }).encode()}
+        db = self.db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE sources(id INTEGER, code TEXT);
+            INSERT INTO sources VALUES(1,'CVM');
+            CREATE TABLE source_documents(id INTEGER PRIMARY KEY, document_type TEXT, source_id INTEGER, url TEXT,
+             published_at TEXT, metadata_json TEXT, content_sha256 TEXT, translated_pdf_key TEXT, norwegian_title TEXT,
+             translation_processed_at TEXT, translator_model TEXT, translator_version TEXT,
+             translation_status TEXT, summary_status TEXT, translation_error TEXT, translation_attempts INTEGER);
+        """)
+        url = ("https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&descTipo=IPE"
+               "&numProtocolo=1562202&numSequencia=1086908&numVersao=1")
+        meta = {"is_latest_version": True, "translation_text_only_retry_1245": {
+            "verified_pdf_sha256": self.digest, "queued_at": "2026-12-12T11:00:00.000Z"}}
+        db.execute("""INSERT INTO source_documents VALUES(1475,'CVM_IPE_METADATA',1,?,
+            '2026-08-27',?,?,?,'Forslag','2026-12-12T12:34:00.000Z',?,?,'READY','READY',NULL,3)""",
+            (url, json.dumps(meta), self.digest, self.key, DEFAULT_WORKERS_AI_MODEL, TRANSLATOR_VERSION))
+        self.enterContext(patch("bemobi_1475_revision.SOURCE_TEXT_SHA256", hashlib.sha256(source.encode()).hexdigest()))
+        self.enterContext(patch("bemobi_1475_revision.PREVIOUS_PDF_SHA256", hashlib.sha256(self.old).hexdigest()))
+        self.enterContext(patch("bemobi_1475_revision.extract_pdf_text", return_value=source))
+        self.mirror = self.enterContext(patch("bemobi_1475_revision.read_translation_mirror", return_value=self.raw))
+        self.publish = publish_verified_revision
+        self.repository = SimpleNamespace(first=self.first, run=self.update_pointer)
+        self.writes = []
+
+    async def first(self, sql, args):
+        row = self.db.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    async def update_pointer(self, sql, args):
+        return SimpleNamespace(meta=SimpleNamespace(changes=self.db.execute(sql, args).rowcount))
+
+    async def get(self, key):
+        async def body():
+            return self.files[key]
+        return SimpleNamespace(arrayBuffer=body, size=len(self.files[key]))
+
+    async def put(self, key, content, **kwargs):
+        self.writes.append(key)
+        self.files[key] = content
+
+    async def test_switch_only_after_readback_and_preserve_old_pdf_and_attempts(self):
+        from bemobi_document_translation import verified_pdf_body
+        result = await self.publish(self.repository, self, now=self.now)
+        self.assertEqual(result["status"], "published")
+        self.assertIsNone(await self.publish(self.repository, self, now=self.now))
+        row = self.db.execute("SELECT * FROM source_documents").fetchone()
+        self.assertEqual(row["translated_pdf_key"], self.revised)
+        self.assertEqual(row["translation_status"], "READY")
+        self.assertEqual(row["translation_attempts"], 3)
+        self.assertEqual(self.writes, [self.revised])
+        self.assertEqual(self.files[self.key], self.old)
+        self.assertIn("49% (førtini prosent)", verified_pdf_body(self.files[self.revised], "2026-08-27"))
+        revision = json.loads(row["metadata_json"])["translation_percentage_revision"]
+        self.assertEqual(revision["previous_key"], self.key)
+        self.assertEqual(revision["published_sha256"], hashlib.sha256(self.files[self.revised]).hexdigest())
+
+    async def test_no_publication_if_original_checkpoint_or_public_pdf_changed(self):
+        self.assertIsNone(await self.publish(self.repository, self, now=self.now.replace(day=19)))
+        self.mirror.return_value = b"different"
+        self.assertEqual((await self.publish(self.repository, self, now=self.now))["status"], "source_mismatch")
+        self.mirror.return_value = self.raw
+        self.files[self.key] = b"newer PDF"
+        self.assertEqual((await self.publish(self.repository, self, now=self.now))["status"], "previous_pdf_mismatch")
+        self.files[self.key] = self.old
+        self.files[_checkpoint_key(self.identity)] = b"{}"
+        self.assertEqual((await self.publish(self.repository, self, now=self.now))["status"], "checkpoint_mismatch")
+        self.assertFalse(self.writes)
+
+    async def test_bad_readback_or_concurrent_update_keeps_old_pointer(self):
+        async def corrupt(key, content, **kwargs):
+            self.files[key] = b"damaged"
+        with patch.object(self, "put", new=corrupt), self.assertRaises(ValueError):
+            await self.publish(self.repository, self, now=self.now)
+        async def concurrent(key, content, **kwargs):
+            self.files[key] = content
+            self.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-16T19:01:00.000Z'")
+        with patch.object(self, "put", new=concurrent):
+            self.assertEqual((await self.publish(self.repository, self, now=self.now))["status"], "row_changed")
+        self.assertEqual(self.db.execute("SELECT translated_pdf_key FROM source_documents").fetchone()[0], self.key)
+        self.assertEqual(self.files[self.key], self.old)

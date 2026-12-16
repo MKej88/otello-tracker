@@ -19,6 +19,7 @@ from bemobi_document_translation import (
     recovery_source_digest, _part_identity, _read_translation_checkpoint,
 )
 from bemobi_cvm_rad import filing_identity
+from bemobi_translation_keys import matches_original
 from bemobi_ir_translation_intake import official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_translation_mirror import read_translation_mirror
@@ -89,7 +90,7 @@ def verified_pdf_hash(row, raw):
     """
     digest = hashlib.sha256(raw).hexdigest()
     key = row.get("translated_pdf_key")
-    if key and key != f"translated/bemobi/{digest}/bemobi-norsk.pdf":
+    if key and not matches_original(key, digest):
         return False
     expected = row.get("content_sha256")
     if not expected or expected == digest:
