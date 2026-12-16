@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 EX = "2026-11-18"
@@ -293,6 +294,62 @@ def report_q4(query):
     return result
 
 
+def report_q4_ex_date(query, announcement):
+    """Read the dated FULL snapshot even before the next nightly reconciliation."""
+    missing = {"status": "unverified"}
+    if not announcement.get("verified"):
+        return missing
+    action, = announcement["actions"]
+    ex = action["ex_date"]
+    rows = query("""SELECT substr(n.as_of_at,1,10) AS day, n.status, n.other_net_assets_nok,
+        n.nav_total_nok, n.bemobi_value_nok, n.cash_estimate_nok,
+        json_extract(n.components_json,'$.other_net_assets.receivable_components') AS nav_receivables,
+        o.receivable_components_json, o.associated_receivable_nok, o.base_amount_nok,
+        o.option_liability_nok, o.amount_nok, c.cash_nok,
+        (SELECT shares FROM bemobi_holdings WHERE effective_from<=?
+          AND (effective_to IS NULL OR effective_to>=?) ORDER BY effective_from DESC,id DESC LIMIT 1) AS shares
+        FROM nav_snapshots n
+        LEFT JOIN other_net_assets_daily_estimates o ON o.estimate_date=substr(n.as_of_at,1,10)
+        LEFT JOIN cash_daily_estimates c ON c.estimate_date=substr(n.as_of_at,1,10)
+        WHERE n.nav_scope='FULL' AND n.calculation_version='full-market-nav-daily-v2'
+          AND substr(n.as_of_at,1,10)>=?
+        ORDER BY substr(n.as_of_at,1,10),n.as_of_at DESC,n.id DESC LIMIT 1""", (ex, ex, ex))["results"]
+    if not rows:
+        return {"status": "pending"}
+    row, = rows
+    if row["day"] != ex or row["status"] not in {"ESTIMATED", "DEGRADED", "BACKFILLED"}:
+        return missing
+    try:
+        items = json.loads(row["receivable_components_json"])
+        if not isinstance(items, list) or items != json.loads(row["nav_receivables"]):
+            return missing
+        component, = [c for c in items if str(c["corporate_action_id"]) == str(action["id"])]
+        shares = num(row["shares"])
+        gross = shares * num(action["gross_per_share"])
+        net = shares * num(action["net_amount_per_share"])
+        rate = num(component["brl_nok"])
+        fx_day = date.fromisoformat(component["brl_nok_date"])
+        total = sum(num(c["amount_nok"]) for c in items)
+        calibration = component["calibration"]
+        if not (shares > 0 and shares == shares.to_integral_value() and num(component["holding_shares"]) == shares
+                and component["action_type"] == "JCP" and component["ex_date"] == ex
+                and component["payment_date"] == action["payment_date"] and component["quality"] == "ESTIMATED_NET"
+                and calibration["source_document_id"] == action["source_document_id"]
+                and calibration["basis"] == "PUBLISHED_NET" and calibration["shareholder_specific_tax_confirmed"] is False
+                and rate > 0 and 0 <= (date.fromisoformat(ex) - fx_day).days <= 7
+                and near(component["gross_brl"], gross) and near(component["amount_nok"], net * rate)
+                and near(row["associated_receivable_nok"], total)
+                and near(row["amount_nok"], num(row["base_amount_nok"]) + total - num(row["option_liability_nok"]))
+                and near(row["other_net_assets_nok"], row["amount_nok"]) and near(row["cash_nok"], row["cash_estimate_nok"])
+                and near(row["nav_total_nok"], num(row["bemobi_value_nok"]) + num(row["cash_nok"]) + num(row["amount_nok"]))):
+            return missing
+        return {"status": "verified", "date": ex, "nav_status": row["status"], "shares": int(shares),
+                "gross_brl": str(gross), "net_brl": str(net), "brl_nok": str(rate), "fx_date": fx_day.isoformat(),
+                "receivable_nok": str(num(component["amount_nok"]))}
+    except (ArithmeticError, KeyError, ValueError, TypeError):
+        return missing
+
+
 def report_lifecycle(query, *, q4_window=False):
     """Read the persisted general lifecycle control, including failure reasons."""
     rows = query("""SELECT id,status,finished_at,
@@ -427,6 +484,8 @@ if __name__ == "__main__":
         evidence = report_lifecycle(query, q4_window=True) if (job.get("target_date") or "") > "2027-01-21" else job
         progress = q4_progress(evidence, q4)
         print("JCP_4T26_PROGRESS", json.dumps(progress, sort_keys=True))
+        ex_date = report_q4_ex_date(query, q4)
+        print("JCP_4T26_EX_DATE", json.dumps(ex_date, sort_keys=True))
         result = report(query)
     except Exception:
         raise SystemExit("Oppgjørsgrunnlag ikke tilgjengelig eller entydig; ikke verifisert.") from None
@@ -434,7 +493,8 @@ if __name__ == "__main__":
     print("JCP_PUBLIC_API", json.dumps(public, ensure_ascii=False, sort_keys=True))
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     print("Modellert oppgjør; faktisk bankbetaling og Otello-spesifikk skatt er ikke bekreftet.")
-    if not q4["verified"] or not progress["verified"]:
+    if (not q4["verified"] or not progress["verified"] or ex_date["status"] == "unverified"
+            or (progress["ex_date"] == "verified" and ex_date["status"] != "verified")):
         raise SystemExit("JCP 4T26 ikke verifisert; behold #1233 åpen.")
     if not result["verified"]:
         raise SystemExit("Oppgjørsavstemming ikke bestått; behold #928 åpen.")

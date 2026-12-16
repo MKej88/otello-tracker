@@ -1,9 +1,13 @@
+import json
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, q4_progress, cash_bridge_evidence, evaluate_public_jcp
+from diagnose_bemobi_jcp_settlement import (
+    evaluate, PRE, PAID, EX, report_q4, q4_progress, report_q4_ex_date, cash_bridge_evidence, evaluate_public_jcp,
+)
 
 
 class SettlementTest(unittest.TestCase):
@@ -91,6 +95,63 @@ class Q4AnnouncementTest(unittest.TestCase):
 
     def test_announcement_before_ex_date(self):
         self.assertTrue(self.check([self.fixture()])["verified"])
+
+    def test_q4_ex_date_requires_matching_daily_estimate_full_nav_and_entitlement(self):
+        action = self.fixture()
+        announcement = self.check([action])
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE bemobi_holdings(id INTEGER,shares INTEGER,effective_from TEXT,effective_to TEXT);
+            INSERT INTO bemobi_holdings VALUES(1,32719588,'2026-06-30',NULL),(2,1,'2026-12-18',NULL);
+            CREATE TABLE cash_daily_estimates(estimate_date TEXT,cash_nok TEXT);
+            INSERT INTO cash_daily_estimates VALUES('2026-12-17','1000');
+            CREATE TABLE other_net_assets_daily_estimates(estimate_date TEXT,receivable_components_json TEXT,
+                associated_receivable_nok TEXT,base_amount_nok TEXT,option_liability_nok TEXT,amount_nok TEXT);
+            INSERT INTO other_net_assets_daily_estimates VALUES('2026-12-17','[]','15530769.29175112',
+                '200','80','15530889.29175112');
+            CREATE TABLE nav_snapshots(id INTEGER PRIMARY KEY,nav_scope TEXT,calculation_version TEXT,
+                as_of_at TEXT,status TEXT,other_net_assets_nok TEXT,nav_total_nok TEXT,bemobi_value_nok TEXT,
+                cash_estimate_nok TEXT,components_json TEXT);
+        """)
+        def query(sql, params):
+            self.assertTrue(sql.startswith("SELECT "))
+            return {"results": [dict(r) for r in db.execute(sql, params)]}
+
+        def status():
+            return report_q4_ex_date(query, announcement)["status"]
+
+        self.assertEqual(status(), "pending")
+        db.execute("""INSERT INTO nav_snapshots VALUES(1,'FULL','full-market-nav-daily-v2',
+            '2026-12-18T00:00:00Z','DEGRADED','15530889.29175112','15536889.29175112','5000','1000','{}')""")
+        self.assertEqual(status(), "unverified")
+        db.execute("UPDATE nav_snapshots SET as_of_at='2026-12-17T00:00:00Z'")
+        component = dict(corporate_action_id=21, holding_shares=32719588, action_type="JCP",
+                         ex_date=action["ex_date"], payment_date=action["payment_date"], quality="ESTIMATED_NET",
+                         brl_nok="2", brl_nok_date="2026-12-17", gross_brl="9412587.51895132",
+                         amount_nok="15530769.29175112", calibration=dict(basis="PUBLISHED_NET",
+                         source_document_id=99, shareholder_specific_tax_confirmed=False))
+
+        def insert(items):
+            db.execute("UPDATE other_net_assets_daily_estimates SET receivable_components_json=?", (json.dumps(items),))
+            db.execute("UPDATE nav_snapshots SET components_json=?",
+                       (json.dumps({"other_net_assets": {"receivable_components": items}}),))
+
+        for items in ([], [component, component], [dict(component, brl_nok_date="2026-12-18")],
+                      [dict(component, brl_nok_date="2026-12-09")], [dict(component, amount_nok="15530770")],
+                      [dict(component, quality="ESTIMATED_GROSS")], [dict(component, holding_shares=1)],
+                      [dict(component, calibration=dict(component["calibration"], source_document_id=10))]):
+            insert(items)
+            self.assertEqual(status(), "unverified")
+        insert([component])
+        result = report_q4_ex_date(query, announcement)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["net_brl"], "7765384.64587556")
+        db.execute("UPDATE nav_snapshots SET nav_total_nok='15536890'")
+        self.assertEqual(status(), "unverified")
+        db.execute("UPDATE nav_snapshots SET nav_total_nok='15536889.29175112',components_json='{}'")
+        self.assertEqual(status(), "unverified")
 
     def test_q4_requires_the_actual_nav_dates_and_ingestion_evidence(self):
         action = self.fixture()
