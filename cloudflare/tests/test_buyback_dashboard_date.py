@@ -59,9 +59,7 @@ def test_dashboard_keeps_oslo_date_when_forecast_returns_early() -> None:
     ):
         result = asyncio.run(buyback_dashboard(repository))
 
-    assert result["forecast"]["status"] == "INSUFFICIENT_VOLUME_HISTORY"
-    assert repository.dashboard_latest_parameters == (
-        "2026-01-16",
-        "2026-01-16",
-        "2026-01-16",
-    )
+    assert result["forecast"]["status"] == "AWAITING_WEEKLY_VOLUME"
+    assert result["forecast"]["as_of_date"] == result["as_of_date"] == "2026-01-16"
+    # Cap, trade, start, expiry and subsequent mandate all use Oslo's date.
+    assert repository.dashboard_latest_parameters == ("2026-01-16",) * 5
