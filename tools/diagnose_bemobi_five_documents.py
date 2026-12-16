@@ -32,7 +32,7 @@ from bemobi_document_translation import (
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
-    _checkpoint_identity, _checkpoint_key, MAX_CHECKPOINT_BYTES, TRANSLATOR_VERSION,
+    _checkpoint_identity, _checkpoint_key, _part_identity, _validated_checkpoint, MAX_CHECKPOINT_BYTES, TRANSLATOR_VERSION,
     DEFAULT_WORKERS_AI_MODEL, render_norwegian_pdf, recovery_source_digest,
 )
 
@@ -526,7 +526,9 @@ def collect_failure_queue(folder, query):
     # Extra files are local to the runner; no raw URL or error reaches logs.
     extra = []
     for row,info in zip(rows,details,strict=True):
-        if (info["status"]=="FAILED" and info["source"]=="CVM"
+        interrupted = (info["document_id"] == 250 and info["status"] == "PROCESSING"
+                       and info["delivery"] == "2025-03-20" and info["version"] == "latest")
+        if ((info["status"] == "FAILED" or interrupted) and info["source"]=="CVM"
                 and info["document_id"] not in IDS and info["delivery"]
                 and row.get("document_type")=="CVM_IPE_METADATA"
                 and isinstance(row.get("url"),str) and filing_identity(row["url"])):
@@ -932,6 +934,40 @@ def collect_text_only_retry_evidence(query):
         print(json.dumps({"text_only_retry_1245": "unavailable"}))
 
 
+def collect_format_progress(query):
+    """Track staged work as well as failed attempts, without response text."""
+    from bemobi_translation_recovery import FORMAT_1612_CASES
+
+    ids = tuple(case[0] for case in FORMAT_1612_CASES)
+    try:
+        rows = query("""SELECT sd.id, sd.translation_status AS status, sd.translation_attempts AS attempts,
+            CASE WHEN json_valid(sd.metadata_json) THEN
+                json_type(sd.metadata_json,'$.translation_format_retry_1612')='object' END AS staged,
+            CASE WHEN json_valid(sd.metadata_json) THEN
+                json_type(sd.metadata_json,'$.translation_resume_250')='object' END AS resumed,
+            CASE WHEN json_valid(sd.metadata_json) AND sd.id=250 THEN
+                sd.translation_processed_at='2026-12-16T15:32:57.263Z' AND sd.translation_error IS NULL
+                AND json_extract(sd.metadata_json,'$.translation_format_retry_1612.previous_processed_at')
+                    ='2026-12-13T18:31:12.546Z' END AS interrupted_claim
+            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+            WHERE s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
+              AND sd.id IN (?,?,?,?,?) ORDER BY sd.id""", ids)["results"]
+        if tuple(r["id"] for r in rows) != ids:
+            raise ValueError("Missing recovery rows")
+        safe = []
+        for row in rows:
+            if (row["status"] not in {"FAILED","PROCESSING","PENDING","READY","NOT_REQUIRED"}
+                    or type(row["attempts"]) is not int or not 0 <= row["attempts"] <= 100):
+                raise ValueError("Unexpected recovery state")
+            safe.append({"id": row["id"], "status": row["status"], "attempts": row["attempts"],
+                         "staged": row["staged"] == 1, "resumed": row["resumed"] == 1})
+            if row["id"] == 250:
+                safe[-1]["interrupted_claim"] = row["interrupted_claim"] == 1
+        print(json.dumps({"format_progress": safe}, sort_keys=True))
+    except Exception:
+        print(json.dumps({"format_progress": "unavailable"}))
+
+
 RECOVERY_SOURCE_SQL = """
 SELECT sd.id AS document_id, sd.metadata_json
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
@@ -1239,6 +1275,7 @@ def collect(folder):
     collect_edge_retry_evidence(query)
     collect_format_retry_evidence(query)
     collect_text_only_retry_evidence(query)
+    collect_format_progress(query)
     # Kun faste kategorier fra engangsdiagnosen, aldri modelltekst.
     try:
         from bemobi_1475_edge_probe import KEY, PREVIOUS_KEY, safe_result
@@ -1274,6 +1311,31 @@ def r2_download_env(environ):
         raise ValueError("Mangler R2-lesetilgang")
     child["CLOUDFLARE_API_TOKEN"] = token
     return child
+
+
+def inspect_saved_part(local, download):
+    """Bounded, read-only evidence for the interrupted attempt. Never log text or keys."""
+    if not (local / "verified").is_file():
+        return {"status": "unverified_source"}
+    with (local / "original.pdf").open("rb") as handle:
+        raw = bounded_read(handle, MAX_PDF)
+    source = extract_pdf_text(raw)
+    chunks = stable_chunks(source)
+    if len(chunks) != 66 or chunks[18][0] != "chunk-0019":
+        return {"status": "unexpected_source"}
+    root = _checkpoint_identity(hashlib.sha256(raw).hexdigest(), source, DEFAULT_WORKERS_AI_MODEL)
+    result = {"status": "checked"}
+    for part, original in chunks[18:20]:
+        identity = _part_identity(root, part, original)
+        path = local / (part + ".json")
+        try:
+            download(_checkpoint_key(identity), path)
+            with path.open("rb") as handle:
+                content = bounded_read(handle, MAX_CHECKPOINT_BYTES)
+            result[part] = "verified" if _validated_checkpoint(content, identity, original) else "invalid"
+        except Exception:
+            result[part] = "unavailable"
+    return result
 
 
 def read_r2(folder):
@@ -1321,6 +1383,12 @@ def read_r2(folder):
             print(json.dumps({"document_id":row["document_id"],"queue_original":"not_checked_budget"}))
             continue
         verify_row(row,extra_download)
+    if any(r["document_id"] == 250 for r in load_queue_originals(folder)):
+        try:
+            evidence = inspect_saved_part(folder / "250", extra_download)
+        except Exception:
+            evidence = {"status": "unavailable"}
+        print(json.dumps({"checkpoint_250": evidence}, sort_keys=True))
     # Independent bounded GET budget for actual translated PDFs. No writes.
     deadline=time.monotonic()+150
     for doc,row in load_ready_audit(folder).items():

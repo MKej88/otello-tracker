@@ -847,3 +847,71 @@ def test_failure_trace_only_reports_allowlisted_edge_categories():
     assert "numeric_edge_first_class" not in result
     assert "numeric_edge_last_class" not in result
     assert "private" not in str(result)
+
+
+def test_saved_checkpoint_audit_is_bounded_and_does_not_trust_a_bad_digest(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import diagnose_bemobi_five_documents as diag
+
+    assert diag.inspect_saved_part(tmp_path, None) == {"status": "unverified_source"}
+    (tmp_path / "verified").touch()
+    (tmp_path / "original.pdf").write_bytes(b"source")
+    chunks = [(f"chunk-{n:04d}", f"parte {n}") for n in range(1, 67)]
+    monkeypatch.setattr(diag, "extract_pdf_text", lambda raw: "source text")
+    monkeypatch.setattr(diag, "stable_chunks", lambda source: chunks)
+    root = diag._checkpoint_identity(hashlib.sha256(b"source").hexdigest(), "source text", diag.DEFAULT_WORKERS_AI_MODEL)
+    calls = []
+
+    def download(key, path):
+        n = 19 + len(calls)
+        identity = diag._part_identity(root, *chunks[n - 1])
+        assert key == diag._checkpoint_key(identity)
+        calls.append(n)
+        text = f"privat tekst {n}"
+        path.write_text(json.dumps({"identity": identity, "translation": text,
+            "translation_sha256": hashlib.sha256(text.encode()).hexdigest() if n == 19 else "bad"}))
+
+    assert diag.inspect_saved_part(tmp_path, download) == {
+        "status": "checked", "chunk-0019": "verified", "chunk-0020": "invalid"}
+    assert calls == [19, 20]
+
+
+def test_format_progress_redacts_untrusted_metadata(capsys):
+    import json
+    import sqlite3
+    import diagnose_bemobi_five_documents as diag
+
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE sources(id INTEGER,code TEXT);
+            INSERT INTO sources VALUES(1,'CVM');
+            CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
+                translation_status TEXT,translation_attempts INTEGER,metadata_json TEXT,
+                translation_processed_at TEXT,translation_error TEXT);
+        """)
+        def query(sql, params):
+            assert sql.strip().startswith("SELECT")
+            return {"results": [dict(r) for r in db.execute(sql, params)]}
+        diag.collect_format_progress(query)
+        assert json.loads(capsys.readouterr().out)["format_progress"] == "unavailable"
+        for doc in (250,251,252,253,296):
+            meta = {"translation_format_retry_1612":{"secret":"private"}}
+            if doc == 250:
+                meta["translation_resume_250"] = {}
+            db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','PENDING',2,?,NULL,NULL)",
+                       (doc, json.dumps(meta)))
+        diag.collect_format_progress(query)
+        output = capsys.readouterr().out
+        assert "secret" not in output and "private" not in output
+        rows = json.loads(output)["format_progress"]
+        assert [r["id"] for r in rows if r["resumed"]] == [250]
+        assert len(rows) == 5 and all(r["staged"] for r in rows)
+        assert not rows[0]["interrupted_claim"]
+        db.execute("""UPDATE source_documents SET translation_status='PROCESSING',translation_attempts=3,
+            translation_processed_at='2026-12-16T15:32:57.263Z',metadata_json=? WHERE id=250""",
+            (json.dumps({"translation_format_retry_1612":{"previous_processed_at":"2026-12-13T18:31:12.546Z"}}),))
+        diag.collect_format_progress(query)
+        rows = json.loads(capsys.readouterr().out)["format_progress"]
+        assert rows[0]["interrupted_claim"] and not rows[0]["resumed"]

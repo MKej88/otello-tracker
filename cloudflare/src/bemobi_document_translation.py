@@ -868,6 +868,13 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
 
     try:
         raw = await _read(bucket, _checkpoint_key(identity), MAX_CHECKPOINT_BYTES)
+    except Exception:
+        return None
+    return _validated_checkpoint(raw, identity, original)
+
+
+def _validated_checkpoint(raw: bytes, identity: dict, original: str) -> str | None:
+    try:
         checkpoint = json.loads(raw)
         translated = checkpoint["translation"]
         if (checkpoint["identity"] != identity or not isinstance(translated, str)
@@ -887,6 +894,14 @@ async def _read_translation_checkpoint(bucket, identity, original: str) -> str |
         return None
 
 
+def _part_identity(identity, chunk_id: str, chunk: str) -> dict[str, str]:
+    return {
+        **identity, "part": chunk_id,
+        "part_text_sha256": hashlib.sha256(chunk.encode()).hexdigest(),
+        "part_policy": "bounded-v1",
+    }
+
+
 async def _translate_document_parts(bucket, identity, chunks, provider, trace) -> str | None:
     """Persist verified parts and do bounded new work; None means durable progress."""
     translations = []
@@ -899,11 +914,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     max_new = (1 if trace.get("recovery_source_marker") == "translation_format_retry_1612"
                and trace.get("document_id") in (253, 296) else MAX_NEW_CHUNKS_PER_CLAIM)
     for chunk_id, chunk in chunks:
-        part_identity = {
-            **identity, "part": chunk_id,
-            "part_text_sha256": hashlib.sha256(chunk.encode()).hexdigest(),
-            "part_policy": "bounded-v1",
-        }
+        part_identity = _part_identity(identity, chunk_id, chunk)
         translated = await _read_translation_checkpoint(bucket, part_identity, chunk)
         if translated is not None:
             reused += 1
