@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT/"tools"))
 from test_bemobi_translation_mirror import fixture, IDENTITY, DELIVERY
 from test_bemobi_7540_normalization import sample_pdf
 from bemobi_cvm_padding_normalization import build_manifest, validate_manifest, verify_manifest_pair
-from bemobi_translation_mirror import manifest_key, official_urls, read_translation_mirror, verify_pdf
+from bemobi_translation_mirror import manifest_key, official_urls, read_translation_mirror
 from bemobi_document_translation import _download_original
 from mirror_bemobi_translation_queue import write_local_pair, verify_local_pair
 
@@ -102,6 +102,50 @@ def test_306_exception_is_pinned_to_exact_prefix_date_and_size(monkeypatch, tmp_
         validate_manifest(changed, IDENTITY, policy.DELIVERY_306)
     with pytest.raises(ValueError):
         policy.processing_copy(wrong, manifest)
+
+
+def test_legacy_fingerprint_restores_cell_boundaries_but_never_changes_content(monkeypatch):
+    import bemobi_cvm_padding_normalization as policy
+
+    class Page:
+        current = "Valor bruto 100\nData 2026"
+
+        def extract_text(self, visitor_text):
+            for cell in ("Valor bruto", " 100", "\n", "Data ", "2026"):
+                visitor_text(cell, None, None, None, None)
+            return self.current
+
+    page = Page()
+    monkeypatch.setattr(policy, "PdfReader", lambda *a, **kw: SimpleNamespace(pages=[page]))
+    expected = json.dumps(["Valor bruto\n100\nData \n2026\n"], ensure_ascii=False).encode()
+    assert policy._legacy_cell_digest(b"fixture") == policy.digest(expected)
+    page.current = "Valor bruto 101\nData 2026"
+    with pytest.raises(ValueError):
+        policy._legacy_cell_digest(b"fixture")
+
+
+@pytest.mark.parametrize("form", ["POLICY_306", "POLICY_8624"])
+def test_legacy_text_requires_both_exact_digests_and_one_pinned_page(monkeypatch, form):
+    import bemobi_cvm_padding_normalization as policy
+
+    raw, processing = b"original", b"processing"
+    manifest = {"policy": getattr(policy, form), "pages": 1, "page_text_sha256": "a" * 64}
+    for role, data in (("original", raw), ("processing", processing)):
+        manifest[role] = {"bytes": len(data), "sha256": policy.digest(data)}
+    monkeypatch.setattr(policy, "verify_pair_strict", lambda *args: (1, "b" * 64))
+    results = {raw: "a" * 64, processing: "a" * 64}
+    monkeypatch.setattr(policy, "_legacy_cell_digest", results.__getitem__)
+    assert verify_manifest_pair(manifest, raw, processing) == processing
+    for altered in ({"pages": 2}, {"policy": policy.POLICY}, {"page_text_sha256": "c" * 64}):
+        with pytest.raises(ValueError):
+            verify_manifest_pair({**manifest, **altered}, raw, processing)
+    for part in (raw, processing):
+        results[part] = "c" * 64
+        with pytest.raises(ValueError):
+            verify_manifest_pair(manifest, raw, processing)
+        results[part] = "a" * 64
+    with pytest.raises(ValueError):
+        verify_manifest_pair(manifest, b"changed!", processing)
 
 
 def test_8624_requires_both_exact_metadata_fingerprints(monkeypatch, tmp_path):

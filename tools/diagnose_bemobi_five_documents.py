@@ -1170,6 +1170,20 @@ def summary_numeric_evidence(summary, source):
             "summary_unmatched_values": len(missing)}
 
 
+def quarter_ordinal_evidence(source, body):
+    """Explain an extra numeral only for identical quarter/year pairs in order.
+
+    Keep this evidence separate from the strict numeric and publication checks.
+    """
+    pt = re.compile(r"(?<![\w.,+−-])([1-4])º\s+trimestre\s+(20\d{2})\b", re.I)
+    nb = re.compile(r"(?<![\w.,+−-])([1-4])\.\s+kvartal\s+(20\d{2})\b", re.I)
+    pairs = pt.findall(source)
+    if not pairs or pairs != nb.findall(body):
+        return False
+    expanded = pt.sub(r"\1 trimestre \2", source)
+    return _ordered_normalized_values(expanded) == _ordered_normalized_values(body)
+
+
 def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
     """Read the actual archived PDF, not just the database READY flag.
 
@@ -1204,6 +1218,8 @@ def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
         body_counts=Counter(_ordered_normalized_values(body))
         result["missing_numeric_occurrences"]=sum((source_counts-body_counts).values())
         result["extra_numeric_occurrences"]=sum((body_counts-source_counts).values())
+        if not result["numeric_occurrences_match"] and result["extra_numeric_occurrences"]:
+            result["quarter_ordinal_equivalent"] = quarter_ordinal_evidence(source, body)
         try:
             result["percentage_words_consistent"] = reconcile_percentage_words(source, body) == body
         except ValueError:

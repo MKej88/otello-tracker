@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 
 from pypdf import PdfReader
@@ -195,12 +196,40 @@ def validate_manifest(manifest, identity, delivery):
     return manifest
 
 
+def _legacy_cell_digest(raw):
+    """Reproduce the original one-line-per-cell extraction on the pinned forms.
+
+    pypdf 7.3 joins adjacent cells on a row. Its text visitor still sees the
+    separate cells. Require the same words in order and the exact historical
+    page hash, including line breaks and any trailing spaces in a cell.
+    """
+    page, = PdfReader(io.BytesIO(raw), strict=True).pages
+    cells = []
+
+    def collect(text, *_):
+        if text.strip():
+            cells.append(text.removeprefix(" "))
+
+    current = page.extract_text(visitor_text=collect)
+    legacy = "\n".join(cells) + "\n"
+    if not cells or current.split() != legacy.split():
+        raise ValueError("Tekst i tabellcellene avviker")
+    return digest(json.dumps([legacy], ensure_ascii=False).encode())
+
+
 def verify_manifest_pair(manifest, original, processing):
     for role, raw in (("original",original),("processing",processing)):
         spec = manifest[role]
         if len(raw) != spec["bytes"] or digest(raw) != spec["sha256"]:
             raise ValueError("SHA-256 eller størrelse avviker")
     pages, text_sha = verify_pair_strict(original, processing, manifest)
-    if (pages, text_sha) != (manifest["pages"], manifest["page_text_sha256"]):
+    expected = manifest["page_text_sha256"]
+    if pages != manifest["pages"]:
+        raise ValueError("Sideantall avviker")
+    if text_sha != expected and not (
+        pages == 1 and manifest["policy"] in (POLICY_306, POLICY_8624)
+        and _legacy_cell_digest(original) == expected
+        and _legacy_cell_digest(processing) == expected
+    ):
         raise ValueError("Tekstkontroll avviker")
     return processing
