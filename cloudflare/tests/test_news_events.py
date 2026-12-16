@@ -105,11 +105,11 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
             async def all(self, query, parameters):
                 if "FROM runtime_state" in query:
                     return [{"key": "cvm_ipe_archive_freshness",
-                             "value": '{"data_date":"2026-10-11","checked_date":"2026-10-17"}'}]
+                             "value": '{"data_date":"2026-10-06","checked_date":"2026-10-17"}'}]
                 return [{"code": code, "checked_at": "2026-10-17T08:00:00Z", "status": "OK"}
                         for code in ("NEWSWEB", "CVM", "BEMOBI_IR")]
         result = await news_source_freshness(Repository(), now=datetime(2026, 10, 17, 8, 10, tzinfo=UTC))
-        self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-11", result["warning"])
+        self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-06", result["warning"])
 
 
     async def test_combined_runtime_state_read_preserves_both_keys_and_missing_keys(self):
@@ -130,7 +130,7 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
         """)
         db.executemany("INSERT INTO runtime_state VALUES(?,?,?)", [
             ("newsweb_fast_check_v1", json.dumps({"status": "OK"}), "2026-10-17T08:00:00Z"),
-            ("cvm_ipe_archive_freshness", json.dumps({"data_date": "2026-10-11"}), "2026-10-17T08:00:00Z"),
+            ("cvm_ipe_archive_freshness", json.dumps({"data_date": "2026-10-06"}), "2026-10-17T08:00:00Z"),
             ("unrelated", "{}", "2026-10-17T08:00:00Z"),
         ])
 
@@ -145,8 +145,12 @@ class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
         result = await news_source_freshness(repo, now=now)
         self.assertEqual(repo.calls, 2)
         self.assertEqual(result["checked_at"], "2026-10-17T07:00:00+00:00")
-        self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-11", result["warning"])
+        self.assertIn("CVM: kildefilen er sist oppdatert 2026-10-06", result["warning"])
         self.assertNotIn("NewsWeb:", result["warning"])
+        # Weekly CVM file plus three days' delivery tolerance, inclusive.
+        db.execute("UPDATE runtime_state SET value=? WHERE key='cvm_ipe_archive_freshness'",
+                   (json.dumps({"data_date": "2026-10-07"}),))
+        self.assertIsNone((await news_source_freshness(repo, now=now))["warning"])
         db.execute("DELETE FROM runtime_state WHERE key='newsweb_fast_check_v1'")
         result = await news_source_freshness(repo, now=now)
         self.assertIn("NewsWeb: kontrollen er forsinket", result["warning"])
@@ -394,6 +398,39 @@ class ParallelEventReadsTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result["ready"])
         self.assertGreaterEqual(max_active_reads, 6)
+
+
+class NewsColdPathTest(unittest.IsolatedAsyncioTestCase):
+    async def test_ir_links_do_not_load_translation_worker_or_pdf_parser(self):
+        from bemobi_ir_news import BOOTSTRAP_DATE, BOOTSTRAP_ROWS, official_ir_news
+        from bemobi_ir_translation_intake import official_identity
+
+        record = BOOTSTRAP_ROWS[0]
+
+        class Repository:
+            key = "translated/bemobi/" + "a" * 64 + "/bemobi-norsk.pdf"
+
+            async def first(self, query, parameters):
+                return None
+
+            async def all(self, query, parameters):
+                return [{
+                    "id": 42, "url": record["url"], "external_id": official_identity(record),
+                    "translation_status": "READY", "summary_status": "READY",
+                    "norwegian_title": "Tittel", "norwegian_summary": "Sammendrag",
+                    "translated_pdf_key": self.key,
+                }]
+
+        repo = Repository()
+        with patch.dict(sys.modules, {"bemobi_document_translation": None, "pypdf": None}):
+            items, warning = await official_ir_news(repo, target_date=BOOTSTRAP_DATE)
+            self.assertIsNone(warning)
+            self.assertEqual(items[0]["translated_pdf_url"], "/api/bemobi-ir-translations/42.pdf")
+            self.assertEqual(items[0]["summary"], "Sammendrag")
+            repo.key = "translated/bemobi/../../secret"
+            items, _ = await official_ir_news(repo, target_date=BOOTSTRAP_DATE)
+            self.assertIsNone(items[0]["translated_pdf_url"])
+            self.assertIsNone(items[0]["summary"])
 
 
 if __name__ == "__main__":

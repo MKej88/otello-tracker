@@ -190,7 +190,7 @@ async def official_ir_news(repository, *, target_date: str, runtime_rows=None) -
         report_warning = "Bemobi IR: resultatdokumenter ble ikke fullstendig verifisert"
         warning = "; ".join(filter(None, (warning, report_warning)))
     from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
-    from bemobi_document_translation import is_safe_translated_key
+    from bemobi_translation_keys import is_safe_translated_key
     translated_rows = await repository.all(
         """SELECT sd.id,sd.external_id,sd.url,sd.translation_status,sd.summary_status,
                   sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key
