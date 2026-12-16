@@ -20,8 +20,9 @@ from pathlib import Path
 from reactivate_bemobi_translation_documents import d1_client, verify_stored_document
 from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
 from bemobi_7540_normalization import MAX_PADDING, PADDING
-from bemobi_cvm_mirror import MAX_PDF
+from bemobi_cvm_mirror import MAX_INDEX, MAX_PDF
 from bemobi_cvm_rad import filing_identity
+from bemobi_translation_mirror import manifest_key
 from bemobi_translation_keys import matches_original
 from bemobi_percentage_words import reconcile_percentage_words
 from pypdf import PdfReader
@@ -36,11 +37,25 @@ from bemobi_document_translation import (
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
     _checkpoint_identity, _checkpoint_key, _part_identity, _validated_checkpoint, MAX_CHECKPOINT_BYTES, TRANSLATOR_VERSION,
     DEFAULT_WORKERS_AI_MODEL, render_norwegian_pdf, recovery_source_digest,
+    TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
+)
+from bemobi_native_value_replay import (
+    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX, FRAGMENT_PREFIX,
+    replay_leaf, safe_replay_result,
+    marker_diagnostic as marker_diagnostic, replay_one as replay_one,
+)
+from bemobi_translation_recovery import (
+    GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
+    NUMERIC_1207_GUARD, HASH_1475_GUARD, hash_1475_retry_open, BUSY,
+    BATCH_1475_GUARD, batch_1475_retry_open,
+    EDGE_1475_GUARD, edge_1475_retry_open,
+    FORMAT_1475_GUARD, format_1475_retry_open,
+    TEXT_ONLY_GUARD, TEXT_ONLY_CASES, text_only_retry_open,
 )
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
 IR_IDS = frozenset({8702, 8703})
-READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702, 7536)
+READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702, 7536, 306, 8624)
 
 
 def expected_source(document_id):
@@ -261,13 +276,6 @@ def collect_value_history(query):
                 print(json.dumps(item, sort_keys=True))
         except Exception:
             print(json.dumps({"document_id": document_id, "history": "unavailable"}))
-
-
-from bemobi_native_value_replay import (
-    REPLAY_PARTS, PREFIX as NATIVE_REPLAY_PREFIX, IMMUTABLE_PREFIX, IMMUTABLE_PREVIOUS_PREFIX, FRAGMENT_PREFIX,
-    replay_leaf, marker_diagnostic,
-    replay_one, safe_replay_result,
-)
 
 
 def prepare_replay(folder, document_id, source):
@@ -559,18 +567,6 @@ def load_queue_originals(folder):
 
 # Reuse the real Worker eligibility predicate rather than inventing a second
 # recovery policy. SQL extracts only fixed labels/counts, never raw metadata.
-from bemobi_translation_recovery import (
-    GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
-    NUMERIC_1207_GUARD, HASH_1475_GUARD, hash_1475_retry_open, BUSY,
-    BATCH_1475_GUARD, batch_1475_retry_open,
-    EDGE_1475_GUARD, edge_1475_retry_open,
-    FORMAT_1475_GUARD, format_1475_retry_open,
-    TEXT_ONLY_GUARD, TEXT_ONLY_CASES, text_only_retry_open,
-)
-from bemobi_document_translation import (
-    TRANSLATION_ATTEMPT_POLICY, RECOVERY_ERROR_KINDS, recovery_error_kind,
-)
-
 CAMPAIGN_ELIGIBILITY_SQL = """
 SELECT sd.id AS document_id,
  CASE WHEN """ + CAMPAIGN_GUARD + """ THEN 1 ELSE 0 END AS eligible,
@@ -1051,7 +1047,7 @@ SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
  sd.translator_model,sd.translator_version,
  substr(sd.published_at,1,10) AS delivery
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-WHERE sd.id IN (?,?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
+WHERE sd.id IN (?,?,?,?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
 ORDER BY sd.id
 """
 
@@ -1367,6 +1363,38 @@ def inspect_saved_part(local, download):
     return result
 
 
+def verify_audit_mirror(row, folder, download):
+    """Read the same immutable original and normalized PDF as the Worker."""
+    doc = row["document_id"]
+    if doc not in PDF_PROBE_IDS:
+        return verify_stored_document(row, folder, download)
+
+    from bemobi_cvm_padding_normalization import validate_manifest, verify_manifest_pair
+
+    identity = filing_identity(row["url"])
+    local = folder / str(doc)
+    local.mkdir(exist_ok=True)
+    path = local / "manifest.json"
+    download(manifest_key(identity), path)
+    with path.open("rb") as handle:
+        manifest = json.loads(bounded_read(handle, MAX_INDEX))
+    # Validate the filing, delivery, policy and derived keys before any PDF GET.
+    validate_manifest(manifest, identity, row["delivery"])
+    files = {}
+    for role in ("original", "processing"):
+        path = local / (role + ".pdf")
+        download(manifest[role]["key"], path)
+        with path.open("rb") as handle:
+            files[role] = bounded_read(handle, MAX_PDF)
+    verify_manifest_pair(manifest, files["original"], files["processing"])
+
+
+def audit_source_bytes(local, document_id):
+    name = "processing.pdf" if document_id in PDF_PROBE_IDS else "original.pdf"
+    with (local / name).open("rb") as handle:
+        return bounded_read(handle, MAX_PDF)
+
+
 def read_r2(folder):
     bucket = os.environ["CLOUDFLARE_R2_BUCKET_NAME"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", bucket):
@@ -1385,7 +1413,7 @@ def read_r2(folder):
     def verify_row(row, downloader):
         document_id = row["document_id"]
         try:
-            verify_stored_document(row, folder, downloader)
+            verify_audit_mirror(row, folder, downloader)
             (folder / str(document_id) / "verified").write_text("yes")
             print(f"Dokument {document_id}: R2-original verifisert")
         except subprocess.TimeoutExpired:
@@ -1454,8 +1482,7 @@ def read_r2(folder):
         if not (local/"verified").is_file():
             continue
         try:
-            with (local/"original.pdf").open("rb") as handle:
-                original=bounded_read(handle,MAX_PDF)
+            original = audit_source_bytes(local, doc)
             identity=ready_checkpoint_identity(row,extract_pdf_text(original))
             if identity is None:
                 continue
@@ -1798,8 +1825,7 @@ def diagnose(folder):
         try:
             local = folder / str(document_id)
             if (local / "verified").is_file() and document_id not in PDF_PROBE_IDS:
-                with (local / "original.pdf").open("rb") as handle:
-                    raw = bounded_read(handle, MAX_PDF)
+                raw = audit_source_bytes(local, document_id)
                 route = "verified_r2"
                 if str(document_id) in recovery_sources:
                     comparison = recovery_source_comparison(recovery_sources[str(document_id)], raw)
@@ -1809,10 +1835,19 @@ def diagnose(folder):
                 manifest, raw = build_document(
                     opener, row, listings, observe_pdf=observe if document_id in PDF_PROBE_IDS else None
                 )
+                official = raw
                 if manifest["schema"] == 2:
                     from bemobi_cvm_padding_normalization import processing_copy
                     raw = processing_copy(raw, manifest)
                 route = "verified_official"
+                if document_id in PDF_PROBE_IDS and (local / "verified").is_file():
+                    with (local / "original.pdf").open("rb") as handle:
+                        originals_match = official == bounded_read(handle, MAX_PDF)
+                    matches = raw == audit_source_bytes(local, document_id)
+                    print(json.dumps({"document_id": document_id, "r2_matches_official_original": originals_match,
+                                      "r2_matches_official_processing": matches}))
+                    if not (originals_match and matches):
+                        raise ValueError("Arkivert PDF-par avviker fra CVM")
             source = extract_pdf_text(raw)
             metrics = source_metrics(source)
             print(json.dumps({"document_id": document_id, "original": route, **metrics}, sort_keys=True))
