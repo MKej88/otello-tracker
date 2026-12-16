@@ -739,6 +739,100 @@ async def requeue_text_only_failure(repository, bucket, provider, *, now=None):
     return None
 
 
+# Ett nytt forsøk etter #1260, med kortere arbeidsøkter for avbrutte dokumenter.
+# Eksakt øyeblikksbilde fra lesediagnostikk 49156818494/job/153199770935, 16.12.
+FORMAT_1612_CASES = (
+    (250, "2025-03-20", "2026-12-13T18:31:12.546Z", 3, "numeric"),
+    (251, "2025-05-13", "2026-12-14T04:02:21.648Z", 3, "numeric"),
+    (252, "2025-08-14", "2026-12-13T19:32:24.560Z", 3, "numeric"),
+    (253, "2025-11-13", "2026-12-14T02:30:51.669Z", 4, "interrupted"),
+    (296, "2026-03-19", "2026-12-14T13:31:33.358Z", 4, "interrupted"),
+)
+_FORMAT_1612_ERRORS = {
+    "numeric": "instr(sd.translation_error,'value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres')=1",
+    "missing1": "instr(sd.translation_error,'verdikontroll feilet (1 mangler)')>0",
+    "missing2": "instr(sd.translation_error,'verdikontroll feilet (2 mangler)')>0",
+    "interrupted": "instr(lower(sd.translation_error),'maksimalt antall behandlingsforsøk etter avbrutt kjøring')>0",
+}
+# Kun statiske, kildekontrollerte verdier; aldri interpoler data fra databasen.
+_FORMAT_1612_MATCH = " OR ".join(
+    f"(sd.id={doc} AND substr(sd.published_at,1,10)='{delivery}' "
+    f"AND sd.translation_processed_at='{processed}' AND sd.translation_attempts={attempts} "
+    f"AND {_FORMAT_1612_ERRORS[kind]})"
+    for doc, delivery, processed, attempts, kind in FORMAT_1612_CASES
+)
+FORMAT_1612_GUARD = """
+sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_type(sd.metadata_json,'$.translation_text_only_retry_1245')='object'
+   AND json_type(sd.metadata_json,'$.translation_format_retry_1612') IS NULL
+ ELSE 0 END
+ AND (""" + _FORMAT_1612_MATCH + ")"
+FORMAT_1612_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code
+FROM source_documents sd WHERE """ + FORMAT_1612_GUARD + " AND " + BUSY + """
+ORDER BY CASE sd.id """ + " ".join(
+    f"WHEN {case[0]} THEN {index}" for index, case in enumerate(FORMAT_1612_CASES)
+) + " END LIMIT 5"
+FORMAT_1612_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_format_retry_1612',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + FORMAT_1612_GUARD + " AND " + BUSY + """
+ AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_attempts=? AND sd.translation_processed_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+def format_1612_retry_open(now=None):
+    from datetime import datetime, timezone
+    return (now or datetime.now(timezone.utc)) < datetime(2026, 12, 30, tzinfo=timezone.utc)
+
+
+async def requeue_format_1612_failure(repository, bucket, provider, *, now=None):
+    """Ett dokument om gangen, kun med verifisert original og permanent markør."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not format_1612_retry_open(now)):
+        return None
+    rows = await repository.all(FORMAT_1612_SELECT, ())
+    # Prioriter formatfeilene, deretter de avbrutte dokumentene.
+    for row in rows[:3]:
+        try:
+            digest = await verified_source(repository, bucket, row)
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                continue
+            marker, expected = recovery_source_digest(json.loads(row["metadata_json"]))
+            if marker != "translation_text_only_retry_1245" or expected != digest:
+                continue
+        except Exception:
+            continue
+        try:
+            result = await repository.run(FORMAT_1612_UPDATE, (
+                digest, row["id"], row["url"], row["external_id"], row["published_at"],
+                row["translation_attempts"], row["translation_processed_at"],
+                row["translation_error"], row["metadata_json"], row["content_sha256"],
+                row["translated_pdf_key"],
+            ))
+        except Exception as exc:
+            return {"status": "unavailable", "stage": "update", "error_kind": recovery_error_kind(exc)}
+        if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+            return {"status": "requeued", "document_id": row["id"], "kind": "format_retry_1612"}
+    return None
+
+
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
@@ -762,6 +856,9 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         if targeted is not None:
             return targeted
         targeted = await requeue_text_only_failure(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_format_1612_failure(repository, bucket, provider)
         if targeted is not None:
             return targeted
         candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))

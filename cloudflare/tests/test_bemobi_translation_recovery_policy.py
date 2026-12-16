@@ -598,3 +598,74 @@ def test_text_only_campaign_rejects_changed_failure_and_unverified_hash():
             verify.assert_not_awaited()
         assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=?", (doc,)).fetchone()[0] == "FAILED"
     asyncio.run(scenario())
+
+
+def test_format_1612_campaign_exact_snapshot_hash_and_one_attempt():
+    from bemobi_translation_recovery import FORMAT_1612_CASES, FORMAT_1612_SELECT, requeue_format_1612_failure
+    from bemobi_document_translation import recovery_source_digest
+
+    async def scenario():
+        repo = Repository()
+        errors = {
+            "numeric": "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres",
+            "interrupted": "claim:ValueError: Maksimalt antall behandlingsforsøk etter avbrutt kjøring",
+        }
+        prior = {"verified_pdf_sha256": "c"*64, "queued_at": "2026-12-13T08:00:00.000Z"}
+        for doc, delivery, processed, attempts, kind in FORMAT_1612_CASES:
+            repo.add(doc, policy=TRANSLATION_ATTEMPT_POLICY, processed=processed,
+                     attempts=attempts, error=errors[kind])
+            metadata = {"is_latest_version": True, "translation_attempt_policy": TRANSLATION_ATTEMPT_POLICY,
+                        "translation_text_only_retry_1245": prior}
+            repo.db.execute("UPDATE source_documents SET published_at=?,metadata_json=? WHERE id=?",
+                            (delivery, json.dumps(metadata), doc))
+        repo.add(999, policy=TRANSLATION_ATTEMPT_POLICY)
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026,12,16,tzinfo=timezone.utc)
+        assert [row["id"] for row in await repo.all(FORMAT_1612_SELECT, ())] == [250,251,252,253,296]
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="d"*64)):
+            assert await requeue_format_1612_failure(repo,None,provider,now=now) is None
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="c"*64)):
+            assert await requeue_format_1612_failure(repo,None,provider,
+                now=datetime(2026,12,30,tzinfo=timezone.utc)) is None
+            repo.add(888,status="PROCESSING")
+            assert await requeue_format_1612_failure(repo,None,provider,now=now) is None
+            repo.db.execute("DELETE FROM source_documents WHERE id=888")
+            for doc, delivery, processed, attempts, kind in FORMAT_1612_CASES:
+                result = await requeue_format_1612_failure(repo,None,provider,now=now)
+                assert result == {"status":"requeued","document_id":doc,"kind":"format_retry_1612"}
+                row = repo.db.execute("SELECT * FROM source_documents WHERE id=?",(doc,)).fetchone()
+                assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+                metadata = json.loads(row["metadata_json"])
+                marker = metadata["translation_format_retry_1612"]
+                assert marker["previous_attempts"] == attempts
+                assert marker["previous_processed_at"] == processed
+                assert marker["verified_pdf_sha256"] == "c"*64
+                # The DB clock may differ from the injected campaign clock in CI.
+                marker["queued_at"] = "2026-12-16T06:00:00.000Z"
+                assert recovery_source_digest(metadata) == ("translation_format_retry_1612","c"*64)
+                assert await requeue_format_1612_failure(repo,None,provider,now=now) is None
+                repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=?,"
+                                "translation_processed_at=?,translation_error=? WHERE id=?",
+                                (attempts,processed,errors[kind],doc))
+            assert await requeue_format_1612_failure(repo,None,provider,now=now) is None
+        assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=999").fetchone()[0] == "FAILED"
+    asyncio.run(scenario())
+
+
+def test_interrupted_1612_campaign_checkpoints_after_one_new_part():
+    from bemobi_document_translation import _translate_document_parts
+    async def scenario():
+        chunks = [("chunk-0001","primeiro"),("chunk-0002","segundo")]
+        trace = {"document_id":253,"recovery_source_marker":"translation_format_retry_1612"}
+        with patch("bemobi_document_translation._read_translation_checkpoint", new=AsyncMock(return_value=None)), \
+             patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="norsk")) as translate, \
+             patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()) as save:
+            assert await _translate_document_parts(None,{},chunks,None,trace) is None
+            assert translate.await_count == save.await_count == 1
+            assert trace["parts_saved"] == 1
+        trace = {"document_id":250,"recovery_source_marker":"translation_format_retry_1612"}
+        with patch("bemobi_document_translation._read_translation_checkpoint", new=AsyncMock(return_value=None)), \
+             patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="norsk")), \
+             patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()):
+            assert await _translate_document_parts(None,{},chunks,None,trace) == "norsk\n\nnorsk"
+    asyncio.run(scenario())
