@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from pypdf import PdfReader
 
 from bemobi_translation_keys import is_safe_translated_key, translated_object_key
+from bemobi_percentage_words import reconcile_percentage_words
 from bounded_response import read_response_bytes
 from bemobi_financial_rows import (
     financial_row_signature, plan_financial_rows, translate_financial_rows,
@@ -785,7 +786,14 @@ def verified_pdf_body(payload: bytes, published_at: str) -> str | None:
 def verified_duplicate_pdf(original: str, payload: bytes, published_at: str) -> bool:
     """Reject legacy READY artifacts whose body does not preserve source numbers."""
     body = verified_pdf_body(payload, published_at)
-    return bool(original.strip() and body is not None
+    if not body:
+        return False
+    try:
+        if reconcile_percentage_words(original, body) != body:
+            return False
+    except ValueError:
+        return False
+    return bool(original.strip()
                 and not validate_preserved_values(original, body)
                 and numeric_occurrences_match(original, body))
 
@@ -1277,21 +1285,22 @@ async def process_pending_translations(
                     and re.fullmatch(r"[0-9a-f]{64}", row["content_sha256"])):
                 stored_hash = row["content_sha256"]
             pdf_key = translated_object_key(content_hash)
+            revision_key = translated_object_key(content_hash, percent_revision=True)
             duplicate = await repository.first(
                 """SELECT original_language, extraction_status, summary_status,
                           norwegian_title, norwegian_summary, translated_pdf_key,
                           translator_model, translator_version, translation_character_count
                    FROM source_documents
-                   WHERE translated_pdf_key=? AND translation_status='READY' AND id<>?
+                   WHERE translated_pdf_key IN (?,?) AND translation_status='READY' AND id<>?
                      AND summary_status='READY' AND norwegian_summary IS NOT NULL
-                   LIMIT 1""",
-                (pdf_key, document_id),
+                   ORDER BY translated_pdf_key=? DESC, id DESC LIMIT 1""",
+                (pdf_key, revision_key, document_id, revision_key),
             )
             if duplicate:
                 # Never propagate a missing or structurally unreadable READY object.
                 try:
                     from bemobi_cvm_mirror import _read
-                    existing_pdf = await _read(bucket, pdf_key, MAX_PDF_BYTES)
+                    existing_pdf = await _read(bucket, duplicate["translated_pdf_key"], MAX_PDF_BYTES)
                     if (not str(duplicate.get("norwegian_summary") or "").strip()
                             or not verified_duplicate_pdf(
                                 extract_pdf_text(payload), existing_pdf,
@@ -1379,6 +1388,7 @@ async def process_pending_translations(
                     deferred += 1
                     continue
             stage = "value_validation"
+            full_translation = reconcile_percentage_words(text, full_translation)
             missing = validate_preserved_values(text, full_translation)
             if missing:
                 trace["value_missing_count"] = len(missing)
@@ -1652,6 +1662,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
     budget_probe = None
+    revision = None
     if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
         try:
             from bemobi_1475_edge_probe import run_edge_probe, run_budget_probe
@@ -1660,6 +1671,12 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                 budget_probe = await run_budget_probe(repository, bucket, provider)
         except Exception:
             edge_probe = {"status": "unavailable"}
+        if edge_probe is None and budget_probe is None:
+            try:
+                from bemobi_1475_revision import publish_verified_revision
+                revision = await publish_verified_revision(repository, bucket)
+            except Exception as exc:
+                revision = {"status": "unavailable", "error_kind": recovery_error_kind(exc)}
     queue = await translation_queue_health(repository)
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
@@ -1668,6 +1685,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         "ai_probe": probe or {"status": "not_run"},
         "diagnostics": diagnostics,
         **({"numeric_recovery_campaign": recovery} if recovery is not None else {}),
+        **({"percentage_revision_1475": revision} if revision is not None else {}),
         **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
         **({"numeric_budget_probe_1475": budget_probe} if budget_probe is not None else {}),
         "queue": queue,

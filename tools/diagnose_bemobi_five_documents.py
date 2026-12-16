@@ -22,6 +22,8 @@ from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, bui
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_PDF
 from bemobi_cvm_rad import filing_identity
+from bemobi_translation_keys import matches_original
+from bemobi_percentage_words import reconcile_percentage_words
 from pypdf import PdfReader
 from bemobi_financial_rows import TABLE_REJECTIONS, financial_row_signature, plan_financial_rows
 from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
@@ -934,6 +936,26 @@ def collect_text_only_retry_evidence(query):
         print(json.dumps({"text_only_retry_1245": "unavailable"}))
 
 
+def collect_percentage_revision(query):
+    """Last bounded attempt, without document content, metadata or storage keys."""
+    try:
+        rows = query("""SELECT json_extract(metadata_json,
+                '$.steps.bemobi_translation.percentage_revision_1475.status') AS outcome
+            FROM job_runs WHERE job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+              AND started_at>=strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days')
+              AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json,
+                '$.steps.bemobi_translation.percentage_revision_1475.status')='text' ELSE 0 END
+            ORDER BY id DESC LIMIT 1""", ())["results"]
+        outcome = rows[0]["outcome"] if rows else "not_observed"
+        if outcome not in {"not_observed", "published", "row_changed", "identity_mismatch",
+                           "source_mismatch", "source_text_mismatch", "previous_pdf_mismatch",
+                           "checkpoint_mismatch", "unexpected_translation", "previous_pdf_changed"}:
+            outcome = "unavailable"
+    except Exception:
+        outcome = "unavailable"
+    print(json.dumps({"percentage_revision_1475": outcome}))
+
+
 def collect_format_progress(query):
     """Track staged work as well as failed attempts, without response text."""
     from bemobi_translation_recovery import FORMAT_1612_CASES
@@ -1118,6 +1140,8 @@ def checkpoint_attribution(row, source, body, pdf, checkpoint):
     rendered_ok=numeric_occurrences_match(translated,body)
     # For a legacy READY file, distinguish a reproducible renderer result from
     # a stale/different object or an older incorrect translation checkpoint.
+    if row["key"] == translated_object_key(identity["pdf_sha256"], percent_revision=True):
+        translated = reconcile_percentage_words(source, translated)
     regenerated=render_norwegian_pdf(row["title"],row["delivery"],translated)
     same_pdf=regenerated==pdf
     result={"checkpoint_status":"verified_identity_and_digest",
@@ -1158,7 +1182,7 @@ def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
     Report machine checks; this is not a semantic audit of every sentence.
     """
     result={"document_id":row["document_id"],"status":"not_verified",
-            "source_identity":row["key"]==translated_object_key(hashlib.sha256(original).hexdigest()),
+            "source_identity":matches_original(row["key"],hashlib.sha256(original).hexdigest()),
             "summary_present":bool(row["summary"].strip() and row["title"].strip() and row["summary_ready"])}
     try:
         reader=PdfReader(io.BytesIO(pdf),strict=True)
@@ -1184,13 +1208,17 @@ def verify_ready_pdf(row, original, pdf, *, checkpoint=None):
         body_counts=Counter(_ordered_normalized_values(body))
         result["missing_numeric_occurrences"]=sum((source_counts-body_counts).values())
         result["extra_numeric_occurrences"]=sum((body_counts-source_counts).values())
+        try:
+            result["percentage_words_consistent"] = reconcile_percentage_words(source, body) == body
+        except ValueError:
+            result["percentage_words_consistent"] = False
         result.update(checkpoint_attribution(row,source,body,pdf,checkpoint))
         # Summary is selective and may round or reformat numbers; report a
         # strict source-value subset check separately, do not assume semantics.
         result.update(summary_numeric_evidence(row["summary"], source))
         if (result["source_identity"] and result["summary_present"] and result["header_verified"]
                 and result["nonempty_body"] and result["all_values_preserved"]
-                and result["numeric_occurrences_match"]):
+                and result["numeric_occurrences_match"] and result["percentage_words_consistent"]):
             result["status"]="structural_and_numeric_verified"
     except Exception:
         result["pdf_opened"]=False
@@ -1276,6 +1304,7 @@ def collect(folder):
     collect_format_retry_evidence(query)
     collect_text_only_retry_evidence(query)
     collect_format_progress(query)
+    collect_percentage_revision(query)
     # Kun faste kategorier fra engangsdiagnosen, aldri modelltekst.
     try:
         from bemobi_1475_edge_probe import KEY, PREVIOUS_KEY, safe_result
@@ -1401,6 +1430,20 @@ def read_r2(folder):
             print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"downloaded"}}))
         except Exception:
             print(json.dumps({"ready_pdf_get":{"document_id":doc,"status":"unavailable"}}))
+    # The public pointer changed only after the new PDF passed readback.
+    # Independently verify that the previous edition remains byte-identical.
+    item = load_ready_audit(folder).get(1475)
+    if item and item["key"].endswith("/bemobi-norsk-pct-v1.pdf"):
+        from bemobi_1475_revision import PREVIOUS_PDF_SHA256
+        try:
+            previous = folder / "1475" / "previous-edition.pdf"
+            extra_download(translated_object_key(item["key"].split("/")[2]), previous)
+            with previous.open("rb") as handle:
+                digest = hashlib.sha256(bounded_read(handle, MAX_PDF)).hexdigest()
+            status = "verified" if digest == PREVIOUS_PDF_SHA256 else "digest_mismatch"
+        except Exception:
+            status = "unavailable"
+        print(json.dumps({"previous_edition_1475": status}))
     # Only GET a single deterministically derived private checkpoint for each
     # audited CVM document with a verified original, never list arbitrary keys.
     deadline=time.monotonic()+90
