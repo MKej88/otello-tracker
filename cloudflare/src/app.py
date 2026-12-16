@@ -608,7 +608,7 @@ async def get_bemobi_ir_translation(document_id: int, request: Request) -> Respo
 
 
 async def _serve_bemobi_translation(row, request: Request) -> Response:
-    from bemobi_document_translation import is_safe_translated_key
+    from bemobi_translation_keys import is_safe_translated_key
     key = str(row.get("translated_pdf_key") or "") if row else ""
     if not row or row.get("translation_status") != "READY" or not is_safe_translated_key(key):
         raise HTTPException(status_code=404, detail="Norsk oversettelse er ikke tilgjengelig")

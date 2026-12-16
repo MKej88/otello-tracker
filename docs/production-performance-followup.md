@@ -27,3 +27,18 @@ Register a **trusted self-hosted** Linux x64 GitHub Actions runner physically ho
 
 ## Real-user monitoring and privacy
 **No real-user beacon or collection is enabled in this change.** Before enabling real-user telemetry, select an appropriate service and retention policy (e.g. Cloudflare Web Analytics), assess privacy/GDPR and the information shown to users, and deploy its account-specific configuration through the site owner. Avoid collecting client identifiers, user-facing query parameters or finance payloads. Keep real-user measurements separate from synthetic measurements.
+
+## News cold reads, 16 December 2026 (#1147)
+
+In the 14 days ending 16 December at 18:30 UTC, 17 scheduled workflow 12 runs on GitHub-hosted runners had a first MISS followed by two HITs. The median first MISS was 1,965 ms and the median of the per-run HIT medians was 25 ms. The first and last seven days had MISS medians of 2,235 and 1,703 ms (9 and 8 runs). This excludes manual and PR measurements and predates this patch. Edge locations vary across runs.
+
+| Scheduled run | Edge | MISS ms | Python fetch ms | Send-to-header outside fetch ms | D1 reads | Rows |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [6 Dec](https://github.com/MKej88/otello-tracker/actions/runs/47590445636) | IAD | 1879 | 215 | 1657 | 10 | 2530 |
+| [8 Dec](https://github.com/MKej88/otello-tracker/actions/runs/48142469025) | SEA | 2485 | 2202 | 281 | 9 | 2538 |
+| [13 Dec](https://github.com/MKej88/otello-tracker/actions/runs/49174637709) | IAD | 1058 | 184 | 872 | 7 | 2565 |
+| [15 Dec](https://github.com/MKej88/otello-tracker/actions/runs/49455703455) | MSP | 1965 | 260 | 1701 | 7 | 2567 |
+| [16 Dec AM](https://github.com/MKej88/otello-tracker/actions/runs/49705520453) | MSP | 1394 | 255 | 1135 | 7 | 2569 |
+| [16 Dec PM](https://github.com/MKej88/otello-tracker/actions/runs/49865201549) | CMH | 2207 | 1374 | 831 | 7 | 2571 |
+
+The residual includes network, routing and possible startup time. D1 durations overlap and cannot be subtracted as a sum. In CMH the IR path took 1,374 ms versus 167 ms for runtime state and news pages. All six scheduled runs with phase timings ended on the IR path. Since #1067 that path synchronously imported the translation engine and pypdf solely to validate an object key, between the shared state read and the IR documents query. Five fresh local CPython 3.12 processes after importing app, news_events and bemobi_ir_translation_intake measured median import times of 78.2 ms for the engine and 0.2 ms for the extracted key module. This isolates avoidable work. The production gain depends on isolate reuse and D1 latency. Compare future scheduled MISS samples by edge, IR and page time, external residual and row counts, retaining the same TTL and thresholds.
