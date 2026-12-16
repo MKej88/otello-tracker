@@ -76,7 +76,10 @@ class ExchangerateDevTests(unittest.TestCase):
         self.assertEqual(str(quote["rate"]), "1.7113")
         self.assertTrue(quote["derived"])
         self.assertEqual(quote["observed_at"], OBSERVED)
-        self.assertGreater(quote["age_minutes"], 15)
+        # Age is exposed to one decimal place. Freshness still uses exact timestamps.
+        self.assertEqual(quote["age_minutes"], 15.0)
+        later = parse_brl_nok(response_payload(), now=NOW + timedelta(seconds=5))
+        self.assertEqual(later["age_minutes"], 15.1)
 
     def test_rejects_bad_or_stale_or_nonlive_quotes(self):
         variants = (

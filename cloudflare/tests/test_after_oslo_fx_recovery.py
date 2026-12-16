@@ -28,6 +28,12 @@ class Repository:
         self.conn.executescript("""
             CREATE TABLE sources(id INTEGER PRIMARY KEY, code TEXT);
             INSERT INTO sources VALUES (1,'NORGES_BANK'),(2,'EXCHANGERATE_DEV');
+            CREATE TABLE instruments(id INTEGER PRIMARY KEY, symbol TEXT);
+            INSERT INTO instruments VALUES (1,'BMOB3');
+            CREATE TABLE market_prices(
+                id INTEGER PRIMARY KEY, instrument_id INTEGER, source_id INTEGER,
+                price TEXT, price_type TEXT, trading_date TEXT, observed_at TEXT, metadata_json TEXT
+            );
             CREATE TABLE fx_rates(
                 id INTEGER PRIMARY KEY,
                 base_currency TEXT,

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -71,5 +73,6 @@ def test_runtime_status_still_propagates_read_errors(monkeypatch) -> None:
 
     monkeypatch.setattr(runtime_status, "_latest_job", fail)
 
+    repository = SimpleNamespace(first=AsyncMock(return_value=None), all=AsyncMock(return_value=[]))
     with pytest.raises(RuntimeError, match="simulert databasefeil"):
-        asyncio.run(runtime_status.runtime_status_summary(object()))
+        asyncio.run(runtime_status.runtime_status_summary(repository))
