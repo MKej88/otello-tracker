@@ -16,6 +16,7 @@ type Program = {
   external_program_id?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  completion_date?: string | null;
   max_shares?: number | null;
   cumulative_shares?: number | null;
   remaining_shares?: number | null;
@@ -276,6 +277,10 @@ export default function BuybackPage() {
   const maximum = finiteNumber(program?.max_shares);
   const completed = matchingProgram && maximum != null && maximum > 0 && remaining === 0 && finiteNumber(program?.cumulative_shares) === maximum;
   const confirmedCompletion = programHistory?.buyback_programs?.find(p=>p.start_date===program?.start_date&&p.state==="CONFIRMED_COMPLETE");
+  const completionDate = program?.completion_date ?? confirmedCompletion?.completion_date ?? latest?.trade_date;
+  const periodLabel = latest?.period_start && latest.trade_date && latest.period_start < latest.trade_date
+    ? `${dateLabel(latest.period_start)}–${dateLabel(latest.trade_date)}`
+    : dateLabel(latest?.trade_date);
   const currentNav = navBasisMatches ? finiteNumber(economic?.nav_per_share) : null;
   const assumedPrice = currentCap!=null&&currentCap>0&&lastPrice!=null&&lastPrice>0 ? Math.min(currentCap,lastPrice) : currentCap;
   const scenarioPrice = scenarioInput===null?assumedPrice:finiteNumber(scenarioInput);
@@ -312,8 +317,8 @@ export default function BuybackPage() {
     : 50;
   const programCashSpent = finiteNumber(program?.cash_spent_nok)
     ?? finiteNumber(latest?.cumulative_program_amount_nok);
-  const programVwap = finiteNumber(program?.vwap_nok)
-    ?? finiteNumber(program?.average_purchase_price_nok);
+  const programVwap = (completed ? finiteNumber(program?.average_purchase_price_nok) : null)
+    ?? finiteNumber(program?.vwap_nok) ?? finiteNumber(program?.average_purchase_price_nok);
   const navEffect = data?.nav_effect?.per_share_nok;
   const navEffectPct = data?.nav_effect?.pct;
   const grossShareEffect = program?.share_count_nav_effect_per_share_nok;
@@ -351,7 +356,7 @@ export default function BuybackPage() {
     <div className="buybackPage">
       <section className="buybackHero card cardPrimary investorBuybackHero simplifiedBuybackHero">
         <div className="buybackHeroCopy">
-          <div className="cardHeader"><span className="label">Verdiskaping fra tilbakekjøp</span><span className="pill">{completed?`Fullført · ${dateLabel(confirmedCompletion?.completion_date??latest?.trade_date)}`:`Programstatus · ${dateLabel(latest?.trade_date)}`}</span></div>
+          <div className="cardHeader"><span className="label">Verdiskaping fra tilbakekjøp</span><span className="pill">{completed?`Fullført · ${dateLabel(completionDate)}`:`Programstatus · ${dateLabel(latest?.trade_date)}`}</span></div>
           <div className="buybackHeroValues">
             <div><span className="label">Netto NAV-effekt hittil</span><h2 className={`numeric ${effectTone(navEffect)}`}>{navEffect == null ? "–" : `${signedKr(navEffect, 2)} NAV per aksje`}</h2><strong className={`buybackHeroSubEffect ${effectTone(navEffectPct)} numeric`}>{signedPercentage(navEffectPct, 2)} siden programstart</strong></div>
             {!completed&&<div><span className="label">Potensiell ytterligere NAV-effekt</span><h2 className={`numeric ${effectTone(baseScenario?.effect)}`}>{signedKr(baseScenario?.effect,3)} per aksje</h2><small className="buybackMuted">Forutsatt fullføring til {value(assumedPrice,2)} kr per aksje; ikke realisert.</small></div>}
@@ -361,10 +366,10 @@ export default function BuybackPage() {
           <div className="buybackProgressLabels"><strong className="numeric">{progress==null?"Fremdrift ukjent":`${value(progress,1)} % gjennomført`}</strong><span className="numeric">{count(program?.cumulative_shares)} kjøpt · {count(program?.remaining_shares)} gjenstår</span></div>
           <div className="buybackHeroFacts">
             <div><span>Aksjer kjøpt tilbake</span><strong>{count(program?.cumulative_shares)} / {count(maximum)}</strong></div>
-            <div><span>Kapital brukt</span><strong>{programCashSpent==null?"–":`${value(Math.abs(programCashSpent)/1e6,1)} mill. kr`}</strong></div>
+            <div><span>Kapital brukt</span><strong>{programCashSpent==null?"–":completed ? `${value(Math.abs(programCashSpent),0)} kr` : `${value(Math.abs(programCashSpent)/1e6,1)} mill. kr`}</strong></div>
             {!completed&&<div><span>Estimert kapitalbehov</span><strong>{estimatedCash==null?"–":`${value(estimatedCash/1e6,1)} mill. kr`}</strong></div>}
             <div><span>Gjennomsnittlig kjøpskurs</span><strong>{programVwap==null?"–":`${value(programVwap,2)} kr`}</strong></div>
-            {completed?<div><span>Program fullført</span><strong>{dateLabel(confirmedCompletion?.completion_date??latest?.trade_date)}</strong></div>:<div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":baseTempo?.date?"Betinget av normaltempo":remaining===0?"Programmet er fullført":projectionBlock??baseTempo?.reason??"Venter på prognose"}</small></div>}
+            {completed?<div><span>Program fullført</span><strong>{dateLabel(completionDate)}</strong></div>:<div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":baseTempo?.date?"Betinget av normaltempo":remaining===0?"Programmet er fullført":projectionBlock??baseTempo?.reason??"Venter på prognose"}</small></div>}
             <div><span>{completed?"Historisk pristak":"Mandatperiode"}</span><strong>{completed?`${value(currentCap,2)} kr`:`${dateLabel(program?.start_date)} – ${dateLabel(program?.end_date)}`}</strong><small>{completed?"Siste pristak i avsluttet program":"Planlagt sluttdato, ikke fullføringsdato"}</small></div>
           </div>
         </div>
@@ -423,6 +428,7 @@ export default function BuybackPage() {
             <div><span>Kapital brukt i programmet, effekt per aksje</span><strong className="numeric">{signedKr(cashEffectPerShare, 2)}</strong></div>
             <div className="buybackEffectTotal"><span>Netto verdi skapt</span><strong className={`numeric ${effectTone(navEffect)}`}>{signedKr(navEffect, 2)} per aksje</strong></div>
             <div><span>Netto NAV-effekt</span><strong className={`numeric ${effectTone(navEffectPct)}`}>{signedPercentage(navEffectPct, 2)}</strong></div>
+            {completed && <div><span>Egne aksjer etter siste kjøp</span><strong>{count(latest?.treasury_shares_after)}</strong></div>}
             <div><span>Utestående aksjer</span><strong>{count(shares?.outstanding_shares)}</strong></div>
           </div>
           <p className="accuracyNote">Historisk beregnet nettoeffekt fra eksisterende NAV-modell; ikke det samme som realisert kontantgevinst eller fremtidig kursavkastning.</p>
@@ -438,14 +444,14 @@ export default function BuybackPage() {
       <section className="buybackTwoCol">
         <article className="card cardStandard buybackDetail">
           <div className="cardHeader">
-            <div><span className="label">Siste rapporterte uke</span><h3>Faktisk gjennomføring</h3></div>
-            <span className="pill numeric">{dateLabel(latest?.trade_date)}</span>
+            <div><span className="label">{completed ? "Siste kjøpsperiode" : "Siste rapporterte uke"}</span><h3>Faktisk gjennomføring</h3></div>
+            <span className="pill numeric">{periodLabel}</span>
           </div>
           <div className="buybackRows">
             <div><span>Kjøpte aksjer</span><strong className="numeric">{count(latest?.shares)}</strong></div>
             <div><span>Gjennomsnittlig kjøpskurs</span><strong className="numeric">{value(latest?.avg_price_nok, 2)} kr</strong></div>
-            <div><span>Investert beløp</span><strong className="numeric">{value(latest?.amount_nok == null ? null : Number(latest.amount_nok) / 1_000_000, 2)} mill. kr</strong></div>
-            <div><span>Markedsvolum i uken</span><strong className="numeric">{count(latest?.market_volume_shares)}</strong></div>
+            <div><span>Investert beløp</span><strong className="numeric">{finiteNumber(latest?.amount_nok) == null ? "–" : completed ? `${value(latest?.amount_nok, 0)} kr` : `${value(Number(latest?.amount_nok) / 1_000_000, 2)} mill. kr`}</strong></div>
+            <div><span>Markedsvolum i perioden</span><strong className="numeric">{count(latest?.market_volume_shares)}</strong></div>
             <div><span>Otellos volumandel</span><strong className="numeric">{value(latest?.volume_share_pct, 2)} %</strong></div>
             <div><span>Safe Harbour-kapasitet</span><strong className="numeric">{count(latest?.safe_harbour_capacity_shares)}</strong></div>
             <div><span>Utnyttet av estimert kapasitet</span><strong className="numeric">{value(latest?.safe_harbour_utilization_pct, 1)} %</strong></div>

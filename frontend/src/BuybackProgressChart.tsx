@@ -19,8 +19,8 @@ export function BuybackProgressChart({points,maximum,tempos,deadline}:{
   const labels=Array.from({length:5},(_,i)=>new Date(first+(last-first)*i/4).toISOString().slice(0,10));
   return <div className="buybackProgressChart">
     <svg viewBox="0 0 720 270" role="img" aria-labelledby={titleId+" "+descId}>
-      <title id={titleId}>Akkumulert tilbakekjøp og betinget kjøpstempo</title>
-      <desc id={descId}>{num(points.at(-1)!.shares)} av {num(maximum)} aksjer rapportert per {day(points.at(-1)!.date)}. Prognoselinjer er scenarioer, ikke bekreftede kjøp.</desc>
+      <title id={titleId}>Akkumulert tilbakekjøp{projections.length > 0 && " og betinget kjøpstempo"}</title>
+      <desc id={descId}>{num(points.at(-1)!.shares)} av {num(maximum)} aksjer rapportert per {day(points.at(-1)!.date)}.{projections.length > 0 && " Prognoselinjer er scenarioer, ikke bekreftede kjøp."}</desc>
       {[0,.25,.5,.75,1].map(p=><g key={p}><line className="buybackGraphGrid" x1="57" x2="690" y1={y(p*maximum)} y2={y(p*maximum)}/><text x="50" y={y(p*maximum)+4} textAnchor="end">{num(p*maximum/1e6,2)}m</text></g>)}
       <line className="buybackGraphLimit" x1="57" x2="690" y1={y(maximum)} y2={y(maximum)}/>
       {boundary!==null&&boundary>=first&&boundary<=last&&<line className="buybackGraphDeadline" x1={x(deadline!)} x2={x(deadline!)} y1="32" y2="228"/>}

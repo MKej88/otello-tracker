@@ -13,9 +13,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
 CLOUDFLARE_SRC = ROOT / "cloudflare" / "src"
-for path in (str(BACKEND), str(CLOUDFLARE_SRC)):
-    if path not in sys.path:
-        sys.path.insert(0, path)
+# Keep the backend app package ahead of the Worker module named app.py
+# even when running this test file on its own.
+if str(CLOUDFLARE_SRC) not in sys.path:
+    sys.path.append(str(CLOUDFLARE_SRC))
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
 from app.newsweb.weekly_parser import parse_newsweb_weekly_status as parse_reference_status  # noqa: E402
 from newsweb_buybacks import (  # noqa: E402
@@ -692,3 +695,41 @@ def test_otello_report_queue_excludes_bemobi_cvm_and_misclassified_news() -> Non
     finally:
         repository.connection.close()
 
+
+
+def test_december_completion_replay_debits_only_the_last_period() -> None:
+    body = """
+    Reference is made to the stock exchange notice from 8 June 2026 announcing the initiation
+    of the share buyback program. From 7 December 2026 through 14 December 2026,
+    Otello has bought 156,934 shares at an average price of NOK 18.45 and a total value of NOK 2,895,292.
+    Since the initiation of this share buyback program a total of 2,192,046 shares at an average
+    price of NOK 17.80 and a total value of NOK 39,010,195 have been acquired.
+    The maximum number of shares that can be purchased under this buyback program is 2,192,046.
+    The maximum number of shares that can be purchased under this buyback program has now been reached.
+    At present date, Otello owns 7,379,050 treasury shares.
+    """
+    repo = SqliteD1Repository()
+    db = repo.connection
+    try:
+        document = db.execute("""INSERT INTO source_documents(
+            source_id, external_id, document_type, title, url, metadata_json
+            ) VALUES (?, 'seed', 'REGULATORY_NEWS', 'Share count', 'https://example.test/seed', '{}')""",
+            (asyncio.run(repo.source_id("NEWSWEB")),)).lastrowid
+        db.execute("""INSERT INTO otello_share_counts(effective_from,total_shares,
+            treasury_shares,outstanding_shares,source_document_id,notes)
+            VALUES ('2026-12-04',73790829,7222116,66568713,?,'Previous period')""", (document,))
+        db.commit()
+        parsed = parse_newsweb_weekly_status(body)
+        message = _message(688954, "Otello Corporation share buyback program status",
+                           body=body, published="2026-12-14T20:02:35.543Z")
+        for _ in range(2):
+            asyncio.run(ingest_weekly_buyback(repo, message, parsed))
+        assert [tuple(r) for r in db.execute("""SELECT period_start, trade_date, shares,
+            cumulative_program_shares, cumulative_program_amount_nok FROM buybacks""")] == [
+                ("2026-12-07", "2026-12-14", 156934, 2192046, "39010195")]
+        assert [r[0] for r in db.execute("SELECT amount_nok FROM cash_movements")] == ["-2895292"]
+        assert [tuple(r) for r in db.execute("""SELECT total_shares, treasury_shares,
+            outstanding_shares FROM otello_share_counts WHERE effective_from='2026-12-14'""")] == [
+                (73790829, 7379050, 66411779)]
+    finally:
+        db.close()

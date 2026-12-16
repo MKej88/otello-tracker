@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, cash_bridge_evidence, evaluate_public_jcp
+from diagnose_bemobi_jcp_settlement import evaluate, PRE, PAID, EX, report_q4, q4_progress, cash_bridge_evidence, evaluate_public_jcp
 
 
 class SettlementTest(unittest.TestCase):
@@ -64,6 +64,8 @@ class SettlementTest(unittest.TestCase):
 class Q4AnnouncementTest(unittest.TestCase):
     def fixture(self):
         return dict(id=21, source_document_id=99, external_action_id="q4",
+                    source_code="BEMOBI_IR", currency="BRL", digest_length=64,
+                    announcement_date="2026-12-11", gross_total_amount="24000000", net_total_amount="19800000",
                     record_date="2026-12-16", ex_date="2026-12-17",
                     payment_date="2026-12-30", gross_per_share="0.28767439",
                     net_amount_per_share="0.23733137", withholding_rate="0.175",
@@ -90,11 +92,32 @@ class Q4AnnouncementTest(unittest.TestCase):
     def test_announcement_before_ex_date(self):
         self.assertTrue(self.check([self.fixture()])["verified"])
 
+    def test_q4_requires_the_actual_nav_dates_and_ingestion_evidence(self):
+        action = self.fixture()
+        announcement = self.check([action])
+        ex, paid = action["ex_date"], action["payment_date"]
+        for day, stage, days in (("2026-12-15", "announced", []), (ex, "receivable", [ex]),
+                                 (paid, "settlement_due", [ex, paid])):
+            audit = dict(status="ok", failure_count=0, target_date=day, nav_date=day,
+                         checked_days=days or [day], actions=[dict(action, type="JCP", stage=stage)])
+            job = dict(status="SUCCESS", ingestion_status="ok", review_required=0,
+                       notices_checked=1, target_date=day, lifecycle=audit)
+            result = q4_progress(job, announcement)
+            self.assertTrue(result["verified"])
+            self.assertEqual(result["all_dates_verified"], day == paid)
+            self.assertFalse(q4_progress(dict(job, review_required=1), announcement)["verified"])
+            for key, value in (("actions", []), ("failure_count", 1), ("actions", audit["actions"] * 2)):
+                bad = dict(job, lifecycle=dict(audit, **{key: value}))
+                self.assertFalse(q4_progress(bad, announcement)["verified"])
+            if days:
+                audit["checked_days"] = days[:-1]
+                self.assertFalse(q4_progress(job, announcement)["verified"])
+
     def test_missing_duplicate_or_incorrect_terms(self):
         self.assertFalse(self.check([])["verified"])
         self.assertFalse(self.check([self.fixture(), self.fixture()])["verified"])
         for field, value in (("net_amount_per_share", "0.20"),
-                             ("source_document_id", None),
+                             ("source_document_id", None), ("digest_length", 0), ("gross_total_amount", "16000000"),
                              ("payment_date", "2026-12-29")):
             action = self.fixture()
             action[field] = value

@@ -1,4 +1,4 @@
-"""Issue #928: bounded read-only Q3 2026 JCP settlement audit, not bank confirmation."""
+"""Issues #928 and #1233: read-only Q3 and Q4 2026 JCP audit, not bank confirmation."""
 from __future__ import annotations
 
 import json
@@ -237,16 +237,20 @@ def report_q4(query):
         return query(sql, params)["results"]
 
     actions = rows("""SELECT ca.id, ca.external_action_id, ca.source_document_id,
-        ca.record_date, ca.ex_date, ca.payment_date,
+        ca.announcement_date, ca.record_date, ca.ex_date, ca.payment_date,
+        ca.gross_total_amount, ca.net_total_amount, ca.currency, s.code AS source_code,
+        length(d.content_sha256) AS digest_length,
         COALESCE(ca.gross_amount_per_share,ca.amount_per_share) AS gross_per_share,
         ca.net_amount_per_share, ca.withholding_rate, ca.tax_treatment
         FROM corporate_actions ca JOIN instruments i ON i.id=ca.issuer_instrument_id
+        LEFT JOIN source_documents d ON d.id=ca.source_document_id
+        LEFT JOIN sources s ON s.id=d.source_id
         WHERE i.symbol='BMOB3' AND ca.action_type='JCP'
-        AND (ca.record_date>=? OR ca.ex_date>=? OR ca.payment_date>=?)
-        ORDER BY ca.id LIMIT 20""", ("2026-12-01",)*3)
+        AND (ca.record_date=? OR ca.ex_date=? OR ca.payment_date=?)
+        ORDER BY ca.id LIMIT 20""", ("2026-12-16", "2026-12-17", "2026-12-30"))
     matching = [a for a in actions if a["record_date"] == "2026-12-16"
         or a["ex_date"] == "2026-12-17" or a["payment_date"] == "2026-12-30"]
-    checks = {"unique_action": len(matching) == 1}
+    checks = {"unique_action": len(actions) == len(matching) == 1}
     result = {"checks": checks, "actions": actions, "verified": False}
     if not checks["unique_action"]:
         return result
@@ -254,6 +258,11 @@ def report_q4(query):
     try:
         checks["terms"] = (
             action["source_document_id"] is not None
+            and action["source_code"] in {"CVM", "BEMOBI_IR"}
+            and action["digest_length"] == 64 and action["currency"] == "BRL"
+            and action["announcement_date"] == "2026-12-11"
+            and num(action["gross_total_amount"]) == 24_000_000
+            and num(action["net_total_amount"]) == 19_800_000
             and action["record_date"] == "2026-12-16"
             and action["ex_date"] == "2026-12-17"
             and action["payment_date"] == "2026-12-30"
@@ -266,31 +275,39 @@ def report_q4(query):
     pre = rows("""SELECT estimate_date, receivable_components_json
         FROM other_net_assets_daily_estimates
         WHERE estimate_date>=? AND estimate_date<?
-        ORDER BY estimate_date DESC LIMIT 1""", ("2026-12-11","2026-12-17"))
-    checks["no_pre_ex_receivable"] = bool(pre) and not any(
-        c.get("corporate_action_id") == action["id"]
-        for c in json.loads(pre[0]["receivable_components_json"] or "[]"))
+        ORDER BY estimate_date DESC LIMIT 6""", ("2026-12-11","2026-12-17"))
+    components = [json.loads(row["receivable_components_json"] or "null") for row in pre]
+    checks["no_pre_ex_receivable"] = bool(pre) and all(
+        isinstance(items, list) and all(isinstance(c, dict) and c.get("corporate_action_id") is not None
+            and str(c["corporate_action_id"]) != str(action["id"]) for c in items)
+        for items in components)
     result["pre_ex_date_checked"] = pre[0]["estimate_date"] if pre else None
     early_cash = rows("""SELECT id,movement_date,movement_type FROM cash_movements
-        WHERE (corporate_action_id=? OR external_movement_id=?)
+        WHERE (corporate_action_id=? OR external_movement_id=?
+            OR (source_document_id=? AND movement_type IN ('BEMOBI_JCP','TAX')))
         AND movement_date<? ORDER BY id LIMIT 20""",
-        (action["id"], "bemobi-withholding:" + action["external_action_id"], "2026-12-30"))
+        (action["id"], "bemobi-withholding:" + action["external_action_id"], action["source_document_id"], "2026-12-30"))
     checks["no_early_cash"] = not early_cash
     result["early_cash"] = early_cash
     result["verified"] = all(checks.values())
     return result
 
 
-def report_lifecycle(query):
+def report_lifecycle(query, *, q4_window=False):
     """Read the persisted general lifecycle control, including failure reasons."""
     rows = query("""SELECT id,status,finished_at,
         json_extract(metadata_json,'$.target_date') AS target_date,
+        json_extract(metadata_json,'$.sources.bemobi_web.distribution_ingestion.status') AS ingestion_status,
+        json_extract(metadata_json,'$.sources.bemobi_web.distribution_ingestion.review_required') AS review_required,
+        json_extract(metadata_json,'$.sources.bemobi_web.distribution_ingestion.notices_checked') AS notices_checked,
         json_extract(metadata_json,'$.nav.distribution_reconciliation') AS lifecycle,
         json_extract(metadata_json,'$.critical_errors') AS critical_errors,
         json_extract(metadata_json,'$.nav.cash_history_repair') AS cash_repair,
         json_extract(metadata_json,'$.nav.receivable_history_repair') AS receivable_repair
         FROM job_runs WHERE job_name='cloudflare_full_refresh'
-        AND json_valid(metadata_json) ORDER BY id DESC LIMIT 1""", ())["results"]
+        AND json_valid(metadata_json)
+        AND (?=0 OR json_extract(metadata_json,'$.target_date')<=?)
+        ORDER BY id DESC LIMIT 1""", (int(q4_window), "2027-01-21"))["results"]
     if len(rows) != 1:
         raise ValueError("Missing full refresh")
     row = rows[0]
@@ -298,6 +315,34 @@ def report_lifecycle(query):
         if isinstance(row.get(key), str):
             row[key] = json.loads(row[key])
     return row
+
+
+def q4_progress(job, announcement):
+    """Tie the persisted full NAV audit to this announcement and actual checked dates."""
+    lifecycle = job.get("lifecycle") or {}
+    days = lifecycle.get("checked_days") or []
+    target = lifecycle.get("target_date") or ""
+    result = {"through": lifecycle.get("nav_date"), "ex_date": "pending", "payment": "pending"}
+    if not announcement["verified"]:
+        return dict(result, verified=False)
+    action = announcement["actions"][0]
+    ex, paid = action["ex_date"], action["payment_date"]
+    matches = [row for row in lifecycle.get("actions", [])
+               if row.get("id") == action["id"] and row.get("source_document_id") == action["source_document_id"]
+               and row.get("type") == "JCP" and row.get("ex_date") == ex and row.get("payment_date") == paid]
+    stage = "announced" if target < ex else "receivable" if target < paid else "settlement_due"
+    ok = (job.get("status") == "SUCCESS" and job.get("ingestion_status") == "ok"
+          and job.get("review_required") == 0 and (job.get("notices_checked") or 0) > 0
+          and lifecycle.get("status") == "ok" and lifecycle.get("failure_count") == 0
+          and target == job.get("target_date") and target >= action["announcement_date"]
+          and lifecycle.get("nav_date") in days
+          and len(matches) == 1 and matches[0].get("stage") == stage)
+    for label, day in (("ex_date", ex), ("payment", paid)):
+        if target >= day:
+            result[label] = "verified" if ok and day in days else "unverified"
+    result["verified"] = ok and "unverified" not in result.values()
+    result["all_dates_verified"] = result["verified"] and result["payment"] == "verified"
+    return result
 
 
 def evaluate_public_jcp(payload):
@@ -373,9 +418,15 @@ if __name__ == "__main__":
     from reactivate_bemobi_translation_documents import d1_client
     try:
         query = d1_client("CLOUDFLARE_READ_TOKEN")
-        print("BEMOBI_LIFECYCLE", json.dumps(report_lifecycle(query), ensure_ascii=False, sort_keys=True))
+        job = report_lifecycle(query)
+        print("BEMOBI_LIFECYCLE", json.dumps(job, ensure_ascii=False, sort_keys=True))
         q4 = report_q4(query)
         print("JCP_4T26", json.dumps(q4, ensure_ascii=False, sort_keys=True))
+        # The rolling audit only retains 35 days. Keep the ex-date in scope
+        # even when the operator reruns this control months after settlement.
+        evidence = report_lifecycle(query, q4_window=True) if (job.get("target_date") or "") > "2027-01-21" else job
+        progress = q4_progress(evidence, q4)
+        print("JCP_4T26_PROGRESS", json.dumps(progress, sort_keys=True))
         result = report(query)
     except Exception:
         raise SystemExit("Oppgjørsgrunnlag ikke tilgjengelig eller entydig; ikke verifisert.") from None
@@ -383,7 +434,7 @@ if __name__ == "__main__":
     print("JCP_PUBLIC_API", json.dumps(public, ensure_ascii=False, sort_keys=True))
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     print("Modellert oppgjør; faktisk bankbetaling og Otello-spesifikk skatt er ikke bekreftet.")
-    if not q4["verified"]:
+    if not q4["verified"] or not progress["verified"]:
         raise SystemExit("JCP 4T26 ikke verifisert; behold #1233 åpen.")
     if not result["verified"]:
         raise SystemExit("Oppgjørsavstemming ikke bestått; behold #928 åpen.")

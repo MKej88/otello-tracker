@@ -409,3 +409,31 @@ def test_other_notices_must_not_substitute_pinned_q3_cvm_document(monkeypatch):
     ))
     assert result["rows_written"] == 0
     assert result["review_required"] == 1
+
+
+def test_q4_english_notice_split_net_amount_and_replay(monkeypatch):
+    # Line break in the actual MZiQ PDF, 11 December 2026.
+    url = f"https://filemanager-cdn.mziq.com/published/{COMPANY_ID}/dfa9a0f1-7853-44d6-8b74-a358ae6a3cb0"
+    text = (ENGLISH_Q3_NOTICE.replace("3Q26", "4Q26")
+            .replace("16,000,000.00", "24,000,000.00").replace("0.19178292", "0.28767439")
+            .replace("13,200,000.00", "19,800,000.00").replace("0.15822 091", "0.23\n 733137")
+            .replace("November 17", "December 16").replace("November 18", "December 17")
+            .replace("November 30", "December 30"))
+    repo = MemoryRepository([notice("official-q4", url, "2026-12-11",
+                                    title="Notice to Shareholders - Interest on Equity")])
+
+    async def official_pdf(requested, *, fetcher=None):
+        assert requested == url
+        return b"%PDF-1.4 test", url, False
+
+    monkeypatch.setattr(ingestion, "_fetch_result_payload", official_pdf)
+    monkeypatch.setattr(ingestion, "_pdf_text", lambda raw: text)
+    for created in (1, 0):
+        result = asyncio.run(ingestion.refresh_official_distributions(repo, target_date="2026-12-16"))
+        assert result["status"] == "ok" and result["review_required"] == 0
+        assert result["rows_written"] == created and result["unchanged"] == 1 - created
+    assert len(repo.actions) == len(repo.documents) == 1
+    assert repo.actions[0]["ex_date"] == "2026-12-17"
+    assert repo.actions[0]["payment_date"] == "2026-12-30"
+    assert repo.actions[0]["amount_per_share"] == "0.28767439"
+    assert repo.actions[0]["withholding_rate"] == "0.175"
