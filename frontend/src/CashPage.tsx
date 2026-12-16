@@ -727,10 +727,14 @@ export default function CashPage() {
             <div>
               <span className="numeric">{q4Action ? "4Q26" : "4Q26E"}</span>
               <strong className="numeric">R$ {formatNumber(jcp4QGrossMbrl, 1)}m</strong>
-              <small>{q4Action ? <>annonsert · <a href={q4Action.source_url ?? undefined} target="_blank" rel="noreferrer">kilde</a></> : "tracker-estimat · lavere sikkerhet"}</small>
+              <small>{q4Action ? <>vedtatt {formatDate(q4Action.announcement_date)} · <a href={q4Action.source_url ?? undefined} target="_blank" rel="noreferrer">kilde</a></> : "tracker-estimat · lavere sikkerhet"}</small>
             </div>
           </div>
 
+          {q4Action && <p className="cashNote">
+            Ex-dato {formatDate(q4Action.ex_date)} · Betalingsdato {formatDate(q4Action.payment_date)}
+            {q4Action.withholding_rate_pct != null && ` · Publisert standardskatt ${formatNumber(q4Action.withholding_rate_pct, 1)} %`}
+          </p>}
           <div className="cashInterestStrip">
             <div>
               <span className="numeric">Renter på egenkapital · 3Q + 4Q {q4Action ? "annonsert" : "estimert"}</span>
@@ -767,7 +771,7 @@ export default function CashPage() {
             1Q26 og 2Q26 er annonserte renter på egenkapital. {jcp3QGrossMbrl == null
               ? "Q3 er offentliggjort, men ikke verifisert i trackerens selskapsmeldingsdata. Verdien utelates fra summer til innhentingen er bekreftet."
               : "Q3 er hentet fra verifisert selskapsmelding; beløpet inngår som annonsert, ikke som TJLP-estimat."}
-            {" "}{q4Action ? "Q4 er hentet fra registrert selskapsmelding og erstatter prognosen. Netto til Otello er modellert med Otello-spesifikk brasiliansk kildeskatt, ikke bekreftet bankoppgjør." : "Q4 er fortsatt et usikkert scenario, ikke en kildeverifisert annonsert utdeling."} Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
+            {" "}{q4Action ? "Q4 erstatter prognosen. Netto til Otello er et anslag etter skatteavtalen. Faktisk skatt og bankoppgjør er ikke bekreftet." : "Q4 er fortsatt et usikkert scenario, ikke en kildeverifisert annonsert utdeling."} Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
           </p>
         </article>
 

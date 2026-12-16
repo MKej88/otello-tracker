@@ -445,3 +445,48 @@ def test_q3_2026_jcp_payment_reconciles_receivable_to_net_cash(
     with get_connection(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM cash_movements").fetchone()[0] == 2
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("d1_schema", [False, True])
+def test_q4_jcp_ex_and_payment_do_not_double_count(tmp_path: Path, d1_schema: bool) -> None:
+    """Published standard entitlement, simulated FX, no assertion of bank receipt."""
+    database = _fixture(tmp_path, include_fx=False, d1_schema=d1_schema)
+    repo = SQLiteAsyncWriteRepository(database)
+    with get_connection(database) as db:
+        db.execute("UPDATE bemobi_holdings SET shares=32719588")
+        db.execute("""UPDATE corporate_actions SET announcement_date='2026-12-11',
+            record_date='2026-12-16', ex_date='2026-12-17', payment_date='2026-12-30',
+            amount_per_share='0.28767439', gross_amount_per_share='0.28767439',
+            net_amount_per_share='0.23733137', total_amount='24000000',
+            gross_total_amount='24000000', net_total_amount='19800000',
+            external_action_id='bemobi-ir-distribution:q4-test'
+            WHERE external_action_id='test-bemobi-2026-08-28-jcp'""")
+        for day in ("2026-12-17", "2026-12-29", "2026-12-30"):
+            db.execute("""INSERT INTO fx_rates(base_currency,quote_currency,observed_at,rate,source_id)
+                VALUES ('BRL','NOK',?,'1.8',?)""", (day + "T16:00:00Z", _source_id(db, "NORGES_BANK")))
+        db.commit()
+
+    actions = asyncio.run(_receivable_actions(repo))
+    assert len(actions) == 1
+    net = Decimal("7765384.64587556")
+    gross = Decimal("9412587.51895132")
+    for day in ("2026-12-16", "2026-12-17", "2026-12-29", "2026-12-30", "2026-12-31"):
+        receivable, quality, components = asyncio.run(_receivable_for_day(repo, day, actions))
+        active = "2026-12-17" <= day < "2026-12-30"
+        assert quality == ("ESTIMATED_NET" if active else "NONE")
+        assert len(components) == int(active)
+        for _ in range(2):
+            result = asyncio.run(sync_confirmed_bemobi_distribution_cash(repo, target_date=day))
+            assert result["status"] == "ok"
+            rows = asyncio.run(repo.all("SELECT * FROM cash_movements"))
+            if day < "2026-12-30":
+                assert rows == []
+            else:
+                assert len(rows) == 2
+                assert {r["movement_type"]: Decimal(r["amount_original"]) for r in rows} == {
+                    "BEMOBI_JCP": gross, "TAX": net - gross,
+                }
+                assert all(r["movement_date"] == "2026-12-30" and r["confidence"] == "ESTIMATED" for r in rows)
+            cash = sum(Decimal(r["amount_nok"]) for r in rows)
+            expected = net * Decimal("1.8") if day >= "2026-12-17" else Decimal(0)
+            assert abs(cash + receivable - expected) < Decimal("0.000001")

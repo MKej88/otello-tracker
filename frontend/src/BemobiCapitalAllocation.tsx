@@ -11,6 +11,15 @@ export default function BemobiCapitalAllocation({data,netCash,netCashPeriod}:{da
   return <section className="card cardStandard bemobiCleanHistory">
     <div className="cardHeader"><div><span className="label">KAPITALALLOKERING</span><h2>Utdelinger og kapitalretur</h2></div><span className="pill">{dateLabel(data?.as_of_date)}</span></div>
     {!data?.ready ? <p className="bemobiCleanNote">Venter på dokumentert utdelingshistorikk.</p> : <>
+      {data.events?.filter(event => event.status === "SCHEDULED").map(event => (
+        <p className="bemobiCleanNote" key={event.id}>
+          <strong>Vedtatt · {labels[event.type] ?? event.type}</strong>
+          {event.gross_mbrl != null && ` · ${fmt(event.gross_mbrl)} mill. BRL brutto`}
+          {event.ex_date && ` · Ex-dato ${dateLabel(event.ex_date)}`}
+          {` · Betalingsdato ${dateLabel(event.payment_date)} · `}
+          <a href={event.source_url} target="_blank" rel="noreferrer">Kilde</a>
+        </p>
+      ))}
       <div className="bemobiCapitalGrid">
         <div className="bemobiTrendPanel"><h3>Dokumenterte utdelinger <small>mill. BRL, brutto</small></h3>
           <table className="bemobiCapitalTable">
@@ -52,7 +61,7 @@ export default function BemobiCapitalAllocation({data,netCash,netCashPeriod}:{da
       </div>
       <details className="bemobiHistoryDetails"><summary>Vis utdelinger og kilder ({data.events?.length??0})</summary>
         <div className="bemobiCapitalEvents"><table className="bemobiCapitalTable"><thead><tr><th scope="col">Type</th><th scope="col">Betalingsdato</th><th scope="col">Status</th><th scope="col">Mill. BRL</th><th scope="col">BRL/aksje</th><th scope="col">Kilde</th></tr></thead>
-        <tbody>{(data.events??[]).map(event=><tr key={event.id}><td>{labels[event.type]??event.type}</td><td>{dateLabel(event.payment_date)}</td><td>{event.status==="SCHEDULED"?"Planlagt":"Betalingsdato passert"}</td><td>{fmt(event.gross_mbrl)}</td><td>{fmt(event.gross_per_share_brl,3)}</td><td><a href={event.source_url} target="_blank" rel="noreferrer">{event.source_code} →</a></td></tr>)}</tbody></table></div>
+        <tbody>{(data.events??[]).map(event=><tr key={event.id}><td>{labels[event.type]??event.type}</td><td>{dateLabel(event.payment_date)}</td><td>{event.status==="SCHEDULED"?"Vedtatt":event.status==="PAYMENT_DATE_PASSED"?"Betalingsdato passert":"Uavklart"}</td><td>{fmt(event.gross_mbrl)}</td><td>{fmt(event.gross_per_share_brl,3)}</td><td><a href={event.source_url} target="_blank" rel="noreferrer">{event.source_code} →</a></td></tr>)}</tbody></table></div>
       </details>
       <p className="bemobiCleanNote">Kun Bemobi-nivå, ikke Otellos andel. Brutto før kildeskatt. Utdelinger med fremtidig betalingsdato inngår ikke i summene. Kilde: registrerte CVM- og Bemobi IR-meldinger. Betalingsdato passert betyr ikke uavhengig bekreftet oppgjør.</p>
     </>}
