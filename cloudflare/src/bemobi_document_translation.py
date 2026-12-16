@@ -903,6 +903,11 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     new = reused = 0
     started = monotonic()
     initial_calls = trace.get("ai_provider_calls", 0)
+    # For the two interrupted campaign documents, checkpoint after each new part.
+    # The previous failure does not establish why the worker stopped; this is
+    # a bounded mitigation, not a relaxation of source or numeric validation.
+    max_new = (1 if trace.get("recovery_source_marker") == "translation_format_retry_1612"
+               and trace.get("document_id") in (253, 296) else MAX_NEW_CHUNKS_PER_CLAIM)
     for chunk_id, chunk in chunks:
         part_identity = {
             **identity, "part": chunk_id,
@@ -915,7 +920,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
         else:
             # Yield only at a durable boundary. A difficult chunk may exceed
             # the soft threshold, but cannot prevent the next tick resuming.
-            if new >= MAX_NEW_CHUNKS_PER_CLAIM or (new and (
+            if new >= max_new or (new and (
                 trace.get("ai_provider_calls", 0) - initial_calls >= MAX_AI_CALLS_BEFORE_YIELD
                 or monotonic() - started >= MAX_SECONDS_BEFORE_YIELD
             )):
@@ -1148,6 +1153,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_edge_retry_1475",
     "translation_format_retry_1475",
     "translation_text_only_retry_1245",
+    "translation_format_retry_1612",
 )
 
 
@@ -1595,6 +1601,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     EDGE_1475_SELECT, edge_1475_retry_open,
                     FORMAT_1475_SELECT, format_1475_retry_open,
                     TEXT_ONLY_SELECT, text_only_retry_open,
+                    FORMAT_1612_SELECT, format_1612_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1611,6 +1618,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     candidates = await repository.all(FORMAT_1475_SELECT, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and text_only_retry_open():
                     candidates = await repository.all(TEXT_ONLY_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and format_1612_retry_open():
+                    candidates = await repository.all(FORMAT_1612_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
