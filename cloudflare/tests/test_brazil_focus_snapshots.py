@@ -241,7 +241,8 @@ def test_focus_http_403_is_diagnostic_and_not_retried() -> None:
     except UpstreamJsonError as exc:
         assert exc.kind == "upstream_http_error"
         assert exc.http_status == 403
-        assert "request forbidden" in str(exc)
+        assert str(exc) == "Upstream HTTP 403"
+        assert "request forbidden" not in str(exc)
     else:
         raise AssertionError("403 skulle ha feilet")
     assert calls == 4

@@ -30,7 +30,7 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
     async def test_renews_lock_at_each_checkpoint_in_order(self) -> None:
         renew_lock = AsyncMock()
         successful_step = AsyncMock(return_value={"status": "ok"})
-        historical_step = AsyncMock(return_value={"status": "ok", "written": 2})
+        archive_step = AsyncMock(return_value={"status": "ok", "week_start": "2026-08-31"})
         patches = (
             patch.object(
                 scheduled,
@@ -48,7 +48,7 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
             patch.object(scheduled, "maybe_finalize_bmob3_eod", successful_step),
             patch.object(scheduled, "refresh_bmob3_intraday_price", successful_step),
             patch.object(scheduled, "collect_newsweb_fast", successful_step),
-            patch.object(scheduled, "repair_historical_buyback_data", historical_step),
+            patch.object(scheduled, "capture_weekly_forecast", archive_step),
             patch.object(
                 scheduled,
                 "sync_interest_income_anchors_from_report_result",
@@ -61,6 +61,7 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(scheduled, "refresh_dirty_nav_layers", successful_step),
             patch.object(scheduled, "refresh_dashboard_hot_snapshot", successful_step),
+            patch.object(scheduled, "refresh_investor_snapshots", successful_step),
             patch.object(scheduled, "refresh_brazil_snapshot", successful_step),
         )
 
@@ -79,8 +80,9 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "SUCCESS")
         self.assertEqual(result_without_lock["status"], "SUCCESS")
-        self.assertEqual(historical_step.await_count, 2)
-        self.assertEqual(result["steps"]["buyback_historical_repair"]["written"], 2)
+        self.assertEqual(archive_step.await_count, 2)
+        self.assertEqual(result["steps"]["buyback_forecast_archive"]["week_start"], "2026-08-31")
+        self.assertNotIn("buyback_historical_repair", result["steps"])
         self.assertEqual(
             [call.args[0] for call in renew_lock.await_args_list],
             [
@@ -96,7 +98,6 @@ class ScheduledLockRenewalTest(unittest.IsolatedAsyncioTestCase):
                 "after dashboard snapshot",
                 "after investor snapshots",
                 "after Brazil snapshot",
-                "after buyback historical repair",
             ],
         )
 
