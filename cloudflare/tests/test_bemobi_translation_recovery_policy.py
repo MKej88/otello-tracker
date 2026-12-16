@@ -36,6 +36,9 @@ class Repository:
     async def all(self, query, args):
         return [dict(row) for row in self.db.execute(query,args)]
 
+    async def first(self, query, args):
+        return next(iter(await self.all(query, args)), None)
+
     async def run(self, query,args):
         cursor=self.db.execute(query,args)
         return SimpleNamespace(meta=SimpleNamespace(changes=cursor.rowcount))
@@ -525,7 +528,6 @@ def test_format_1475_retry_requires_exact_failure_and_verified_digest():
 
 def test_text_only_campaign_requeues_exact_eleven_once_in_order():
     from bemobi_translation_recovery import TEXT_ONLY_CASES, TEXT_ONLY_SELECT, requeue_text_only_failure
-    from bemobi_document_translation import recovery_source_digest
 
     async def scenario():
         repo = Repository()
@@ -656,16 +658,139 @@ def test_interrupted_1612_campaign_checkpoints_after_one_new_part():
     from bemobi_document_translation import _translate_document_parts
     async def scenario():
         chunks = [("chunk-0001","primeiro"),("chunk-0002","segundo")]
-        trace = {"document_id":253,"recovery_source_marker":"translation_format_retry_1612"}
-        with patch("bemobi_document_translation._read_translation_checkpoint", new=AsyncMock(return_value=None)), \
-             patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="norsk")) as translate, \
-             patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()) as save:
-            assert await _translate_document_parts(None,{},chunks,None,trace) is None
-            assert translate.await_count == save.await_count == 1
-            assert trace["parts_saved"] == 1
-        trace = {"document_id":250,"recovery_source_marker":"translation_format_retry_1612"}
+        for doc in (250, 253, 296):
+            trace = {"document_id":doc,"recovery_source_marker":"translation_format_retry_1612"}
+            with patch("bemobi_document_translation._read_translation_checkpoint", new=AsyncMock(return_value=None)), \
+                 patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="norsk")) as translate, \
+                 patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()) as save:
+                assert await _translate_document_parts(None,{},chunks,None,trace) is None
+                assert translate.await_count == save.await_count == 1
+                assert trace["parts_saved"] == 1
+        trace = {"document_id":251,"recovery_source_marker":"translation_format_retry_1612"}
         with patch("bemobi_document_translation._read_translation_checkpoint", new=AsyncMock(return_value=None)), \
              patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="norsk")), \
              patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()):
             assert await _translate_document_parts(None,{},chunks,None,trace) == "norsk\n\nnorsk"
+    asyncio.run(scenario())
+
+
+def test_resume_only_exact_stale_claim_with_matching_source_and_durable_progress():
+    import hashlib
+    from bemobi_document_translation import _checkpoint_identity, _part_identity, run_translation_queue
+    from bemobi_translation_recovery import resume_interrupted_250
+
+    async def scenario():
+        repo = Repository()
+        stamp = "2026-12-16T15:32:57.263Z"
+        repo.add(250, status="PROCESSING", processed=stamp, error=None)
+        raw = b"verified mirror"
+        digest = hashlib.sha256(raw).hexdigest()
+        chunks = [(f"chunk-{n:04d}", f"parte {n}") for n in range(1, 67)]
+        text = "\n\n".join(chunk for _, chunk in chunks)
+        meta = {"is_latest_version": True, "translation_attempt_policy": TRANSLATION_ATTEMPT_POLICY,
+                "translation_format_retry_1612": {"verified_pdf_sha256": digest,
+                    "previous_processed_at": "2026-12-13T18:31:12.546Z",
+                    "queued_at": "2026-12-16T15:32:57.200Z"}}
+        repo.db.execute("""UPDATE source_documents SET published_at='2025-03-20',metadata_json=?,
+            url='https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1&descTipo=IPE&numProtocolo=1&numSequencia=2&numVersao=1'""",
+            (json.dumps(meta),))
+        # Fix the D1 clock independently of the worker, including the SQL CAS.
+        cutoff = ["2026-12-16T15:32:57.263Z"]
+        repo.db.create_function("strftime", -1, lambda *a: cutoff[0] if "-6 hours" in a else "2026-12-16T22:00:00.000Z")
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 16, 22, tzinfo=timezone.utc)
+
+        async def resume(at=now):
+            return await resume_interrupted_250(repo, None, provider, now=at)
+
+        with patch("bemobi_translation_recovery.read_translation_mirror", new=AsyncMock(return_value=raw)) as read, \
+             patch("bemobi_translation_recovery.extract_pdf_text", return_value=text), \
+             patch("bemobi_translation_recovery.stable_chunks", return_value=chunks), \
+             patch("bemobi_translation_recovery._read_translation_checkpoint", new=AsyncMock(return_value=None)) as saved:
+            assert await resume() is None
+            cutoff[0] = "2026-12-16T16:00:00.000Z"
+            assert await resume(now.replace(hour=21)) is None
+            assert await resume(now.replace(day=30)) is None
+            read.assert_not_awaited()
+            read.return_value = b"changed"
+            assert await resume() is None
+            saved.assert_not_awaited()
+            read.return_value = raw
+            assert await resume() is None
+            identity = _checkpoint_identity(digest, text, provider.model)
+            saved.assert_awaited_once_with(None, _part_identity(identity, *chunks[18]), "parte 19")
+
+            async def concurrent_change(*args):
+                repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-16T15:33:00.000Z'")
+                return "del 19"
+
+            saved.side_effect = concurrent_change
+            assert await resume() is None
+            assert await resume() is None
+            saved.side_effect = None
+            saved.return_value = "del 19"
+            repo.db.execute("UPDATE source_documents SET translation_processed_at=?, translation_status='READY'", (stamp,))
+            assert await resume() is None
+            repo.db.execute("UPDATE source_documents SET translation_status='PROCESSING'")
+            # Run the actual stale-claim SELECT and queue routing before the
+            # general max-attempt handler would classify this as exhausted.
+            with patch("datetime.datetime", wraps=datetime) as clock, \
+                 patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock()) as probe:
+                clock.now.return_value = now
+                probe.return_value = {"status":"error"}
+                assert (await run_translation_queue(repo, object(), provider, limit=1))["selected"] == 0
+                assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0] == "PROCESSING"
+                probe.return_value = {"status":"ok"}
+                result = await run_translation_queue(repo, object(), provider, limit=1)
+                assert result["numeric_recovery_campaign"]["kind"] == "resume_250"
+                assert result["selected"] == 0 and result["queue"]["pending"] == 1
+            row = repo.db.execute("SELECT * FROM source_documents").fetchone()
+            assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+            marker = json.loads(row["metadata_json"])["translation_resume_250"]
+            assert marker["previous_processed_at"] == stamp and marker["verified_part"] == "chunk-0019"
+            repo.db.execute("UPDATE source_documents SET translation_status='PROCESSING',translation_attempts=3,translation_processed_at=?", (stamp,))
+            assert await resume() is None
+    asyncio.run(scenario())
+
+
+def test_verified_large_retry_waits_for_a_fresh_worker_budget():
+    from bemobi_document_translation import run_translation_queue
+
+    async def scenario():
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        repo = SimpleNamespace(first=AsyncMock(return_value={"id": 250}))
+        for kind in ("format_retry_1612", "resume_250"):
+            staged = {"status": "requeued", "document_id": 250, "kind": kind}
+            with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})), \
+                 patch("bemobi_translation_recovery.requeue_one_verified_ready", new=AsyncMock(return_value=None)), \
+                 patch("bemobi_translation_recovery.requeue_one_verified_failure", new=AsyncMock(return_value=staged)), \
+                 patch("bemobi_document_translation.process_pending_translations", new=AsyncMock()) as process, \
+                 patch("bemobi_document_translation.translation_queue_health",
+                       new=AsyncMock(return_value={"failed":0,"overdue":0,"retry_pending":0,"pending":1})):
+                result = await run_translation_queue(repo, object(), provider, limit=1)
+                process.assert_not_awaited()
+                assert result["numeric_recovery_campaign"] == staged
+                assert result["completed"] == result["selected"] == 0
+    asyncio.run(scenario())
+
+
+def test_only_a_fully_verified_prefix_restores_normal_budget_for_250():
+    from bemobi_document_translation import _translate_document_parts
+
+    async def scenario():
+        chunks = [(f"chunk-{i:04d}", f"parte {i}") for i in range(1, 24)]
+        for doc, missing, count in ((250, 19, 1), (250, 20, 1), (250, 21, 3),
+                                    (253, 21, 1), (296, 21, 1)):
+            trace = {"document_id": doc, "recovery_source_marker": "translation_format_retry_1612"}
+
+            async def checkpoint(bucket, identity, original):
+                index = int(identity["part"][-4:])
+                return None if index == missing or index > 20 else "lagret"
+
+            with patch("bemobi_document_translation._read_translation_checkpoint", new=checkpoint), \
+                 patch("bemobi_document_translation.translate_text_only_chunk", new=AsyncMock(return_value="ny")), \
+                 patch("bemobi_document_translation._write_translation_checkpoint", new=AsyncMock()) as write:
+                result = await _translate_document_parts(None, {}, chunks, None, trace)
+                assert write.await_count == trace["parts_saved"] == count
+                assert (result is None) == (count == 1)
     asyncio.run(scenario())

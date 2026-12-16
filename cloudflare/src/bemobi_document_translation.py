@@ -908,16 +908,19 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     new = reused = 0
     started = monotonic()
     initial_calls = trace.get("ai_provider_calls", 0)
-    # For the two interrupted campaign documents, checkpoint after each new part.
-    # The previous failure does not establish why the worker stopped; this is
-    # a bounded mitigation, not a relaxation of source or numeric validation.
-    max_new = (1 if trace.get("recovery_source_marker") == "translation_format_retry_1612"
-               and trace.get("document_id") in (253, 296) else MAX_NEW_CHUNKS_PER_CLAIM)
+    # Give the first missing part of 250 its own invocation. Only a subsequent
+    # read that revalidates the entire prefix through 20 restores its usual
+    # budget. Keep the existing single-part ceiling for 253 and 296.
+    campaign = trace.get("recovery_source_marker") == "translation_format_retry_1612"
+    doc = trace.get("document_id")
+    max_new = 1 if campaign and doc in (250, 253, 296) else MAX_NEW_CHUNKS_PER_CLAIM
     for chunk_id, chunk in chunks:
         part_identity = _part_identity(identity, chunk_id, chunk)
         translated = await _read_translation_checkpoint(bucket, part_identity, chunk)
         if translated is not None:
             reused += 1
+            if campaign and doc == 250 and not new and reused == 20 and chunk_id == "chunk-0020":
+                max_new = MAX_NEW_CHUNKS_PER_CLAIM
         else:
             # Yield only at a durable boundary. A difficult chunk may exceed
             # the soft threshold, but cannot prevent the next tick resuming.
@@ -1637,7 +1640,14 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         except Exception as exc:
             recovery = {"status": "unavailable", "stage": stage,
                         "error_kind": recovery_error_kind(exc)}
-    result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
+    # Verification already fetched and parsed a large PDF. Leave the durable
+    # PENDING row for the next regular tick with a fresh execution budget.
+    staged = (recovery and recovery.get("status") == "requeued"
+              and recovery.get("kind") in {"format_retry_1612", "resume_250"})
+    if staged:
+        result = {"selected": 0, "completed": 0, "failed": 0}
+    else:
+        result = await process_pending_translations(repository, bucket, provider, limit=limit, diagnostics=diagnostics)
     # Diagnose kun når ordinær oversettelse ikke har valgt dokumenter.
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
