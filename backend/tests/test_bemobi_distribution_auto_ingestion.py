@@ -11,7 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "cloudflare" / "src"
 if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+    # Keep backend/app ahead of the Worker module app.py in mixed test runs.
+    sys.path.append(str(SRC))
 
 import bemobi_distribution_ingestion as ingestion  # noqa: E402
 from bemobi_ir_news import COMPANY_ID  # noqa: E402
