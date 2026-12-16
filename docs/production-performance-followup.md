@@ -42,3 +42,17 @@ In the 14 days ending 16 December at 18:30 UTC, 17 scheduled workflow 12 runs on
 | [16 Dec PM](https://github.com/MKej88/otello-tracker/actions/runs/49865201549) | CMH | 2207 | 1374 | 831 | 7 | 2571 |
 
 The residual includes network, routing and possible startup time. D1 durations overlap and cannot be subtracted as a sum. In CMH the IR path took 1,374 ms versus 167 ms for runtime state and news pages. All six scheduled runs with phase timings ended on the IR path. Since #1067 that path synchronously imported the translation engine and pypdf solely to validate an object key, between the shared state read and the IR documents query. Five fresh local CPython 3.12 processes after importing app, news_events and bemobi_ir_translation_intake measured median import times of 78.2 ms for the engine and 0.2 ms for the extracted key module. This isolates avoidable work. The production gain depends on isolate reuse and D1 latency. Compare future scheduled MISS samples by edge, IR and page time, external residual and row counts, retaining the same TTL and thresholds.
+
+### Eligibility for the trend comparison
+
+The 17 runs above describe the API samples available in the logs. Eight later encountered HTTP 429 during same-session browser navigation and recovered on retry. Workflow 12 excludes the entire run in this case, even if the news API returned 200 on all three attempts. Applying this exclusion to the same fixed 14-day window gives the following results.
+
+| Scheduled samples without HTTP 429 | Runs | Median first MISS (ms) | Median HIT (ms) | Median Python fetch (ms) | Median residual (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First seven days | 6 | 2,066.5 | 21 | 562.5 | 1,208 |
+| Last seven days | 3 | 2,255 | 27 | 315 | 1,930 |
+| Entire window | 9 | 2,254 | 26 | 483 | 1,657 |
+
+Only [15 December in MSP](https://github.com/MKej88/otello-tracker/actions/runs/49455703455/job/152240035199) has both phase timings and no rate limiting. The [manual check after #1262](https://github.com/MKej88/otello-tracker/actions/runs/49875328951/job/153696294619) in LAX measured a 1,648 ms MISS, 47 ms HIT, 299 ms for IR and 834 ms for the news page query. It also hit HTTP 429 during navigation. Neither the lower median of all eight recent API samples nor this manual check establishes a sustained improvement.
+
+Ten cold browser probes in eight runs repeated a page load after Chrome left its temporary profile nonempty. The monitor now retries removal of the same directory once on `ENOTEMPTY`. Persistent cleanup errors still fail the attempt. It waits 12 seconds between the twelve independent browser loads and the separate navigation session, up from three seconds. The API measurements precede both browser phases. Click timings, the 429 exclusion, regression thresholds and cache policy are unchanged.

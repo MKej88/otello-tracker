@@ -1,4 +1,7 @@
 /** Bounded, privacy-safe diagnostics for synthetic Chrome cold-load probes. */
+import { rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+
 const MAX_ISSUES = 12;
 const MAX_PENDING = 8;
 
@@ -241,6 +244,21 @@ export function classifyColdFailure(error, pageState, network, stage) {
     apiIssues,
     pendingApiPaths,
   };
+}
+
+/** A Chrome child can still write to its temporary profile after the parent exits.
+ * Retry removal of that profile once before repeating an entire network probe.
+ */
+export async function removeBrowserProfile(dir, remove = rm, wait = delay) {
+  if (!dir) return;
+  const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 150 };
+  try {
+    await remove(dir, options);
+  } catch (error) {
+    if (error?.code !== "ENOTEMPTY") throw error;
+    await wait(350);
+    await remove(dir, options);
+  }
 }
 
 /**
