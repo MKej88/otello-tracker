@@ -291,8 +291,9 @@ export default function CashPage() {
   }, [summary, bemobi, economic, buyback]);
 
   const completedBuyback = buyback?.ready === true && isCompletedBuybackProgram(buyback.program);
+  const remainingMandate = buyback?.ready ? buyback.program?.remaining_shares ?? null : null;
   const buybackCalc = useMemo(() => {
-    if (completedBuyback) return null;
+    if (completedBuyback || remainingMandate == null) return null;
     const directCashM = metrics.directCashM;
     const shares = metrics.shares;
     const navPerShare = summary?.nav_per_share ?? null;
@@ -312,16 +313,12 @@ export default function CashPage() {
     const buffer = Math.min(Math.max(bufferM, 0), directCashM);
     const deployableM = Math.max(0, directCashM - buffer);
     const financialCapacityShares = deployableM * 1_000_000 / price;
-    const remainingMandate = buyback?.program?.remaining_shares ?? null;
     const programMaxPrice = buyback?.program?.max_price_nok ?? null;
     const priceAllowed = programMaxPrice == null || price <= programMaxPrice;
-    const mandateLimited =
-      remainingMandate != null && Math.max(0, remainingMandate) < financialCapacityShares;
+    const mandateLimited = Math.max(0, remainingMandate) < financialCapacityShares;
     const sharesBought = !priceAllowed
       ? 0
-      : remainingMandate == null
-        ? financialCapacityShares
-        : Math.min(financialCapacityShares, Math.max(0, remainingMandate));
+      : Math.min(financialCapacityShares, Math.max(0, remainingMandate));
     const spendM = sharesBought * price / 1_000_000;
     const cashAfterM = Math.max(0, directCashM - spendM);
     const cashAboveBufferM = cashAfterM - buffer;
@@ -348,7 +345,7 @@ export default function CashPage() {
       limitingFactor,
       price,
     };
-  }, [metrics, summary, buyback, bufferM, priceAssumption, completedBuyback]);
+  }, [metrics, summary, buyback, bufferM, priceAssumption, completedBuyback, remainingMandate]);
 
   if (coreFailed && (!summary || !bemobi || !economic)) {
     return (
@@ -820,7 +817,9 @@ export default function CashPage() {
           <div><span>Historisk pristak</span><strong className="numeric">{formatNumber(buyback?.program?.max_price_nok, 2)} kr</strong></div>
         </div>
         <p className="cashNote">Ingen ytterligere kjøp kan gjennomføres under dette programmet. Kalkulatoren vises igjen når et nytt aktivt mandat er registrert.</p>
-      </section> : <section className="card cardStandard cashBuybackCard">
+      </section> : remainingMandate == null ? (
+        buyback && <ResourceNotice kind="empty">Tilbakekjøpskalkulatoren krever et kjent gjenstående mandat.</ResourceNotice>
+      ) : <section className="card cardStandard cashBuybackCard">
         <div className="cardHeader">
           <div>
             <span className="label">TILBAKEKJØPSKAPASITET</span>

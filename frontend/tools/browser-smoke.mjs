@@ -377,6 +377,23 @@ async function checkNewsInitialFailure(session) {
   }
 }
 
+async function checkCashWithoutMandate(session) {
+  await session.send("Network.enable");
+  await session.send("Network.setBlockedURLs", {urls: ["*/api/buybacks/dashboard*"]});
+  try {
+    await session.evaluate("history.replaceState(null, '', '#cash')");
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, `Boolean(document.querySelector('.cashModelValue')) &&
+      document.querySelector('.cashPage').textContent.includes('Tilbakekjøpsdata er midlertidig utilgjengelige')`,
+      "kontantbeholdning uten tilgjengelige tilbakekjøpsdata");
+    if (await session.evaluate("Boolean(document.querySelector('.cashBuybackConclusion, .cashControls'))")) {
+      throw new Error("Cash viser kjøpskapasitet uten kjent mandat.");
+    }
+  } finally {
+    await session.send("Network.setBlockedURLs", {urls: []});
+  }
+}
+
 async function main() {
   const debugPort = await waitForDevtools();
   const page = await jsonFetch(
@@ -575,6 +592,7 @@ async function main() {
   console.log("Browser-smoke bestått for Oversikt, NAV, Historikk, Tilbakekjøpsprogram, Bemobi, Konsensus, Nyheter og Datakvalitet.");
   await checkRichMobileViews(session);
   await checkNewsInitialFailure(session);
+  await checkCashWithoutMandate(session);
   session.close();
 }
 
