@@ -91,10 +91,12 @@ async def add_response_hardening(request: Request, call_next):
     browser_policy, edge_policy = CACHE_POLICIES.get(
         request.url.path, ("no-store", "no-store")
     )
-    if request.url.path == "/api/brazil/dashboard" and (
-        response.status_code >= 400 or getattr(request.state, "brazil_degraded", False)
-    ):
-        browser_policy = edge_policy = "no-store"
+    if request.url.path == "/api/brazil/dashboard":
+        if response.status_code != 200:
+            browser_policy = edge_policy = "no-store"
+        elif getattr(request.state, "brazil_degraded", False):
+            browser_policy = "no-store"
+            edge_policy = getattr(request.state, "brazil_degraded_edge_policy", "no-store")
     response.headers["Cache-Control"] = browser_policy
     response.headers["Cloudflare-CDN-Cache-Control"] = edge_policy
     if request.url.path.startswith("/api/"):
@@ -499,7 +501,14 @@ async def get_brazil_dashboard(
         payload = await cached_brazil_dashboard(
             _write_repository(request), as_of_date=as_of_date, diagnostics=diagnostics
         )
-        request.state.brazil_degraded = snapshot_degraded(payload)
+        request.state.brazil_degraded = not payload.get("ready") or snapshot_degraded(payload)
+        # Only explicitly usable current snapshots qualify for short edge caching.
+        # Never cache missing data or historical degraded responses.
+        if request.state.brazil_degraded and payload.get("ready") and as_of_date is None:
+            if diagnostics.get("snapshot") == "stale":
+                request.state.brazil_degraded_edge_policy = "public, max-age=30"
+            elif diagnostics.get("snapshot") == "fresh":
+                request.state.brazil_degraded_edge_policy = "public, max-age=60"
         # Server-Timing exposes only bounded aggregate durations and a fixed
         # snapshot category. It never includes SQL, row contents or source data.
         metrics = [f"brazil_handler;dur={(perf_counter() - started) * 1000:.2f}"]
