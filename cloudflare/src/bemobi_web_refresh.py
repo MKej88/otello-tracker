@@ -1854,6 +1854,7 @@ async def _sync_latest_result_release(
             estimates = previous_payload.get("estimates") or []
             metrics = []
             actual_by_metric = {
+                "revenue_mbrl": result["adjusted_net_revenue_mbrl"],
                 "adjusted_net_revenue_mbrl": result["adjusted_net_revenue_mbrl"],
                 "adjusted_ebitda_mbrl": result["adjusted_ebitda_mbrl"],
                 "adjusted_net_income_mbrl": result["adjusted_net_income_mbrl"],
