@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import LoadingPlaceholder from "./LoadingPlaceholder";
+import ResourceNotice from "./ResourceNotice";
 import { usePollingResource } from "./usePollingResource";
 import { formatCompanyEventTitle, formatDate, formatDateTime } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
@@ -88,7 +89,9 @@ export default function NewsEventsPage() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   usePageUpdate(data?.freshness?.checked_at, "daily", {
     label: "Sist kontrollert",
-    warning: refreshFailed ? "Ny kontroll feilet – viser siste tilgjengelige data." : data?.freshness?.warning,
+    warning: refreshFailed
+      ? (data ? "Ny kontroll feilet – viser siste tilgjengelige data." : "Kontrollen feilet.")
+      : data?.freshness?.warning,
   });
 
   const filteredNews = useMemo(() => (data?.news ?? []).filter((item) => (
@@ -101,6 +104,10 @@ export default function NewsEventsPage() {
   const events = useMemo(() => (data?.events ?? []).filter(
     (item) => company === "Alle" || item.company === company,
   ), [company, data?.events]);
+  if (refreshFailed && !data) {
+    return <ResourceNotice kind="error">Kunne ikke hente nyheter og hendelser. Vi prøver igjen automatisk.</ResourceNotice>;
+  }
+
   const calendarEvents = events.slice(0, CALENDAR_LIMIT);
 
   const nextEvent = events[0] ?? null;
