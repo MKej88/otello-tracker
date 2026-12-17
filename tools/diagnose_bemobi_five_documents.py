@@ -45,6 +45,7 @@ from bemobi_native_value_replay import (
     marker_diagnostic as marker_diagnostic, replay_one as replay_one,
 )
 from bemobi_translation_recovery import (
+    FORMAT_1612_CASES,
     GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
     NUMERIC_1207_GUARD, HASH_1475_GUARD, hash_1475_retry_open, BUSY,
     BATCH_1475_GUARD, batch_1475_retry_open,
@@ -55,7 +56,8 @@ from bemobi_translation_recovery import (
 
 IDS = (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
 IR_IDS = frozenset({8702, 8703})
-READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702, 7536, 306, 8624)
+FORMAT_DELIVERIES = {case[0]: case[1] for case in FORMAT_1612_CASES}
+READY_AUDIT_IDS = (7538, 7537, 5282, 1475, 292, 8702, 7536, 306, 8624, *FORMAT_DELIVERIES)
 
 
 def expected_source(document_id):
@@ -954,9 +956,7 @@ def collect_percentage_revision(query):
 
 def collect_format_progress(query):
     """Track staged work as well as failed attempts, without response text."""
-    from bemobi_translation_recovery import FORMAT_1612_CASES
-
-    ids = tuple(case[0] for case in FORMAT_1612_CASES)
+    ids = tuple(FORMAT_DELIVERIES)
     try:
         rows = query("""SELECT sd.id, sd.translation_status AS status, sd.translation_attempts AS attempts,
             CASE WHEN json_valid(sd.metadata_json) THEN
@@ -1044,10 +1044,10 @@ def recovery_source_comparison(expectations, raw):
 READY_AUDIT_SQL = """
 SELECT sd.id AS document_id, s.code AS source, sd.translation_status AS status,
  sd.summary_status,sd.norwegian_title,sd.norwegian_summary,sd.translated_pdf_key,
- sd.translator_model,sd.translator_version,
+ sd.translator_model,sd.translator_version,sd.url,sd.document_type,
  substr(sd.published_at,1,10) AS delivery
 FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-WHERE sd.id IN (?,?,?,?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
+WHERE sd.id IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?) AND s.code IN ('CVM','BEMOBI_IR')
 ORDER BY sd.id
 """
 
@@ -1061,15 +1061,30 @@ def collect_ready_audit(folder, query):
                        for r in rows)
                 or len({r["document_id"] for r in rows})!=len(rows)):
             raise ValueError("Uventet PDF-kontrollutvalg")
+        # Completed recoveries disappear from the failure inventory. Verify
+        # their source via the same bounded read-only path once they are READY.
+        extra = {r["document_id"]: r for r in load_queue_originals(folder)}
         safe = []
+        expected = len(READY_AUDIT_IDS)
         for row in rows:
             doc = row["document_id"]
+            if doc in FORMAT_DELIVERIES and row.get("status") != "READY":
+                expected -= 1
+                continue
             if (row.get("status")!="READY"
                     or not isinstance(row.get("translated_pdf_key"),str)
                     or not is_safe_translated_key(row["translated_pdf_key"])):
                 print(json.dumps({"ready_pdf_audit":{"document_id":doc,
                                   "status":"not_ready_or_invalid_key"}}))
                 continue
+            if doc in FORMAT_DELIVERIES:
+                if (row.get("delivery") != FORMAT_DELIVERIES[doc]
+                        or row.get("document_type") != "CVM_IPE_METADATA"
+                        or not isinstance(row.get("url"), str) or not filing_identity(row["url"])
+                        or (doc not in extra and len(extra) >= MAX_QUEUE_R2_EXTRA)):
+                    print(json.dumps({"ready_pdf_audit": {"document_id": doc, "status": "source_unavailable"}}))
+                    continue
+                extra[doc] = {k: row[k] for k in ("document_id", "url", "delivery")}
             # Only the fixed allowlisted R2 key and bounded summary fields
             # remain in the local temporary runner directory, never in logs.
             title = row.get("norwegian_title")
@@ -1082,8 +1097,9 @@ def collect_ready_audit(folder, query):
                          "summary_ready":row.get("summary_status")=="READY",
                          "checkpoint_supported":row.get("translator_model")==DEFAULT_WORKERS_AI_MODEL
                          and row.get("translator_version")==TRANSLATOR_VERSION})
+        (folder/"queue-originals.json").write_text(json.dumps(list(extra.values())), encoding="utf-8")
         (folder/"ready-audit.json").write_text(json.dumps(safe),encoding="utf-8")
-        print(json.dumps({"ready_pdf_audit_selected":len(safe),"expected":len(READY_AUDIT_IDS)}))
+        print(json.dumps({"ready_pdf_audit_selected":len(safe),"expected":expected}))
     except Exception:
         print(json.dumps({"ready_pdf_audit":"metadata_unavailable"}))
 
@@ -1922,6 +1938,8 @@ def diagnose(folder):
                 raw = bounded_read(handle,MAX_PDF)
             metrics = source_metrics(extract_pdf_text(raw))
             print(json.dumps({"document_id":doc,"queue_original":"verified_r2",**metrics},sort_keys=True))
+            if doc in ready_rows:
+                audit_ready_original(folder, ready_rows, doc, raw)
         except Exception:
             print(json.dumps({"document_id":doc,"queue_original":"verified_r2_extraction_failed"}))
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")

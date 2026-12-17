@@ -1036,3 +1036,37 @@ def test_percentage_revision_readback_only_reports_allowlisted_status(capsys):
             return {"results": [{"outcome":value}] if value else []}
         collect_percentage_revision(query)
         assert json.loads(capsys.readouterr().out) == {"percentage_revision_1475": status}
+
+
+def test_finished_recovery_enters_bounded_audit_without_dropping_queue_rows(tmp_path, capsys):
+    import json
+    import diagnose_bemobi_five_documents as diag
+    from bemobi_translation_mirror import official_urls
+
+    url = official_urls(("123", "456", "1"))[0]
+    old = {"url": url, "delivery": "2025-03-20", "document_id": 250}
+    (tmp_path / "queue-originals.json").write_text(json.dumps([old]))
+    finished = {"document_id": 251, "url": url, "delivery": "2025-05-13", "source": "CVM",
+                "status": "READY", "document_type": "CVM_IPE_METADATA", "norwegian_summary": "private text",
+                "translated_pdf_key": diag.translated_object_key("c" * 64)}
+    pending = {**finished, "document_id": 252, "delivery": "2025-08-14", "status": "PENDING"}
+
+    def query(sql, params):
+        assert sql.lstrip().startswith("SELECT") and tuple(params) == diag.READY_AUDIT_IDS
+        return {"results": [finished, pending]}
+
+    for wrong in ({"delivery": "2025-05-14"}, {"url": "https://example.org"},
+                  {"document_type": "OTHER"}):
+        correct = finished.copy()
+        finished.update(wrong)
+        diag.collect_ready_audit(tmp_path, query)
+        assert diag.load_queue_originals(tmp_path) == [old]
+        assert not diag.load_ready_audit(tmp_path)
+        finished.update(correct)
+    for _ in range(2):
+        diag.collect_ready_audit(tmp_path, query)
+        assert list(diag.load_ready_audit(tmp_path)) == [251]
+        assert diag.load_queue_originals(tmp_path) == [
+            old, {"document_id": 251, "url": url, "delivery": "2025-05-13"}]
+    output = capsys.readouterr().out
+    assert url not in output and "private text" not in output

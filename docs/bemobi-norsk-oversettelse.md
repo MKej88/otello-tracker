@@ -80,3 +80,13 @@ Ved etterkontrollen var fire eldre dokumenter fortsatt merket som feilet (251, 2
 Hashene gjelder listen av sidetekster kodet som JSON i UTF-8. Først kontrolleres blant annet identitet, dato, filstørrelser, filhasher, PDF-prefikser og at original og kopi gir samme sidetekst. Bare for disse to skjemaene kan leseren deretter gjenskape det gamle linjeskiftet mellom celler. Ord og tall må stå i samme rekkefølge. Begge filene må hver for seg gi eksakt teksthash fra arkivmanifestet.
 
 Den norske utgaven har «1. kvartal 2026» i 306 og «3. kvartal 2026» i 8624. Originalene bruker «1º Trimestre» og «3º Trimestre». Det strenge tallmønsteret teller det norske ordenstallet som én ekstra forekomst. Lesediagnostikken rapporterer `quarter_ordinal_equivalent` separat når både kvartal, år og alle øvrige tall i rekkefølge stemmer. Dette påvirker ikke publiseringskravene.
+
+[Etterkontrollen av #1271](https://github.com/MKej88/otello-tracker/actions/runs/49891272184/job/153752764802) bekreftet R2-parene og samsvar med CVM for 306 og 8624. Begge viste ett ekstra ordenstall med `quarter_ordinal_equivalent` satt. Den bevarte utgaven av 1475 ble også bekreftet. [Neste ordinære speiling](https://github.com/MKej88/otello-tracker/actions/runs/49926894976/job/153880004201) lyktes.
+
+## Regnskapstabeller og kjøreforløp 17. desember
+
+[Kontroll kl. 06.03 norsk tid](https://github.com/MKej88/otello-tracker/actions/runs/49980445987/job/154060073469) viste 145 ferdige dokumenter. Dokument 251 var ferdig, og 252 hadde nådd del 18 av 56. Dokument 253 og 296 ventet fortsatt på ordinær behandling. Lesekontrollen følger nå også disse dokumentene etter at de forsvinner fra feillisten.
+
+Dokument 250 brukte sitt ene gjenopptak 16. desember kl. 23.30 norsk tid. Del 19 var lagret. Første gruppe i tallgjenopprettingen for del 20 ble avvist på grunn av tegnsetting i svaret. Diagnostikken identifiserer gruppen, men lagrer ingen svartekst som kan vise nøyaktig hvilket felt som feilet.
+
+[Årsregnskapet fra CVM](https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?Tela=ext&descTipo=IPE&CodigoInstituicao=1&numProtocolo=1349482&numSequencia=874208&numVersao=1) ga 66 deler ved lokal gjenskaping. Alle 16 feltene i første gruppe kan oversettes med faste regnskapsuttrykk. En lokal prøve som lot øvrige felt stå uendret, bevarte alle 27 tallradene i del 20. Ukjente uttrykk krever fortsatt modellbehandling i drift. Endringen gir ingen nye forsøk og endrer ingen krav til tall eller rekkefølge.

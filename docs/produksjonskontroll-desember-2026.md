@@ -39,3 +39,14 @@ I [arbeidsflyt 23](https://github.com/MKej88/otello-tracker/actions/workflows/be
 `JCP_4T26_EX_DATE` sammenholder den daterte fordringen fra 17. desember med beholdning, valutakurs, dagsestimat og full NAV.
 `JCP_4T26_PROGRESS` bruker nattkjøringens daterte avstemming, som kan ligge etter dagsestimatet.
 Kontroller 30. desember at fordringen er tatt ut, brutto utbetaling og separat skatt er ført én gang og kontantbroen og NAV stemmer. Hold saken åpen til begge datoene er bekreftet i produksjon.
+
+### Ex-dato 17. desember
+
+[Kontroll kl. 06.03 norsk tid](https://github.com/MKej88/otello-tracker/actions/runs/49980457439/job/154060096063) bekreftet én hendelse (21), ingen fordring til og med 16. desember og ingen kontantføring før betalingsdato. Den daterte fullstendige NAV-beregningen for 17. desember, dagsestimatet og [offentlig sammensetning](https://otellotracker.com/api/dashboard/bootstrap) viste samme fordring én gang.
+
+- 32 719 588 aksjer ga 9 412 587,52 BRL brutto og 7 765 384,65 BRL netto etter publisert sats.
+- BRL/NOK 1,7573 datert 17. desember ga 13 646 110,44 kr, eller 0,20548 kr per utestående Otello-aksje.
+- NAV hadde kvalitetsstatus `DEGRADED`. Komponentene og summen stemte. Dagskontrollen `JCP_4T26_EX_DATE` var verifisert. Nattkontrollen dekket til og med 16. desember.
+- Begge skjermbredder (390 og 1 400 piksler) viste fortsatt vedtaket med kilde på Cash og Bemobi. Tilbakekjøpet var fullført med samme sluttsaldo og 26 ulike kjøpsdatoer.
+
+Gjenstående produksjonskontroll er overgangen til modellert betaling med egen skattepost 30. desember. Bankoppgjør og selskapsspesifikk skatt er fortsatt ubekreftet.

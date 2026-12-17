@@ -645,3 +645,63 @@ def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
         assert financial_row_signature(source) == financial_row_signature(result)
     else:
         assert trace.get("numeric_recovery_edge_recovered", 0) == 0
+
+
+@pytest.mark.parametrize("costs,other,period", [
+    ("Custos dos serviços prestados e\nmercadorias revendidas",
+     "Outras receitas (despesas) operacionais,\nlíquidas", "exercício"),
+    ("Custos dos serviços prestados e mercadorias\nrevendidas",
+     "Outras receitas (despesas) operacionais, líquidas", "período"),
+])
+def test_income_statement_labels_do_not_require_generated_punctuation(costs, other, period):
+    # The two line layouts occur in annual and quarterly CVM statements.
+    text = f"""Receita líquida 22  120  100
+{costs} 23  (60)  (45)
+Lucro bruto  60  55
+Despesas gerais e administrativas 24  (10)  (5)
+Resultado de equivalência patrimonial 12  8  8
+{other}  4  3
+Lucro operacional  62  61
+Receitas financeiras 25  5  5
+Despesas financeiras 25  (7)  (6)
+Lucro antes do imposto de renda e da
+contribuição social  60  60
+Imposto de renda e contribuição social 27  (10)  (10)
+Lucro líquido do {period}  50  50
+Atribuível aos controladores  45  40
+Atribuível aos não controladores  5  10
+Lucro básico por ação 20.5  1,39  1,00
+Lucro diluído por ação 20.5  1,39  1,00"""
+    result = recover(None, text, {})
+    assert result.startswith("Netto driftsinntekter 22  120  100")
+    assert "Andre inntekter (kostnader) fra driften, netto" in result.replace("\n", " ")
+    assert "Tilordnet ikke-kontrollerende eierinteresser  5  10" in result
+    assert result.count("\n") == text.count("\n")
+    assert financial_row_signature(result) == financial_row_signature(text)
+    assert numeric_occurrences_match(text, result)
+
+
+def test_income_statement_preserves_reference_and_checks_unknown_rows():
+    envelope = "Docusign Envelope ID: ABCDEF12-ABCD-1234-ABCD-FEDCBA987654"
+    source = ("Receita líquida  80  90\nLucro bruto  40  50\nLucro operacional  35  45\n"
+              "Receita líquida ajustada  75  85\n" + envelope)
+
+    class Provider:
+        async def complete(self, instruction, payload):
+            fields = json.loads(payload)
+            assert list(fields.values()) == ["Receita líquida ajustada"]
+            return json.dumps({key: "Justerte nettoinntekter" for key in fields})
+
+    result = recover(Provider(), source, {})
+    assert result.endswith("Justerte nettoinntekter  75  85\n" + envelope)
+    assert numeric_occurrences_match(source, result)
+    assert financial_row_signature(result) == financial_row_signature(source)
+
+
+def test_an_isolated_income_label_still_goes_to_the_model():
+    class Provider:
+        async def complete(self, instruction, payload):
+            assert json.loads(payload) == {"segment_0": "Lucro bruto"}
+            return '{"segment_0":"Bruttofortjeneste"}'
+
+    assert recover(Provider(), "Lucro bruto 10", {}) == "Bruttofortjeneste 10"
