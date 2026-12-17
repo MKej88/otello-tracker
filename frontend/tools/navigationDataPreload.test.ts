@@ -36,3 +36,24 @@ test("prioriterer synlig NAV-periode før bunten med øvrige perioder", async ()
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(requests, ["/api/initial", "/api/dashboard/nav-periods"]);
 });
+
+test("håndterer feil i bakgrunnen og sender fortsatt feil til aktive NAV-visninger", async () => {
+  // Egen modulinstans uten den bufrede periodepakken fra forrige test.
+  const preload = await import("../src/navigationDataPreload.ts?failed-bundle");
+  const urls = { "1m": "/api/initial", "3m": "/api/background", "1y": "/api/annual" };
+  const requests: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    requests.push(url);
+    return url === urls["1m"] ? Response.json({ estimated: { ready: true } })
+      : new Response(null, { status: 503 });
+  };
+
+  preload.preloadNavPeriodBundle(urls, "1m");
+  // Klikk mens forhåndslastingen fra menyen fortsatt pågår.
+  preload.preloadNavPeriodBundle(urls, "1m");
+  await assert.rejects(preload.fetchPreloadedJson(urls["1y"]), /API-feil: 503/);
+  // La testkjøreren registrere eventuelle uhåndterte feil fra den uåpnede perioden.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(requests.includes(urls["3m"]));
+});
