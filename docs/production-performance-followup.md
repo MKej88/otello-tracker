@@ -56,3 +56,14 @@ The 17 runs above describe the API samples available in the logs. Eight later en
 Only [15 December in MSP](https://github.com/MKej88/otello-tracker/actions/runs/49455703455/job/152240035199) has both phase timings and no rate limiting. The [manual check after #1262](https://github.com/MKej88/otello-tracker/actions/runs/49875328951/job/153696294619) in LAX measured a 1,648 ms MISS, 47 ms HIT, 299 ms for IR and 834 ms for the news page query. It also hit HTTP 429 during navigation. Neither the lower median of all eight recent API samples nor this manual check establishes a sustained improvement.
 
 Ten cold browser probes in eight runs repeated a page load after Chrome left its temporary profile nonempty. The monitor now retries removal of the same directory once on `ENOTEMPTY`. Persistent cleanup errors still fail the attempt. It waits 12 seconds between the twelve independent browser loads and the separate navigation session, up from three seconds. The API measurements precede both browser phases. Click timings, the 429 exclusion, regression thresholds and cache policy are unchanged.
+
+### First scheduled observation after #1262 and #1269
+
+The [17 December job](https://github.com/MKej88/otello-tracker/actions/runs/49945707885/job/153944767021) and the [5 December job](https://github.com/MKej88/otello-tracker/actions/runs/47541254638/job/145739799275) used the GitHub-hosted runner and DFW edge. Both delivered MISS, HIT, HIT without a 429 exclusion.
+
+| UTC | MISS ms | HIT median ms | Python fetch ms | Send-to-header outside fetch ms | D1 reads | Rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 Dec | 2,254 | 35 | 642 | 1,610 | 10 | 2,530 |
+| 17 Dec | 762 | 22 | 561 | 194 | 7 | 2,571 |
+
+On 17 December, runtime state took 204 ms, IR 424 ms and the news query 561 ms. Other endpoints in DFW had a median residual of 693 ms. The total MISS improved by 1,492 ms. Most of the difference occurred outside the timed Python fetch, and the number of reads had already fallen before #1262. This pair alone cannot establish causation or sustained recovery. The monitor reported a seven-day MISS median of 1,965 ms versus 2,254 ms in the previous window. Continue comparing scheduled runs without HTTP 429.

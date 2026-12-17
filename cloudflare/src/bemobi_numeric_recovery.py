@@ -28,6 +28,37 @@ BATCH_FAILURE_DETAILS = frozenset({
 })
 _LINE_BREAKS = r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]"
 
+# The IPE annual and quarterly statements wrap some labels differently.
+# Match only complete text slots within a recognized income statement.
+_INCOME_LABELS = {
+    "Receita líquida": "Netto driftsinntekter",
+    "Custos dos serviços prestados e": "Kostnader for leverte tjenester og",
+    "mercadorias revendidas": "videresolgte varer",
+    "Custos dos serviços prestados e mercadorias": "Kostnader for leverte tjenester og varer",
+    "revendidas": "solgt videre",
+    "Lucro bruto": "Bruttoresultat",
+    "Despesas gerais e administrativas": "Generelle kostnader og administrasjonskostnader",
+    "Resultado de equivalência patrimonial": "Resultatandel etter egenkapitalmetoden",
+    "Outras receitas (despesas) operacionais": "Andre inntekter (kostnader) fra driften",
+    "líquidas": "netto",
+    "Outras receitas (despesas) operacionais, líquidas": "Andre inntekter (kostnader) fra driften, netto",
+    "Lucro operacional": "Driftsresultat",
+    "Receitas financeiras": "Finansinntekter",
+    "Despesas financeiras": "Finanskostnader",
+    "Lucro antes do imposto de renda e da": "Resultat før inntektsskatt og",
+    "contribuição social": "sosialavgift på overskudd",
+    "Imposto de renda e contribuição social": "Inntektsskatt og sosialavgift på overskudd",
+    "Lucro líquido do exercício": "Årsresultat",
+    "Lucro líquido do período": "Periodens resultat",
+    "Atribuível aos controladores": "Tilordnet morselskapets eiere",
+    "Atribuível aos não controladores": "Tilordnet ikke-kontrollerende eierinteresser",
+    "Lucro básico por ação": "Ordinært resultat per aksje",
+    "Lucro diluído por ação": "Utvannet resultat per aksje",
+}
+
+# An envelope identifier is a fixed reference, never a series of words.
+_ENVELOPE = r"(?m:^Docusign Envelope ID: [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?=\r?$))"
+
 
 # Kun faste kategorier; aldri tegn, tekst eller modellrespons i diagnostikken.
 EDGE_CLASSES = frozenset({"letter", "mark", "punctuation", "symbol", "separator", "control", "number", "other"})
@@ -88,7 +119,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     extra_digits = "".join(sorted({ch for ch in source if ch.isnumeric() and not ch.isdecimal()}))
     digit_pattern = r"\d+" if not extra_digits else r"[\d" + re.escape(extra_digits) + "]+"
     pieces = re.split(
-        "(" + value_pattern.pattern + "|" + digit_pattern + "|" + _LINE_BREAKS + ")",
+        "(" + _ENVELOPE + "|" + value_pattern.pattern + "|" + digit_pattern + "|" + _LINE_BREAKS + ")",
         source, flags=re.IGNORECASE,
     )
     fields = {}
@@ -115,8 +146,6 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         return reject("fragment_limit")
     if any(any(c.isnumeric() for c in fragment) for fragment in fields.values()):
         return reject("source_digit")
-    items = list(fields.items())
-    batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
     output = {}
     calls = 0
 
@@ -145,6 +174,16 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             return None
         return value
 
+    if ({"Receita líquida", "Lucro bruto", "Lucro operacional"} <= by_text.keys()
+            and len(row_signature(source)) >= 2):
+        for key, fragment in fields.items():
+            if fragment in _INCOME_LABELS:
+                translated = clean(_INCOME_LABELS[fragment], "batch")
+                if translated is None:
+                    return reject("invalid_batch")
+                output[key] = translated
+    items = [(key, text) for key, text in fields.items() if key not in output]
+    batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
     while batches:
         if calls >= MAX_CALLS:
             return reject("call_budget")
