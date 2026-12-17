@@ -359,6 +359,30 @@ async function checkRichMobileViews(session) {
   }
 }
 
+async function checkFxExposureAtCurrentRate(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (url === "/api/dashboard/summary") return Response.json({
+        ready: true, bmob3_price: 20, bemobi_shares: 10000000, brl_nok: 1.79, bemobi_value_mnok: 358
+      });
+      if (url === "/api/fx/dashboard") return Response.json({
+        ready: true, current: {source: "EXCHANGERATE_DEV", brl_nok: 1.81}, series: []
+      });
+      return originalFetch(url, init);
+    };
+  `});
+  try {
+    await session.evaluate("history.replaceState(null, '', '#brl-nok')");
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, "document.querySelector('.fxTable tr.current')?.textContent.includes('362 MNOK')", "Bemobi-verdi ved dagens kurs");
+    const headline = await session.evaluate("document.querySelector('.fxExposureHeadline strong').textContent");
+    if (headline !== "362 MNOK") throw new Error(`Bemobi-posten viser ${headline} ved dagens verdi på 362 MNOK`);
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier: script.identifier});
+  }
+}
+
 async function checkNavAfterResume(session) {
   const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
     localStorage.removeItem("otello.dashboard.bootstrap.v3");
@@ -633,6 +657,7 @@ async function main() {
   await checkCashWithoutMandate(session);
   await checkOverviewNavInitialFailure(session);
   await checkNavAfterResume(session);
+  await checkFxExposureAtCurrentRate(session);
   session.close();
 }
 

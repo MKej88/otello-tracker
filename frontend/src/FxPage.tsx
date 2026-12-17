@@ -351,8 +351,6 @@ export default function FxPage() {
   const holdingShares = summary?.bemobi_insights?.holding_shares ?? summary?.bemobi_shares;
   const ownershipPct = summary?.bemobi_insights?.ownership_pct;
   const sharesOutstanding = summary?.shares_outstanding;
-  const bemobiValueM = summary?.bemobi_value_mnok
-    ?? (finite(bmob3) && finite(holdingShares) && finite(spot) ? bmob3 * holdingShares * spot / MILLION : null);
   const exposure = summaryRefreshFailed ? null : fxExposurePerRate(bmob3, holdingShares, sharesOutstanding);
   const m1 = fx.periods?.m1?.brl_nok_pct ?? summary?.brl_nok_insights?.month_pct;
 
@@ -415,6 +413,7 @@ export default function FxPage() {
       : null;
     return { move, scenarioFx, valueM, deltaM, deltaPerShare };
   });
+  const bemobiValueM = sensitivity.find(row => row.move === 0)?.valueM ?? summary?.bemobi_value_mnok;
 
   const activeDriver = fx.periods?.[driverPeriod];
   const activeDriverLabel = {d1:"siste kursdag", m1:"siste måned", ytd:"hittil i år", y1:"siste år"}[driverPeriod];
