@@ -157,13 +157,14 @@ def _valuation_payload(
     ev_anchor: dict[str, Any],
 ) -> dict[str, Any]:
     total_shares = int(ownership.get("bemobi_total_shares") or 0)
-    ttm_net_income = sum(
-        float(item["adjusted_net_income_mbrl"]) for item in ttm_quarters
-    )
-    ttm_ebitda = sum(float(item["adjusted_ebitda_mbrl"]) for item in ttm_quarters)
-    ttm_adjusted_fcf = sum(
-        float(item["adjusted_cash_generation_mbrl"]) for item in ttm_quarters
-    )
+    consecutive = _quarters_are_consecutive(ttm_quarters)
+
+    def adjusted_total(key: str) -> float | None:
+        return sum(float(item[key]) for item in ttm_quarters) if consecutive else None
+
+    ttm_net_income = adjusted_total("adjusted_net_income_mbrl")
+    ttm_ebitda = adjusted_total("adjusted_ebitda_mbrl")
+    ttm_adjusted_fcf = adjusted_total("adjusted_cash_generation_mbrl")
     reported_values = [
         _number(item.get("reported_net_income_parent_mbrl")) for item in ttm_quarters
     ]
@@ -174,21 +175,19 @@ def _valuation_payload(
     ]
     reported_ttm = (
         sum(float(value) for value in reported_values if value is not None)
-        if all(value is not None for value in reported_values)
-        and _quarters_are_consecutive(ttm_quarters)
+        if consecutive and all(value is not None for value in reported_values)
         else None
     )
     anchor_ebit = float(ev_anchor["ttm_ebit_mbrl"])
     anchor_net_debt = float(ev_anchor["net_debt_mbrl"])
     adjusted_eps = (
-        None if total_shares <= 0 else ttm_net_income * 1_000_000 / total_shares
+        None if total_shares <= 0 or ttm_net_income is None
+        else ttm_net_income * 1_000_000 / total_shares
     )
 
     first_period = str(ttm_quarters[0].get("period") or "")
     last_period = str(ttm_quarters[-1].get("period") or "")
-    period = (
-        f"TTM {first_period}–{last_period}" if first_period and last_period else "TTM"
-    )
+    period = f"TTM {first_period}–{last_period}" if consecutive else "TTM"
     ev_anchor_period = str(ev_anchor.get("period") or "")
     ev_anchor_is_current = bool(last_period and ev_anchor_period == last_period)
 
@@ -203,10 +202,13 @@ def _valuation_payload(
 
     if price_brl is not None and price_brl > 0 and total_shares > 0:
         market_cap_mbrl = price_brl * total_shares / 1_000_000
-        pe_ttm = market_cap_mbrl / ttm_net_income
-        price_to_ebitda_ttm = market_cap_mbrl / ttm_ebitda
-        earnings_yield_pct = ttm_net_income / market_cap_mbrl * 100
-        adjusted_fcf_yield_pct = ttm_adjusted_fcf / market_cap_mbrl * 100
+        if ttm_net_income is not None:
+            pe_ttm = market_cap_mbrl / ttm_net_income
+            earnings_yield_pct = ttm_net_income / market_cap_mbrl * 100
+        if ttm_ebitda is not None:
+            price_to_ebitda_ttm = market_cap_mbrl / ttm_ebitda
+        if ttm_adjusted_fcf is not None:
+            adjusted_fcf_yield_pct = ttm_adjusted_fcf / market_cap_mbrl * 100
         if ev_anchor_is_current:
             enterprise_value_mbrl = market_cap_mbrl + anchor_net_debt
             ev_ebit_ttm = (
