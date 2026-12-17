@@ -121,6 +121,30 @@ def test_reported_ttm_requires_four_consecutive_quarters() -> None:
         assert valuation["reported_net_income_ttm_complete"] is False
 
 
+def test_adjusted_ttm_requires_four_consecutive_quarters() -> None:
+    # A partial 3Q26 was filtered out before the complete 4Q26 arrived.
+    quarters = _quarters("3Q26")
+    quarters[-1]["period"] = "4Q26"
+
+    for builder in (reference_valuation_payload, worker_valuation_payload):
+        valuation = builder(22.8, _ownership(), quarters, _anchor("4Q26"))
+        for key in (
+            "adjusted_net_income_ttm_mbrl",
+            "adjusted_ebitda_ttm_mbrl",
+            "adjusted_fcf_ttm_mbrl",
+            "adjusted_eps_ttm_brl",
+            "pe_ttm",
+            "price_to_ebitda_ttm",
+            "earnings_yield_pct",
+            "adjusted_fcf_yield_pct",
+        ):
+            assert valuation[key] is None, key
+        assert valuation["scenarios"] == []
+        assert valuation["period"] == "TTM"
+        assert valuation["market_cap_mbrl"] is not None
+        assert valuation["ev_ebit_ttm"] is not None
+
+
 def test_ttm_loss_does_not_produce_a_negative_distribution() -> None:
     valuation = {
         "period": "TTM 3Q25–2Q26",
