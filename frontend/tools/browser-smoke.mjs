@@ -359,6 +359,24 @@ async function checkRichMobileViews(session) {
   }
 }
 
+async function checkNewsInitialFailure(session) {
+  // Reload to clear the navigation cache, then fail only the news API.
+  await session.send("Network.enable");
+  await session.send("Network.setBlockedURLs", {urls: ["*/api/news-events*"]});
+  try {
+    await session.evaluate("history.replaceState(null, '', '#nyheter')");
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, `document.querySelector('h1')?.textContent === "Nyheter og hendelser"
+      && Boolean(document.querySelector('.investorTopbarStatus.stale'))`, "feil ved første nyhetshenting");
+    const failed = await session.evaluate(`Boolean(document.querySelector('.resourceNotice[role="alert"]'))
+      && !document.querySelector('.loadingPlaceholderNews, .loadingPlaceholderCalendar, .newsStaleNote')
+      && !document.querySelector('.investorTopbarStatus').textContent.includes('viser siste')`);
+    if (!failed) throw new Error("Nyheter må vise hentefeil uten å påstå at tidligere data vises.");
+  } finally {
+    await session.send("Network.setBlockedURLs", {urls: []});
+  }
+}
+
 async function main() {
   const debugPort = await waitForDevtools();
   const page = await jsonFetch(
@@ -556,6 +574,7 @@ async function main() {
   console.log("Mobilvisning kontrollert for alle 12 sider ved 320, 390 og 768 px.");
   console.log("Browser-smoke bestått for Oversikt, NAV, Historikk, Tilbakekjøpsprogram, Bemobi, Konsensus, Nyheter og Datakvalitet.");
   await checkRichMobileViews(session);
+  await checkNewsInitialFailure(session);
   session.close();
 }
 
