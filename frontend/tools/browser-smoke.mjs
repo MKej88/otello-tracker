@@ -223,6 +223,27 @@ async function clickView(session, label, heading, readySelector) {
   }
 }
 
+async function checkSensitivityLabels(session) {
+  await waitFor(session, "document.querySelector('.sensitivityRangeActions button') != null", "NAV-matrise");
+  await session.evaluate("document.querySelector('.sensitivityRangeActions button').click()");
+  await session.evaluate(`(() => {
+    const values = ["20,01", "20,03", "0,01", "1,801", "1,803", "0,001"];
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    document.querySelectorAll(".sensitivityRangeEditor input").forEach((input, i) => {
+      setValue.call(input, values[i]);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  })()`);
+  await session.evaluate("document.querySelector('.sensitivityRangeEditor').requestSubmit()");
+  await waitFor(session, "document.querySelectorAll('.sensitivityCell').length === 9", "egendefinert 3 × 3-matrise");
+  const labels = await session.evaluate(`[...document.querySelectorAll(".sensitivityTable th:not(.axisCorner)")].map(th => th.textContent.trim())`);
+  const last = await session.evaluate(`document.querySelector(".sensitivityTable tr:last-child td:last-child button").getAttribute("aria-label")`);
+  if (labels.join("|") !== "R$ 20,01|R$ 20,02|R$ 20,03|1,801|1,802|1,803"
+      || !last.startsWith("Bemobi R$ 20,03, BRL/NOK 1,803:")) {
+    throw new Error(`Feil kurser i NAV-matrisen: ${labels.join(" | ")} / ${last}`);
+  }
+}
+
 async function checkRichMobileViews(session) {
   // A real historical Worker response was already compared with SQLite in CI.
   // Replay that response plus two explicitly synthetic UI payloads only in a
@@ -484,6 +505,7 @@ async function main() {
         `Boolean(document.querySelector(${JSON.stringify(readySelector)})) && !document.querySelector('.loadingPlaceholderPage')`,
         `ferdig mobilvisning ${heading} ved ${width}px`
       );
+      if (slug === "nav-sensitivitet" && width === 390) await checkSensitivityLabels(session);
       if (slug === "tilbakekjop" && buybackSelector === ".buybackNotice") {
         const notice = await session.evaluate("document.querySelector(\'.buybackNotice\')?.textContent");
         if (!notice?.includes("NO_ACTIVE_PROGRAM")) throw new Error(`Tilbakekjøpsstatus samsvarer ikke med API ved ${width}px.`);

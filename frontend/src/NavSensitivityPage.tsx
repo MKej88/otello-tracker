@@ -108,6 +108,9 @@ function finite(value: number | null | undefined): value is number {
 }
 
 const numberFormatters = new Map<number, Intl.NumberFormat>();
+// buildRange keeps up to four decimals. Preserve those while retaining the default axis widths.
+const priceAxis = new Intl.NumberFormat("nb-NO", { minimumFractionDigits: 1, maximumFractionDigits: 4 });
+const fxAxis = new Intl.NumberFormat("nb-NO", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
 function formatNumber(value: number | null | undefined, digits = 2) {
   if (!finite(value)) return "—";
@@ -544,7 +547,7 @@ export default function NavSensitivityPage() {
                 <th className="axisCorner">BRL/NOK ↓<br />Bemobi →</th>
                 {bemobiPrices.map((price, priceIndex) => (
                   <th className={marketBemobiInRange && priceIndex === nearestBemobi ? "nearestAxis" : ""} key={price}>
-                    R$ {formatNumber(price, 1)}
+                    R$ {priceAxis.format(price)}
                   </th>
                 ))}
               </tr>
@@ -552,7 +555,7 @@ export default function NavSensitivityPage() {
             <tbody>
               {brlRates.map((fx, fxIndex) => (
                 <tr key={fx}>
-                  <th className={marketBrlInRange && fxIndex === nearestBrl ? "nearestAxis" : ""}>{formatNumber(fx, 2)}</th>
+                  <th className={marketBrlInRange && fxIndex === nearestBrl ? "nearestAxis" : ""}>{fxAxis.format(fx)}</th>
                   {bemobiPrices.map((price, priceIndex) => {
                     const scenario = makeScenario(inputs, price, fx);
                     const isNearestMarket = marketBemobiInRange
@@ -563,7 +566,7 @@ export default function NavSensitivityPage() {
                     return (
                       <td key={`${fx}-${price}`}>
                         <button
-                          aria-label={`Bemobi R$ ${formatNumber(price, 1)}, BRL/NOK ${formatNumber(fx, 2)}: ${modeValue(mode, scenario)}`}
+                          aria-label={`Bemobi R$ ${priceAxis.format(price)}, BRL/NOK ${fxAxis.format(fx)}: ${modeValue(mode, scenario)}`}
                           className={`sensitivityCell ${scenarioTone(scenario.upsidePct)}${isSelected ? " selected" : ""}`}
                           onClick={() => selectScenario({ bemobiPrice: price, brlNok: fx })}
                           type="button"
