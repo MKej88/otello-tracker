@@ -90,3 +90,11 @@ Den norske utgaven har «1. kvartal 2026» i 306 og «3. kvartal 2026» i 8624. 
 Dokument 250 brukte sitt ene gjenopptak 16. desember kl. 23.30 norsk tid. Del 19 var lagret. Første gruppe i tallgjenopprettingen for del 20 ble avvist på grunn av tegnsetting i svaret. Diagnostikken identifiserer gruppen, men lagrer ingen svartekst som kan vise nøyaktig hvilket felt som feilet.
 
 [Årsregnskapet fra CVM](https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?Tela=ext&descTipo=IPE&CodigoInstituicao=1&numProtocolo=1349482&numSequencia=874208&numVersao=1) ga 66 deler ved lokal gjenskaping. Alle 16 feltene i første gruppe kan oversettes med faste regnskapsuttrykk. En lokal prøve som lot øvrige felt stå uendret, bevarte alle 27 tallradene i del 20. Ukjente uttrykk krever fortsatt modellbehandling i drift. Endringen gir ingen nye forsøk og endrer ingen krav til tall eller rekkefølge.
+
+[Lesekontrollen etter #1272](https://github.com/MKej88/otello-tracker/actions/runs/49982057912/job/154065281995) åpnet den norske PDF-en for dokument 251 (80 sider). Kildeidentitet, gjengivelse fra lagret tekst, tall og samsvar mellom prosent og tallord ble bekreftet. Ingen tallforekomster manglet eller var lagt til. Den strenge sammenligningen av sammendraget fant derimot 10 av 14 ulike tekstverdier uten direkte treff.
+
+### Sammenligning av tall i sammendrag
+
+Lesediagnostikken beholder den strenge sammenligningen og teller også antall ulike tallstørrelser uten direkte treff etter justering for skrivemåte (`summary_unmatched_magnitudes`). Sammenligningen ser bort fra plasseringen av R$ og BRL, punktum mellom tusengrupper og tegnsetting etter beløp. Mellomrom mellom tusengrupper godtas bare i norsk sammendrag, slik at to kolonner i en kildetabell ikke slås sammen. Desimalkomma, prosent og datoer beholdes uten avrunding.
+
+I lokal sammenligning mot CVM ga 7538, 7537, 5282, 1475 og 292 henholdsvis 12, 9, 2, 8 og 10 ulike tallstørrelser. Alle forekom i sine respektive kilder. Dette er en hjelp til manuell kontroll. Et treff sier ikke om fortegn, valuta, skala, regnskapspost eller periode er riktig. Ingen tall fra sammendraget sendes til loggen, og resultatet påvirker ikke publisering.
