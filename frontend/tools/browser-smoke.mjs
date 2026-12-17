@@ -359,6 +359,30 @@ async function checkRichMobileViews(session) {
   }
 }
 
+async function checkNavAfterResume(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    localStorage.removeItem("otello.dashboard.bootstrap.v3");
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (url === "/api/dashboard/bootstrap") return Response.json({
+        economic: {ready: true, nav_per_share: 19.25}, summary: {}, quotes: {}, buyback: {}, events: {}
+      });
+      if (url === "/api/dashboard/economic") return Response.json({ready: true, nav_per_share: 19.37});
+      return originalFetch(url, init);
+    };
+  `});
+  try {
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, "document.querySelector('.overviewNavCardV3 h2')?.textContent.includes('19,25')", "første NAV");
+    await session.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await waitFor(session, "document.querySelector('.overviewNavCardV3 h2')?.textContent.includes('19,37')", "oppdatert NAV");
+    await clickView(session, "NAV", "NAV", ".navHeadline");
+    await waitFor(session, "document.querySelector('.navHeadline h2')?.textContent.includes('19,37')", "oppdatert NAV etter sidebytte");
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier: script.identifier});
+  }
+}
+
 async function checkOverviewNavInitialFailure(session) {
   // A cached bootstrap or the dedicated endpoint can each supply NAV.
   await session.send("Network.enable");
@@ -608,6 +632,7 @@ async function main() {
   await checkNewsInitialFailure(session);
   await checkCashWithoutMandate(session);
   await checkOverviewNavInitialFailure(session);
+  await checkNavAfterResume(session);
   session.close();
 }
 
