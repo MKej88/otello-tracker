@@ -981,7 +981,7 @@ def test_saved_checkpoint_audit_is_bounded_and_does_not_trust_a_bad_digest(tmp_p
             "translation_sha256": hashlib.sha256(text.encode()).hexdigest() if n == 19 else "bad"}))
 
     assert diag.inspect_saved_part(tmp_path, download) == {
-        "status": "checked", "chunk-0019": "verified", "chunk-0020": "invalid"}
+        "status": "checked", "terms_source_match": False, "chunk-0019": "verified", "chunk-0020": "invalid"}
     assert calls == [19, 20]
 
 
@@ -997,7 +997,7 @@ def test_format_progress_redacts_untrusted_metadata(capsys):
             INSERT INTO sources VALUES(1,'CVM');
             CREATE TABLE source_documents(id INTEGER,source_id INTEGER,document_type TEXT,
                 translation_status TEXT,translation_attempts INTEGER,metadata_json TEXT,
-                translation_processed_at TEXT,translation_error TEXT);
+                translation_processed_at TEXT,translation_error TEXT,published_at TEXT);
         """)
         def query(sql, params):
             assert sql.strip().startswith("SELECT")
@@ -1008,7 +1008,7 @@ def test_format_progress_redacts_untrusted_metadata(capsys):
             meta = {"translation_format_retry_1612":{"secret":"private"}}
             if doc == 250:
                 meta["translation_resume_250"] = {}
-            db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','PENDING',2,?,NULL,NULL)",
+            db.execute("INSERT INTO source_documents VALUES(?,1,'CVM_IPE_METADATA','PENDING',2,?,NULL,NULL,'2025-03-20')",
                        (doc, json.dumps(meta)))
         diag.collect_format_progress(query)
         output = capsys.readouterr().out
@@ -1017,6 +1017,7 @@ def test_format_progress_redacts_untrusted_metadata(capsys):
         assert [r["id"] for r in rows if r["resumed"]] == [250]
         assert len(rows) == 5 and all(r["staged"] for r in rows)
         assert not rows[0]["interrupted_claim"]
+        assert not rows[0]["terms_failure"] and not rows[0]["queue_idle"] and not rows[0]["terms_queued"]
         db.execute("""UPDATE source_documents SET translation_status='PROCESSING',translation_attempts=3,
             translation_processed_at='2026-12-16T15:32:57.263Z',metadata_json=? WHERE id=250""",
             (json.dumps({"translation_format_retry_1612":{"previous_processed_at":"2026-12-13T18:31:12.546Z"}}),))

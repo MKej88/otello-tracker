@@ -882,8 +882,63 @@ async def resume_interrupted_250(repository, bucket, provider, *, now=None):
     if len(rows) != 1:
         return None
     row = rows[0]
+    verified = await _verified_progress_250(bucket, provider, row)
+    if not verified:
+        return None
+    part, digest = verified
+    result = await repository.run(RESUME_250_UPDATE, (
+        part, digest, row["url"], row["external_id"], row["published_at"],
+        row["metadata_json"], row["content_sha256"], row["translated_pdf_key"],
+    ))
+    if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+        return {"status": "requeued", "document_id": 250, "kind": "resume_250"}
+    return None
+
+
+# Only the failure after the single resume above. The new marker records
+# permission consumed, while the original verified source marker continues
+# to bind every subsequent part to the same PDF and per-claim limits.
+TERMS_250_CHUNK_SHA256 = "d1e4f21a48658e0f9039016b5c2376ab05e6e723ce5f6573d09fdd9821f5962a"
+TERMS_250_GUARD = """
+sd.id=250 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND substr(sd.published_at,1,10)='2025-03-20'
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND sd.translation_processed_at='2026-12-16T22:33:08.870Z'
+ AND sd.translation_error='value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_extract(sd.metadata_json,'$.translation_format_retry_1612.previous_processed_at')='2026-12-13T18:31:12.546Z'
+   AND json_extract(sd.metadata_json,'$.translation_resume_250.previous_processed_at')='2026-12-16T15:32:57.263Z'
+   AND json_extract(sd.metadata_json,'$.translation_resume_250.previous_attempts')=3
+   AND json_extract(sd.metadata_json,'$.translation_resume_250.verified_part')='chunk-0019'
+   AND json_extract(sd.metadata_json,'$.translation_resume_250.verified_pdf_sha256')
+       =json_extract(sd.metadata_json,'$.translation_format_retry_1612.verified_pdf_sha256')
+   AND json_type(sd.metadata_json,'$.translation_terms_retry_250') IS NULL
+ ELSE 0 END
+"""
+TERMS_250_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code FROM source_documents sd WHERE """ + TERMS_250_GUARD + " AND " + BUSY
+TERMS_250_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=translation_attempts-1,
+ translation_processed_at=NULL,translation_error=NULL,extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_terms_retry_250',
+ json_object('previous_attempts',translation_attempts,'previous_processed_at',translation_processed_at,
+ 'verified_part',?,'verified_pdf_sha256',?,'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + TERMS_250_GUARD + " AND " + BUSY + """
+ AND sd.url=? AND sd.external_id IS ? AND sd.published_at=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+async def _verified_progress_250(bucket, provider, row, *, require_terms=False):
     marker, digest = recovery_source_digest(json.loads(row["metadata_json"]))
     if marker != "translation_format_retry_1612" or not filing_identity(row["url"]):
+        return None
+    if require_terms and filing_identity(row["url"]) != ("1349482", "874208", "1"):
         return None
     raw = await read_translation_mirror(bucket, row["url"], delivery=row["published_at"][:10])
     if hashlib.sha256(raw).hexdigest() != digest or not verified_pdf_hash(row, raw):
@@ -893,17 +948,35 @@ async def resume_interrupted_250(repository, bucket, provider, *, now=None):
     if (len(chunks) != 66 or _ordered_normalized_values(text) !=
             _ordered_normalized_values("\n\n".join(part for _, part in chunks))):
         return None
+    if require_terms and (chunks[19][0] != "chunk-0020"
+                          or hashlib.sha256(chunks[19][1].encode()).hexdigest() != TERMS_250_CHUNK_SHA256):
+        return None
     part, original = chunks[18]
     identity = _checkpoint_identity(digest, text, provider.model)
     if part != "chunk-0019" or not await _read_translation_checkpoint(
             bucket, _part_identity(identity, part, original), original):
         return None
-    result = await repository.run(RESUME_250_UPDATE, (
+    return part, digest
+
+
+async def requeue_terms_250(repository, bucket, provider, *, now=None):
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not format_1612_retry_open(now)):
+        return None
+    rows = await repository.all(TERMS_250_SELECT, ())
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    verified = await _verified_progress_250(bucket, provider, row, require_terms=True)
+    if not verified:
+        return None
+    part, digest = verified
+    result = await repository.run(TERMS_250_UPDATE, (
         part, digest, row["url"], row["external_id"], row["published_at"],
         row["metadata_json"], row["content_sha256"], row["translated_pdf_key"],
     ))
     if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
-        return {"status": "requeued", "document_id": 250, "kind": "resume_250"}
+        return {"status": "requeued", "document_id": 250, "kind": "terms_retry_250"}
     return None
 
 
@@ -933,6 +1006,9 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         if targeted is not None:
             return targeted
         targeted = await requeue_text_only_failure(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_terms_250(repository, bucket, provider)
         if targeted is not None:
             return targeted
         targeted = await requeue_format_1612_failure(repository, bucket, provider)

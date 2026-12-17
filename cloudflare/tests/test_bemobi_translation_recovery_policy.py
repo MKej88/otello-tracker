@@ -794,3 +794,95 @@ def test_only_a_fully_verified_prefix_restores_normal_budget_for_250():
                 assert write.await_count == trace["parts_saved"] == count
                 assert (result is None) == (count == 1)
     asyncio.run(scenario())
+
+
+def test_terms_250_only_exact_failure_once_after_queue_idle():
+    import hashlib
+    from bemobi_document_translation import _checkpoint_identity, _part_identity, recovery_source_digest, run_translation_queue
+    from bemobi_translation_recovery import requeue_terms_250
+
+    async def scenario():
+        repo = Repository()
+        stamp = "2026-12-16T22:33:08.870Z"
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        repo.add(250, processed=stamp, error=error)
+        raw = b"verified mirror"
+        digest = hashlib.sha256(raw).hexdigest()
+        chunks = [(f"chunk-{n:04d}", f"parte {n}") for n in range(1, 67)]
+        source = "\n\n".join(part for _, part in chunks)
+        url = ("https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?CodigoInstituicao=1"
+               "&descTipo=IPE&numProtocolo=1349482&numSequencia=874208&numVersao=1")
+        meta = {"is_latest_version": True, "translation_attempt_policy": TRANSLATION_ATTEMPT_POLICY,
+                "translation_format_retry_1612": {"verified_pdf_sha256": digest,
+                    "previous_processed_at": "2026-12-13T18:31:12.546Z", "queued_at": "2026-12-16T08:00:00.000Z"},
+                "translation_resume_250": {"verified_pdf_sha256": digest, "verified_part": "chunk-0019",
+                    "previous_processed_at": "2026-12-16T15:32:57.263Z", "previous_attempts": 3}}
+        repo.db.execute("UPDATE source_documents SET published_at='2025-03-20',metadata_json=?,url=?",
+                        (json.dumps(meta), url))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+
+        async def retry(at=now):
+            return await requeue_terms_250(repo, None, provider, now=at)
+
+        with patch("bemobi_translation_recovery.read_translation_mirror", new=AsyncMock(return_value=raw)) as read, \
+             patch("bemobi_translation_recovery.extract_pdf_text", return_value=source), \
+             patch("bemobi_translation_recovery.stable_chunks", return_value=chunks), \
+             patch("bemobi_translation_recovery._read_translation_checkpoint", new=AsyncMock(return_value=None)) as saved:
+            assert await retry(now.replace(day=30)) is None
+            for field, value in (("translation_processed_at", "2026-12-16T22:33:08.871Z"),
+                                 ("translation_error", error + "!"), ("translation_attempts", 4),
+                                 ("translation_status", "READY"), ("url", url.replace("874208", "874209")),
+                                 ("metadata_json", json.dumps(dict(meta, is_latest_version=False))),
+                                 ("metadata_json", json.dumps(dict(meta, translation_resume_250={}))),
+                                 ("id", 251)):
+                repo.db.execute("SAVEPOINT changed")
+                repo.db.execute(f"UPDATE source_documents SET {field}=?", (value,))
+                assert await retry() is None
+                repo.db.execute("ROLLBACK TO changed")
+                repo.db.execute("RELEASE changed")
+            repo.add(252, status="PENDING", attempts=2)
+            assert await retry() is None
+            read.assert_not_awaited()
+            repo.db.execute("UPDATE source_documents SET translation_status='READY' WHERE id=252")
+            assert await retry() is None  # unrecognized part 20
+            saved.assert_not_awaited()
+            with patch("bemobi_translation_recovery.TERMS_250_CHUNK_SHA256", hashlib.sha256(b"parte 20").hexdigest()):
+                read.return_value = b"different mirror"
+                assert await retry() is None
+                saved.assert_not_awaited()
+                read.return_value = raw
+                assert await retry() is None
+                identity = _checkpoint_identity(digest, source, provider.model)
+                saved.assert_awaited_once_with(None, _part_identity(identity, *chunks[18]), "parte 19")
+
+                async def concurrent_change(*args):
+                    repo.db.execute("UPDATE source_documents SET translation_error='new' WHERE id=250")
+                    return "del 19"
+
+                saved.side_effect = concurrent_change
+                assert await retry() is None
+                repo.db.execute("UPDATE source_documents SET translation_error=? WHERE id=250", (error,))
+                saved.side_effect = None
+                saved.return_value = "del 19"
+                with patch("datetime.datetime", wraps=datetime) as clock, \
+                     patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock()) as probe:
+                    clock.now.return_value = now
+                    probe.return_value = {"status": "error"}
+                    assert (await run_translation_queue(repo, object(), provider, limit=1))["selected"] == 0
+                    probe.return_value = {"status": "ok"}
+                    result = await run_translation_queue(repo, object(), provider, limit=1)
+                    assert result["numeric_recovery_campaign"]["kind"] == "terms_retry_250"
+                    assert result["selected"] == 0 and result["queue"]["pending"] == 1
+                row = repo.db.execute("SELECT * FROM source_documents WHERE id=250").fetchone()
+                assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+                state = json.loads(row["metadata_json"])
+                marker = state["translation_terms_retry_250"]
+                assert marker["previous_processed_at"] == stamp and marker["verified_part"] == "chunk-0019"
+                assert recovery_source_digest(state) == ("translation_format_retry_1612", digest)
+                assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=252").fetchone()[0] == "READY"
+                repo.db.execute("""UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,
+                    translation_processed_at=?,translation_error=? WHERE id=250""", (stamp, error))
+                assert await retry() is None
+
+    asyncio.run(scenario())

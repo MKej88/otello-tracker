@@ -98,3 +98,11 @@ Dokument 250 brukte sitt ene gjenopptak 16. desember kl. 23.30 norsk tid. Del 19
 Lesediagnostikken beholder den strenge sammenligningen og teller også antall ulike tallstørrelser uten direkte treff etter justering for skrivemåte (`summary_unmatched_magnitudes`). Sammenligningen ser bort fra plasseringen av R$ og BRL, punktum mellom tusengrupper og tegnsetting etter beløp. Mellomrom mellom tusengrupper godtas bare i norsk sammendrag, slik at to kolonner i en kildetabell ikke slås sammen. Desimalkomma, prosent og datoer beholdes uten avrunding.
 
 I lokal sammenligning mot CVM ga 7538, 7537, 5282, 1475 og 292 henholdsvis 12, 9, 2, 8 og 10 ulike tallstørrelser. Alle forekom i sine respektive kilder. Dette er en hjelp til manuell kontroll. Et treff sier ikke om fortegn, valuta, skala, regnskapspost eller periode er riktig. Ingen tall fra sammendraget sendes til loggen, og resultatet påvirker ikke publisering.
+
+### Ett nytt forsøk for dokument 250 etter #1272
+
+[Lesediagnosen 17. desember](https://github.com/MKej88/otello-tracker/actions/runs/49986119360/job/154078549808) bekreftet fortsatt samme tallfeil fra 16. desember kl. 23.33 norsk tid, tredje forsøk, med verifisert del 19 av 66. Del 20 var utilgjengelig.
+
+Den ordinære køen får prøve akkurat denne feilen én gang til innen den eksisterende fristen 30. desember kl. 01.00 norsk tid. Køen må være ledig for gjenopptak, og modelltesten må lykkes. Før oppdateringen kontrolleres CVM-identiteten, arkivert original mot begge tidligere hasher, oppdelingen, teksthashen for del 20 og den lagrede oversettelsen av del 19. Kildeteksten i del 20 er den som ble brukt til å kontrollere regnskapsuttrykkene i #1272.
+
+Oppdateringen kontrollerer tilstanden på nytt og lagrer en permanent engangsmarkør samtidig som én ordinær behandling blir tilgjengelig. Første behandling starter tidligst neste halvtimekjøring. Lesediagnosen viser separat om den opprinnelige feilen fortsatt matcher, om køen er ledig, om kildeteksten i del 20 stemmer og om engangsmarkøren er satt. Vellykket oversettelse krever egen etterkontroll av den ferdige PDF-en.
