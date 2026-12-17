@@ -421,6 +421,34 @@ async function checkOverviewNavInitialFailure(session) {
   }
 }
 
+async function checkNavPeriodFailure(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (url === "/api/dashboard/economic") return Response.json({
+        ready: true, nav_per_share: 19.25, composition_ready: true,
+        composition: [{key: "bemobi", label: "Bemobi", amount_mnok: 962.5, per_share_nok: 19.25}]
+      });
+      if (url === "/api/dashboard/nav-periods") return Response.json({ready: false, periods: {}});
+      if (url === "/api/dashboard/discount-history?days=31&max_points=72") return new Response(null, {status: 503});
+      if (String(url).startsWith("/api/dashboard/discount-history?")) return Response.json({estimated: {ready: false}});
+      return originalFetch(url, init);
+    };
+  `});
+  try {
+    await session.evaluate("history.replaceState(null, '', '#nav')");
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, `document.querySelector('.compositionCard .compositionTable')
+      && document.querySelector('.navDriversCard .dataNotice')?.textContent.includes('Kunne ikke hente NAV-historikk')`,
+      "hentefeil for 1 M med tilgjengelig NAV-sammensetning");
+    await session.evaluate("[...document.querySelectorAll('.navDriversCard button')].find(b => b.textContent === '3 M').click()");
+    await waitFor(session, "document.querySelector('.navDriversCard .dataNotice')?.textContent.includes('Venter på nok historiske NAV-observasjoner')",
+      "manglende observasjoner etter bytte til 3 M");
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier: script.identifier});
+  }
+}
+
 async function checkNewsInitialFailure(session) {
   // Reload to clear the navigation cache, then fail only the news API.
   await session.send("Network.enable");
@@ -653,6 +681,7 @@ async function main() {
   console.log("Mobilvisning kontrollert for alle 12 sider ved 320, 390 og 768 px.");
   console.log("Browser-smoke bestått for Oversikt, NAV, Historikk, Tilbakekjøpsprogram, Bemobi, Konsensus, Nyheter og Datakvalitet.");
   await checkRichMobileViews(session);
+  await checkNavPeriodFailure(session);
   await checkNewsInitialFailure(session);
   await checkCashWithoutMandate(session);
   await checkOverviewNavInitialFailure(session);

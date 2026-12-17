@@ -713,6 +713,8 @@ export default function NavPageV2() {
             </div>
             <p className="methodNote">Bemobi deles i aksjekurs og BRL/NOK. Life360 vises med samlet markedsverdieffekt. Bekreftede Bemobi-utdelinger vises først som fordring og deretter som utbetalt kontant; overgangen påvirker ikke NAV. Øvrig kontantendring fordeles på drift og renteinntekter. Tilbakekjøp vises som nettoeffekten av kontantbruk og færre aksjer. NAV/aksje-effekter avrundes symmetrisk.</p>
           </>
+        ) : period.key !== "1y" && failed ? (
+          <p className="dataNotice" role="alert">Kunne ikke hente NAV-historikk.</p>
         ) : (
           <p className="dataNotice">{period.key === "1y" && annualFailed ? "Kunne ikke hente 1-årshistorikken." : "Venter på nok historiske NAV-observasjoner for valgt periode."}</p>
         )}
