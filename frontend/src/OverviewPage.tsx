@@ -435,7 +435,7 @@ export default function OverviewPage() {
     REFRESH_MS,
     true,
   );
-  const { data: nav } = usePollingResource<EstimatedNav>(
+  const { data: nav, refreshFailed: navRefreshFailed } = usePollingResource<EstimatedNav>(
     "/api/dashboard/economic",
     REFRESH_MS,
     true,
@@ -501,7 +501,11 @@ export default function OverviewPage() {
       <section className="overviewHeroGrid">
         <article className="card cardPrimary overviewNavCard overviewNavCardV3">
           <span className="label">ESTIMERT NAV</span>
-          <h2 className="numeric">{nav?.ready ? `${formatNumber(nav.nav_per_share, 2)} kr` : <LoadingPlaceholder variant="number" label="Laster estimert NAV" />}</h2>
+          <h2 className="numeric">
+            {nav?.ready ? `${formatNumber(nav.nav_per_share, 2)} kr`
+              : nav != null || navRefreshFailed ? <span role="status">Utilgjengelig</span>
+              : <LoadingPlaceholder variant="number" label="Laster estimert NAV" />}
+          </h2>
           <div className="overviewNavSnapshot">
             <div className="cardSecondary"><span>OTEC</span><strong className="numeric">{summary?.otec_price == null ? "—" : `${formatNumber(summary.otec_price, 2)} kr`}</strong></div>
             <div className="cardSecondary"><span>Rabatt</span><strong className="numeric">{nav?.discount_pct == null ? "—" : `${formatNumber(nav.discount_pct, 1)} %`}</strong></div>
