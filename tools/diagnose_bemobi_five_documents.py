@@ -45,7 +45,7 @@ from bemobi_native_value_replay import (
     marker_diagnostic as marker_diagnostic, replay_one as replay_one,
 )
 from bemobi_translation_recovery import (
-    FORMAT_1612_CASES,
+    FORMAT_1612_CASES, TERMS_250_GUARD, TERMS_250_CHUNK_SHA256,
     GUARD as CAMPAIGN_GUARD, BUSY as CAMPAIGN_IDLE, SELECT_SQL as CAMPAIGN_SELECT_SQL,
     NUMERIC_1207_GUARD, HASH_1475_GUARD, hash_1475_retry_open, BUSY,
     BATCH_1475_GUARD, batch_1475_retry_open,
@@ -958,7 +958,7 @@ def collect_format_progress(query):
     """Track staged work as well as failed attempts, without response text."""
     ids = tuple(FORMAT_DELIVERIES)
     try:
-        rows = query("""SELECT sd.id, sd.translation_status AS status, sd.translation_attempts AS attempts,
+        rows = query(f"""SELECT sd.id, sd.translation_status AS status, sd.translation_attempts AS attempts,
             CASE WHEN json_valid(sd.metadata_json) THEN
                 json_type(sd.metadata_json,'$.translation_format_retry_1612')='object' END AS staged,
             CASE WHEN json_valid(sd.metadata_json) THEN
@@ -966,7 +966,10 @@ def collect_format_progress(query):
             CASE WHEN json_valid(sd.metadata_json) AND sd.id=250 THEN
                 sd.translation_processed_at='2026-12-16T15:32:57.263Z' AND sd.translation_error IS NULL
                 AND json_extract(sd.metadata_json,'$.translation_format_retry_1612.previous_processed_at')
-                    ='2026-12-13T18:31:12.546Z' END AS interrupted_claim
+                    ='2026-12-13T18:31:12.546Z' END AS interrupted_claim,
+            ({TERMS_250_GUARD}) AS terms_failure, ({BUSY}) AS queue_idle,
+            CASE WHEN json_valid(sd.metadata_json) THEN
+                json_type(sd.metadata_json,'$.translation_terms_retry_250')='object' END AS terms_queued
             FROM source_documents sd JOIN sources s ON s.id=sd.source_id
             WHERE s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
               AND sd.id IN (?,?,?,?,?) ORDER BY sd.id""", ids)["results"]
@@ -980,6 +983,8 @@ def collect_format_progress(query):
             safe.append({"id": row["id"], "status": row["status"], "attempts": row["attempts"],
                          "staged": row["staged"] == 1, "resumed": row["resumed"] == 1})
             if row["id"] == 250:
+                safe[-1].update(terms_failure=row["terms_failure"] == 1, queue_idle=row["queue_idle"] == 1,
+                                terms_queued=row["terms_queued"] == 1)
                 safe[-1]["interrupted_claim"] = row["interrupted_claim"] == 1
         print(json.dumps({"format_progress": safe}, sort_keys=True))
     except Exception:
@@ -1402,7 +1407,8 @@ def inspect_saved_part(local, download):
     if len(chunks) != 66 or chunks[18][0] != "chunk-0019":
         return {"status": "unexpected_source"}
     root = _checkpoint_identity(hashlib.sha256(raw).hexdigest(), source, DEFAULT_WORKERS_AI_MODEL)
-    result = {"status": "checked"}
+    result = {"status": "checked",
+              "terms_source_match": hashlib.sha256(chunks[19][1].encode()).hexdigest() == TERMS_250_CHUNK_SHA256}
     for part, original in chunks[18:20]:
         identity = _part_identity(root, part, original)
         path = local / (part + ".json")
