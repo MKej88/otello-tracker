@@ -172,6 +172,37 @@ def test_q3_without_any_margin_does_not_invent_reported_margin():
     assert result["adjusted_ebitda_margin_pct"] is None
 
 
+def test_issuer_release_saves_broker_revenue_in_beat_miss_history(monkeypatch):
+    class PreviewRepository(IssuerRepository):
+        async def first(self, sql, parameters=()):
+            if "fact_type='NEXT_QUARTER'" in sql and parameters == ("3Q26",):
+                return {"payload_json": json.dumps({"estimates": [
+                    {"broker": "BTG Pactual", "metric": "revenue_mbrl", "value_mbrl": 239.8},
+                    {"broker": "BTG Pactual", "metric": "adjusted_ebitda_mbrl", "value_mbrl": 85.5},
+                ]})}
+            return await super().first(sql, parameters)
+
+    async def fetch_pdf(url, *, fetcher=None):
+        return b"%PDF-1.4 test", url, False
+
+    repo = PreviewRepository()
+    monkeypatch.setattr(web, "_fetch_result_payload", fetch_pdf)
+    monkeypatch.setattr(web, "_pdf_text", lambda _: Q3_TEXT)
+    result = asyncio.run(web.sync_latest_result_release(repo, target_date="2026-11-13"))
+    assert result["status"] == "ok"
+    history = next(
+        json.loads(params[4]) for sql, params in repo.writes
+        if "INSERT INTO bemobi_investor_facts" in sql and params[:2] == ("BEAT_MISS", "3Q26")
+    )
+    assert {
+        (row["broker"], row["metric"]): (row["estimate"], row["actual"])
+        for row in history["metrics"]
+    } == {
+        ("BTG Pactual", "revenue_mbrl"): (239.8, 245.3),
+        ("BTG Pactual", "adjusted_ebitda_mbrl"): (85.5, 86.8),
+    }
+
+
 def test_issuer_release_ingests_q3_even_when_cvm_has_no_new_document(monkeypatch):
     repo = IssuerRepository()
 
