@@ -97,6 +97,7 @@ async def _coverage_state(repository) -> dict[str, Any]:
     completed_fingerprint = await _runtime_value(repository, _COMPLETED_WEEKLY_KEY)
     last_success = await _runtime_value(repository, _LAST_SUCCESS_KEY)
     return {
+        "weekly_id": row.get("weekly_id"),
         "latest_weekly_date": row.get("latest_weekly_date"),
         "latest_daily_date": row.get("latest_daily_date"),
         "latest_weekly_fingerprint": _weekly_fingerprint(row),
@@ -170,9 +171,21 @@ async def enrich_newsweb_buybacks_if_due(
         fetcher=fetcher,
     )
     if str(result.get("status") or "").lower() == "ok":
-        if latest_fingerprint:
-            await _set_runtime_value(repository, _COMPLETED_WEEKLY_KEY, latest_fingerprint)
-        await _set_runtime_value(repository, _LAST_SUCCESS_KEY, target_date)
+        # A successful search can be empty or only cover earlier weeks.
+        if changed_weekly_coverage and not any(
+            item.get("buyback_id") == int(state["weekly_id"])
+            and item.get("daily_status") in {"CONFIRMED", "RECONCILED"}
+            for item in result.get("results", [])
+        ):
+            result = {
+                **result,
+                "status": "partial",
+                "error": f"Mangler PDF-avstemming for siste tilbakekjøpsuke ({weekly})",
+            }
+        else:
+            if latest_fingerprint:
+                await _set_runtime_value(repository, _COMPLETED_WEEKLY_KEY, latest_fingerprint)
+            await _set_runtime_value(repository, _LAST_SUCCESS_KEY, target_date)
 
     return {
         **result,
