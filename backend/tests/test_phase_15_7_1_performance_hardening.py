@@ -115,6 +115,8 @@ class _PdfRepository:
     async def first(self, sql: str, parameters=()):
         if "FROM buybacks b" in sql:
             return dict(self.row)
+        if "MAX(trade_date) AS latest_date FROM buyback_daily_transactions" in sql:
+            return {"latest_date": self.row["latest_daily_date"]}
         if "FROM runtime_state" in sql:
             value = self.runtime.get(str(parameters[0]))
             return {"value": value} if value is not None else None
@@ -188,7 +190,12 @@ def test_newsweb_pdf_refresh_runs_when_weekly_fingerprint_changes(monkeypatch) -
     async def heavy(*_args, **_kwargs):
         nonlocal calls
         calls += 1
-        return {"status": "ok", "pdfs_archived": 1, "daily_rows_written": 2}
+        return {
+            "status": "ok",
+            "pdfs_archived": 1,
+            "daily_rows_written": 2,
+            "results": [{"buyback_id": 10, "daily_status": "CONFIRMED"}],
+        }
 
     monkeypatch.setattr(newsweb_pdf_refresh, "enrich_newsweb_buybacks_with_r2", heavy)
     repository = _PdfRepository(
@@ -220,7 +227,7 @@ def test_newsweb_pdf_same_date_correction_changes_fingerprint(monkeypatch) -> No
     async def heavy(*_args, **_kwargs):
         nonlocal calls
         calls += 1
-        return {"status": "ok"}
+        return {"status": "ok", "results": [{"buyback_id": 10, "daily_status": "RECONCILED"}]}
 
     monkeypatch.setattr(newsweb_pdf_refresh, "enrich_newsweb_buybacks_with_r2", heavy)
     repository = _PdfRepository(
@@ -237,6 +244,49 @@ def test_newsweb_pdf_same_date_correction_changes_fingerprint(monkeypatch) -> No
     )
     assert result["refresh_reason"] == "weekly_fingerprint_changed"
     assert calls == 1
+    assert repository.runtime[newsweb_pdf_refresh._COMPLETED_WEEKLY_KEY] == (
+        newsweb_pdf_refresh._weekly_fingerprint(current)
+    )
+
+
+def test_newsweb_pdf_empty_search_retries_changed_week() -> None:
+    async def fetcher(url, **kwargs):
+        return SimpleNamespace(
+            ok=True,
+            text=lambda: json.dumps({
+                "header": {"result.val": 0, "http.code": 200},
+                "data": {"messages": [], "overflow": False},
+            }),
+        )
+
+    repository = _PdfRepository(row=_weekly_row(daily="2026-08-07"))
+    for day in ("2026-08-17", "2026-08-18"):
+        result = asyncio.run(
+            newsweb_pdf_refresh.enrich_newsweb_buybacks_if_due(
+                repository, _Bucket(), target_date=day, fetcher=fetcher
+            )
+        )
+        assert result["skipped"] is False
+        assert result["discovered"] == 0
+        assert result["status"] == "partial"
+        assert repository.writes == []
+
+
+def test_newsweb_pdf_older_attachment_cannot_confirm_correction(monkeypatch) -> None:
+    async def heavy(*_args, **_kwargs):
+        return {"status": "ok", "results": [{"buyback_id": 9, "daily_status": "CONFIRMED"}]}
+
+    monkeypatch.setattr(newsweb_pdf_refresh, "enrich_newsweb_buybacks_with_r2", heavy)
+    repository = _PdfRepository(
+        completed_fingerprint=newsweb_pdf_refresh._weekly_fingerprint(_weekly_row(amount_nok="2990"))
+    )
+    result = asyncio.run(
+        newsweb_pdf_refresh.enrich_newsweb_buybacks_if_due(
+            repository, _Bucket(), target_date="2026-08-17"
+        )
+    )
+    assert result["status"] == "partial"
+    assert repository.writes == []
 
 
 def test_newsweb_pdf_partial_does_not_advance_markers(monkeypatch) -> None:
