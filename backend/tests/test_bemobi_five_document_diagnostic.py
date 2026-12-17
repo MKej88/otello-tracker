@@ -790,6 +790,29 @@ def test_summary_numeric_evidence_distinguishes_missing_and_lexical_mismatch():
     assert "999" not in str(result)
 
 
+def test_summary_magnitude_check_is_separate_from_strict_currency_and_grouping():
+    from diagnose_bemobi_five_documents import summary_numeric_evidence
+    source = "Até R$25.000.000,00, além de R$ 4,6 bilhões. Participação 49%."
+    for space in (" ", "\u00a0", "\u202f"):
+        summary = f"Opptil R$ 25{space}000{space}000,00. I tillegg 4,6 milliarder R$, andel 49 %."
+        result = summary_numeric_evidence(summary, source)
+        assert result["summary_numeric_status"] == "unmatched_lexical_values"
+        assert result["summary_values_subset"] is False
+        assert result["summary_distinct_magnitudes"] == 3
+        assert result["summary_unmatched_magnitudes"] == 0
+        assert "25" not in str(result)
+
+
+def test_summary_magnitudes_never_merge_source_cells_or_round():
+    from diagnose_bemobi_five_documents import summary_numeric_evidence
+    result = summary_numeric_evidence(
+        "Inntekter 239 567 og 4,6. Andel 49 %. Dato 12.03.2025.",
+        "239 567\n4,59 49 12.04.2025",
+    )
+    assert result["summary_distinct_magnitudes"] == result["summary_unmatched_magnitudes"] == 4
+    assert "239" not in str(result)
+
+
 def test_numeric_batch_replay_is_local_and_does_not_emit_source():
     from diagnose_bemobi_five_documents import numeric_batch_replay
     result = numeric_batch_replay("Receita 100\nCustos 200\nMargem 300")

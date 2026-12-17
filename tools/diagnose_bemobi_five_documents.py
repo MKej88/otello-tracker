@@ -1172,6 +1172,20 @@ def checkpoint_attribution(row, source, body, pdf, checkpoint):
     return result
 
 
+def _summary_magnitudes(values):
+    """Numerals only. Currency placement and surrounding prose are not evidence of units."""
+    result = set()
+    for value in values:
+        # The strict matcher also captures a trailing "R$," as a value.
+        token = re.sub(r"^(?:r\$|brl)", "", value).rstrip(".,")
+        if not any(c.isdigit() for c in token):
+            continue
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?%?", token):
+            token = token.replace(".", "")
+        result.add(token)
+    return result
+
+
 def summary_numeric_evidence(summary, source):
     """Strict lexical evidence only; no raw values, rounding guesses or semantic approval."""
     if not summary.strip():
@@ -1179,7 +1193,14 @@ def summary_numeric_evidence(summary, source):
                 "summary_distinct_values": 0, "summary_unmatched_values": 0}
     values = set(_ordered_normalized_values(summary))
     missing = validate_preserved_values(summary, source)
+    # Only group digits in the short Norwegian prose. Adjacent figures in
+    # source tables must never be joined into a new amount.
+    grouped = re.sub(r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\w)",
+                     lambda m: re.sub(r"\s", "", m[0]), summary)
+    numbers = _summary_magnitudes(_ordered_normalized_values(grouped))
     return {"summary_values_subset": not missing,
+            "summary_distinct_magnitudes": len(numbers),
+            "summary_unmatched_magnitudes": len(numbers - _summary_magnitudes(_ordered_normalized_values(source))),
             "summary_numeric_status": ("no_numeric_values" if not values else
                                        "unmatched_lexical_values" if missing else "lexical_subset"),
             "summary_distinct_values": len(values),
