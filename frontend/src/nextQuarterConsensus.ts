@@ -52,11 +52,12 @@ export function buildNextQuarterConsensus(estimates: NextQuarterEstimate[]) {
       const hasPercent = Number.isFinite(estimate.value_pct);
       if (!estimate.metric || hasAmount === hasPercent) continue;
       const unit = hasAmount ? "mbrl" : "pct";
-      const key = `${estimate.metric}:${unit}`;
+      const metric = hasAmount && estimate.metric === "adjusted_net_revenue_mbrl" ? "revenue_mbrl" : estimate.metric;
+      const key = `${metric}:${unit}`;
       const previous = selected.get(key);
       if (previous?.source_evidence === "PDF_TABLE_VERIFIED" && estimate.source_evidence !== "PDF_TABLE_VERIFIED") continue;
       selected.set(key, estimate);
-      if (!columns.has(key)) columns.set(key, { key, metric: estimate.metric, label: estimate.label, unit });
+      if (!columns.has(key)) columns.set(key, { key, metric, label: estimate.label, unit });
     }
     const verifiedDate = current.map((item) => item.verified_date || "").sort().at(-1) || null;
     const sourceEvidence = current.map((item) => item.source_evidence || "").find(Boolean) || null;

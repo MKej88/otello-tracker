@@ -27,6 +27,20 @@ test("XP får egen rad og lik vekt med BTG i snittet", () => {
   assert.deepEqual(result.brokers[1].sourceUrls, ["https://example.test/XP/preview"]);
 });
 
+test("nettoomsetning fra XPs HTML-prognose inngår i omsetningssnittet og XPs margin", () => {
+  const xpHtml = [
+    amount("XP", "adjusted_net_revenue_mbrl", 250, "2026-10-09"),
+    amount("XP", "adjusted_ebitda_mbrl", 86, "2026-10-09"),
+  ];
+  const result = buildNextQuarterConsensus([...btg, ...xpHtml]);
+  assert.deepEqual(result.averages["revenue_mbrl:mbrl"], { value: 244.9, count: 2 });
+  assert.equal(result.averages["adjusted_net_revenue_mbrl:mbrl"], undefined);
+  const margin = result.brokers[1].values["ebitda_margin_pct:pct"];
+  assert.equal(margin.value, 34.4);
+  assert.equal(margin.derived, true);
+  assert.ok(buildNextQuarterConsensus(xpHtml).columns.some(column => column.metric === "revenue_mbrl"));
+});
+
 test("manglende tall regnes ikke som null og n varierer mellom kolonner", () => {
   const result = buildNextQuarterConsensus([...btg, ...xp]);
   assert.deepEqual(result.averages["operating_free_cash_flow_mbrl:mbrl"], { value: 69.9, count: 1 });
