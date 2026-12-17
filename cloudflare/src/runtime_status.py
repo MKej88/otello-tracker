@@ -451,7 +451,7 @@ async def _oslo_close_fx_quality(repository, *, now: datetime) -> dict[str, Any]
     """Report a bounded, source-safe diagnostic for the latest Oslo close."""
     close = latest_oslo_close(now)
     movement, attempt_row = await asyncio.gather(
-        fx_close_movement(repository, close, now),
+        fx_close_movement(repository, close, now, include_history=False),
         repository.first(
             "SELECT value, updated_at FROM runtime_state WHERE key=?",
             ("brlnok_oslo_capture_last_result",),
