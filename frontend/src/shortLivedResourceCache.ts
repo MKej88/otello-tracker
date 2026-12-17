@@ -28,7 +28,7 @@ function session(): Storage | null {
   }
 }
 
-function valid(entry: unknown, now: number, ttl: number): entry is CacheEntry {
+function valid(url: string, entry: unknown, now: number, ttl: number): entry is CacheEntry {
   if (entry == null || typeof entry !== "object") return false;
   const data = entry as Partial<CacheEntry>;
   return typeof data.savedAt === "number"
@@ -38,7 +38,8 @@ function valid(entry: unknown, now: number, ttl: number): entry is CacheEntry {
     && data.value != null
     && typeof data.value === "object"
     && !Array.isArray(data.value)
-    && data.value.ready === true;
+    && data.value.ready === true
+    && (url !== "/api/dashboard/runtime-status" || data.value.status !== "DEGRADED");
 }
 
 export function readShortLivedResource<T>(url: string, now = Date.now()): T | null {
@@ -46,7 +47,7 @@ export function readShortLivedResource<T>(url: string, now = Date.now()): T | nu
   if (ttl == null) return null;
 
   const cached = memory.get(url);
-  if (valid(cached, now, ttl)) return cached.value as T;
+  if (valid(url, cached, now, ttl)) return cached.value as T;
   memory.delete(url);
 
   const storage = session();
@@ -55,7 +56,7 @@ export function readShortLivedResource<T>(url: string, now = Date.now()): T | nu
     const raw = storage.getItem(KEY_PREFIX + url);
     if (raw == null) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!valid(parsed, now, ttl)) {
+    if (!valid(url, parsed, now, ttl)) {
       storage.removeItem(KEY_PREFIX + url);
       return null;
     }
@@ -67,7 +68,7 @@ export function readShortLivedResource<T>(url: string, now = Date.now()): T | nu
 }
 
 export function retainShortLivedResource(url: string, value: unknown, now = Date.now()): void {
-  if (ttlFor(url) == null || !valid({ savedAt: now, value }, now, 1)) return;
+  if (ttlFor(url) == null || !valid(url, { savedAt: now, value }, now, 1)) return;
   const entry: CacheEntry = { savedAt: now, value: value as Record<string, unknown> };
   memory.set(url, entry);
 

@@ -29,6 +29,16 @@ test("technical status is not reused past 10 seconds", () => {
   assert.equal(readShortLivedResource(url, 2_011_000), null);
 });
 
+test("degraded runtime status is neither retained nor restored from session storage", () => {
+  const url = "/api/dashboard/runtime-status";
+  const value = { ready: true, status: "DEGRADED" };
+  retainShortLivedResource(url, value, 2_100_000);
+  assert.equal(readShortLivedResource(url, 2_105_000), null);
+
+  storage.setItem("otello.short-lived-response.v1:" + url, JSON.stringify({ savedAt: 2_100_000, value }));
+  assert.equal(readShortLivedResource(url, 2_105_000), null);
+});
+
 test("unready, failed or unrelated sensitive market responses never enter this cache", () => {
   const url = "/api/fx/dashboard";
   retainShortLivedResource(url, { ready: false }, 3_000_000);
