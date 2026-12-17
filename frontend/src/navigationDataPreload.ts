@@ -64,6 +64,8 @@ export function preloadNavPeriodBundle(
   // The first period is visible immediately. Let its smaller response finish
   // before the all-period bundle uses bandwidth for tabs the user has not opened.
   const bundleRequest = initialRequest.then(() => startJsonRequest(NAV_PERIOD_BUNDLE_URL));
+  // A repeated preload may skip every period below.
+  void bundleRequest.catch(() => undefined);
 
   for (const [periodKey, url] of Object.entries(periodUrls)) {
     if (periodKey === initialPeriodKey) continue;
@@ -92,6 +94,8 @@ export function preloadNavPeriodBundle(
         if (pendingJson.get(url) === derivedRequest) pendingJson.delete(url);
       });
     pendingJson.set(url, derivedRequest);
+    // Handle background failures without masking errors for callers awaiting the original.
+    void derivedRequest.catch(() => undefined);
   }
 }
 
