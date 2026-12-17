@@ -359,6 +359,20 @@ async function checkRichMobileViews(session) {
   }
 }
 
+async function checkOverviewNavInitialFailure(session) {
+  // A cached bootstrap or the dedicated endpoint can each supply NAV.
+  await session.send("Network.enable");
+  await session.send("Network.setBlockedURLs", {urls: ["*/api/dashboard/bootstrap*", "*/api/dashboard/economic*"]});
+  try {
+    await session.evaluate("localStorage.removeItem('otello.dashboard.bootstrap.v3'); history.replaceState(null, '', '#oversikt')");
+    await session.send("Page.reload", {ignoreCache: true});
+    await waitFor(session, `document.querySelector('.overviewNavCardV3 h2')?.textContent.includes('Utilgjengelig')
+      && !document.querySelector('.overviewNavCardV3 [aria-busy="true"]')`, "utilgjengelig NAV ved første henting");
+  } finally {
+    await session.send("Network.setBlockedURLs", {urls: []});
+  }
+}
+
 async function checkNewsInitialFailure(session) {
   // Reload to clear the navigation cache, then fail only the news API.
   await session.send("Network.enable");
@@ -593,6 +607,7 @@ async function main() {
   await checkRichMobileViews(session);
   await checkNewsInitialFailure(session);
   await checkCashWithoutMandate(session);
+  await checkOverviewNavInitialFailure(session);
   session.close();
 }
 
