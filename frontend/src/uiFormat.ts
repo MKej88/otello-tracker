@@ -49,6 +49,7 @@ export function formatDateTime(
     year: "numeric",
     timeZone: "Europe/Oslo",
   }).format(parsed);
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) return date;
   const time = cachedDateTimeFormatter(NUMBER_LOCALE, {
     hour: "2-digit",
     minute: "2-digit",
