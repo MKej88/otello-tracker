@@ -56,7 +56,7 @@ button { font: inherit; }
 .sidebar { border-right: 1px solid var(--ot-border-soft); padding: 28px 18px; display: flex; flex-direction: column; }
 .brand { display: flex; gap: 11px; align-items: center; padding: 1px 8px 26px; cursor: default; user-select: none; }
 .brandLogo { display: block; width: 126px; height: 36px; object-fit: contain; }
-.brand > div { min-width: 0; line-height: 1.15; }
+.brandLink { display: block; min-width: 0; line-height: 1.15; color: inherit; text-decoration: none; cursor: pointer; }
 .brand small { display: block; margin-top: 4px; font-size: var(--ot-type-help); line-height: var(--ot-line-help); font-weight: 500; letter-spacing: .035em; }
 nav { display: grid; gap: 5px; }
 .navItem { border: 0; background: transparent; border-radius: 10px; padding: 11px 12px; display: flex; align-items: center; gap: 10px; min-width: 0; cursor: default; text-align: left; }
