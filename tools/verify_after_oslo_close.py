@@ -44,7 +44,11 @@ def fetch_json(url: str) -> dict:
     delays = (2, 5, 10)
     for attempt in range(len(delays) + 1):
         try:
-            req = Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+            req = Request(url, headers={
+                "Accept": "application/json",
+                "Cache-Control": "no-cache",
+                "User-Agent": "OtelloTracker-OsloClose/1.0 (+https://otellotracker.com/)",
+            })
             with urlopen(req, timeout=12) as response:
                 if response.status != 200:
                     raise ValueError("unexpected_http_status")

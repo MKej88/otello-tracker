@@ -6,7 +6,10 @@ import html
 import http.cookiejar
 import json
 import re
+import socket
+import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, timedelta
@@ -70,6 +73,21 @@ def parse_rows(payload, start, end):
     return rows
 
 def read(opener, url, *, data=None, limit=LIMIT):
+    # PDF downloads already have a separate retry budget in the live mirror.
+    delays = (2, 5) if url in (PAGE, LIST) else ()
+    for attempt in range(len(delays) + 1):
+        try:
+            return _read_once(opener, url, data=data, limit=limit)
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, socket.gaierror) or attempt == len(delays):
+                raise
+            if exc.reason.errno not in (socket.EAI_AGAIN, socket.EAI_NONAME):
+                raise
+            print(f"CVM DNS lookup failed, retrying in {delays[attempt]}s", flush=True)
+            time.sleep(delays[attempt])
+
+
+def _read_once(opener, url, *, data, limit):
     request = urllib.request.Request(url, data=data, headers={**HEADERS,
         "Accept": "application/json,*/*", "Content-Type": "application/json; charset=utf-8",
         "X-Requested-With": "XMLHttpRequest"})
