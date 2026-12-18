@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { navigationGroups, type View } from "./investorViews";
+import { navigationGroups, viewSlugs, type View } from "./investorViews";
 
 const INTENT_PRELOAD_DELAY_MS = 120;
 
@@ -120,6 +120,32 @@ export default function InvestorNavigation({
     menuButton.current?.focus();
   }
 
+  function brandLink() {
+    return (
+      <div className="brand">
+        <a
+          aria-label="Otello – gå til oversikt"
+          className="brandLink"
+          href={`#${viewSlugs.Oversikt}`}
+          onBlur={cancelHoverPreload}
+          onClick={(event) => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            cancelHoverPreload();
+            onSelect("Oversikt");
+            setMobileMenuOpen(false);
+          }}
+          onFocus={() => scheduleHoverPreload("Oversikt")}
+          onMouseEnter={() => scheduleHoverPreload("Oversikt")}
+          onMouseLeave={cancelHoverPreload}
+        >
+          <img className="brandLogo" src="/otello-logo.png" alt="Otello" width="350" height="100" />
+          <small>Investorverktøy</small>
+        </a>
+      </div>
+    );
+  }
+
   function navigationItems(selectView: (view: View) => void) {
     return navigationGroups.map((group) => (
       <div className="navGroup" key={group.label}>
@@ -156,12 +182,7 @@ export default function InvestorNavigation({
   return (
     <>
       <aside className="sidebar desktopSidebar">
-        <div className="brand">
-          <div>
-            <img className="brandLogo" src="/otello-logo.png" alt="Otello" width="350" height="100" />
-            <small>Investorverktøy</small>
-          </div>
-        </div>
+        {brandLink()}
         <nav className="investorNav" aria-label="Hovedmeny">
           {navigationItems((view) => {
             cancelHoverPreload();
@@ -174,12 +195,7 @@ export default function InvestorNavigation({
       </aside>
       <div className="mobileNavigation">
         <div className="mobileNavigationBar">
-          <div className="brand">
-            <div>
-              <img className="brandLogo" src="/otello-logo.png" alt="Otello" width="350" height="100" />
-              <small>Investorverktøy</small>
-            </div>
-          </div>
+          {brandLink()}
           <div className="mobileActiveView">
             <span>Aktiv side</span>
             <strong>{activeView}</strong>

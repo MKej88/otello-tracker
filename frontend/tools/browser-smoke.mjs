@@ -554,6 +554,26 @@ async function main() {
   if (navRoute.hash !== "#nav" || navRoute.title !== "NAV | Otello") {
     throw new Error(`NAV-rute eller sidetittel er feil: ${JSON.stringify(navRoute)}`);
   }
+  // Clicking the logo must navigate home from another view on both layouts.
+  for (const mobile of [false, true]) {
+    if (mobile) {
+      await session.send("Emulation.setDeviceMetricsOverride", {
+        width: 390, height: 844, deviceScaleFactor: 1, mobile: true
+      });
+    }
+    const brandSelector = mobile ? ".mobileNavigationBar .brandLink" : ".desktopSidebar .brandLink";
+    const clicked = await session.evaluate(`(() => {
+      const link = document.querySelector(${JSON.stringify(brandSelector)});
+      if (!(link instanceof HTMLAnchorElement) || link.getAttribute('href') !== '#oversikt'
+        || link.getBoundingClientRect().height === 0) return false;
+      link.click();
+      return true;
+    })()`);
+    if (!clicked) throw new Error(`Fant ikke klikkbar logo: ${brandSelector}`);
+    await waitFor(session, "location.hash === '#oversikt' && document.querySelector('h1')?.textContent === 'Otello investoroversikt' && Boolean(document.querySelector('.overviewHeroGrid'))", "oversikt via logo");
+    if (mobile) await session.send("Emulation.clearDeviceMetricsOverride");
+    await clickView(session, "NAV", "NAV", ".compositionTable");
+  }
   // The deterministic fixture may legitimately have no eligible estimated
   // history. Verify the exact UI request, rather than requiring a chart for
   // data that the API explicitly reports unavailable.
