@@ -1168,3 +1168,18 @@ def test_interrupted_checkpoint_reads_only_exact_validated_part(tmp_path, monkey
     assert diag.inspect_interrupted_part(tmp_path, download, dict(target,total=87))["status"] == "unexpected_source"
     assert diag.inspect_interrupted_part(tmp_path, download, dict(target,document_id=252))["status"] == "invalid_target"
     assert len(calls) == 2
+
+
+def test_local_253_request_profile_only_reports_bounded_shape():
+    from diagnose_bemobi_five_documents import numeric_request_profile_253
+
+    source = " ".join(f"Sensitiv unik tekst {chr(65 + i)} {100 + i}" for i in range(20))
+    profile = numeric_request_profile_253(source)
+    assert len(profile["complete_first"]) == len(profile["partial_first"]) == 2
+    assert profile["complete_first"][0] == profile["partial_first"][0]
+    assert profile["complete_first"][0]["fields"] == 16
+    assert profile["complete_first"][1]["fields"] == 4
+    assert profile["partial_first"][1]["fields"] == 1
+    assert all(set(item) == {"payload_bytes", "fields", "largest_field_chars"}
+               for path in profile.values() for item in path)
+    assert "Sensitiv" not in str(profile)
