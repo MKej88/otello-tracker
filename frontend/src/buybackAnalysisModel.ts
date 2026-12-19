@@ -10,6 +10,12 @@ const iso=(t:number)=>new Date(t).toISOString().slice(0,10);
 const positive=(n?:number|null): n is number => typeof n==="number"&&Number.isFinite(n)&&n>0;
 const whole=(n?:number|null): n is number => typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
 
+export function cashCapacityShares(cashMnok: number, bufferMnok: number, priceNok: number): number {
+  // Convert before subtracting to preserve small balances near the buffer.
+  const availableNok = Math.max(0, cashMnok * 1_000_000 - bufferMnok * 1_000_000);
+  return Math.floor(availableNok / priceNok);
+}
+
 export function simulateBuyback(nav?:number|null, outstanding?:number|null, remaining?:number|null, price?:number|null, cap?:number|null) {
   if (!positive(nav)||!whole(outstanding)||outstanding<=0||!whole(remaining)||remaining>=outstanding||!positive(price)||!positive(cap)||price>cap) return null;
   const cash=price*remaining;

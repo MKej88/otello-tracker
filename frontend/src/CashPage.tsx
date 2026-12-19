@@ -6,6 +6,7 @@ import { formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
 import { isCompletedBuybackProgram, type BuybackProgramCompletion } from "./buybackProgramCompletion";
+import { cashCapacityShares } from "./buybackAnalysisModel";
 import "./cash-page.css";
 
 type Summary = {
@@ -311,8 +312,7 @@ export default function CashPage() {
     }
 
     const buffer = Math.min(Math.max(bufferM, 0), directCashM);
-    const deployableM = Math.max(0, directCashM - buffer);
-    const financialCapacityShares = deployableM * 1_000_000 / price;
+    const financialCapacityShares = cashCapacityShares(directCashM, buffer, price);
     const programMaxPrice = buyback?.program?.max_price_nok ?? null;
     const priceAllowed = programMaxPrice == null || price <= programMaxPrice;
     const mandateLimited = Math.max(0, remainingMandate) < financialCapacityShares;
