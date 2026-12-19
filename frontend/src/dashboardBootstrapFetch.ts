@@ -232,7 +232,14 @@ async function fetchComponentWithBootstrapFallback(
   let fallbackTimer: number | undefined;
   const hedgedFallback = new Promise<Response>((resolve, reject) => {
     fallbackTimer = window.setTimeout(() => {
-      void startFallback().then(resolve, reject);
+      // Only a usable dedicated response may preempt a pending bootstrap.
+      // If bootstrap also fails, bootstrapResult returns this same fallback
+      // response (or rejection) so callers still receive the original error.
+      void startFallback().then((response) => {
+        if (response.ok) resolve(response);
+      }, (error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") reject(error);
+      });
     }, BOOTSTRAP_HEDGE_MS);
   });
   const bootstrapResult = bootstrapPromise!.then((payload) => {
