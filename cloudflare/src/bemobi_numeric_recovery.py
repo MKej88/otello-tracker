@@ -349,9 +349,9 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                             if cleaned is not None:
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 # A distinct response envelope avoids the model's tendency to
-                # treat a bare fragment as a complete sentence. Remove only the
-                # exact protocol suffix, not arbitrary punctuation. All ordinary
-                # fragment and reconstructed financial-row checks still apply.
+                # treat a bare fragment as a complete sentence. Require the
+                # exact protocol suffix before checking the extracted fragment.
+                # All fragment and reconstructed financial-row checks still apply.
                 if (cleaned is None
                         and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
                         and isinstance(values[key], str) and values[key].strip()
@@ -382,7 +382,15 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                         if (isinstance(framed_value, str)
                                 and framed_value.endswith(" QXZ")
                                 and framed_value.count("QXZ") == 1):
-                            cleaned = clean(framed_value[:-4], "single_json")
+                            fragment_value = framed_value[:-4]
+                            cleaned = clean(fragment_value, "single_json")
+                            if (cleaned is None
+                                    and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"):
+                                # Same strict normalization as the unframed JSON path:
+                                # never discard a suffix not already copied from the source.
+                                normalized = _canonical_single_json_edge(fragment_value, boundaries)
+                                if normalized != fragment_value:
+                                    cleaned = clean(normalized, "single_json")
                             if cleaned is not None:
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
