@@ -1981,6 +1981,44 @@ def numeric_batch_replay(source, *, wrap_single=False):
             "details": details}
 
 
+def numeric_request_profile_253(chunk):
+    """Measure initial request shapes locally, not the observed provider response."""
+    import asyncio
+    from bemobi_document_translation import _VALUE_RE
+    from bemobi_numeric_recovery import recover_numeric_text
+
+    class ProfileComplete(Exception):
+        pass
+
+    async def simulate(*, omit_one):
+        requests = []
+
+        class LocalProvider:
+            async def complete(self, _instruction, payload):
+                fields = json.loads(payload) if payload.startswith("{") else None
+                requests.append({
+                    "payload_bytes": len(payload.encode("utf-8")),
+                    "fields": len(fields) if isinstance(fields, dict) else 1,
+                    "largest_field_chars": max(map(len, fields.values()), default=0)
+                    if isinstance(fields, dict) else len(payload),
+                })
+                if len(requests) == 2:
+                    raise ProfileComplete
+                if omit_one and isinstance(fields, dict) and len(fields) > 1:
+                    return json.dumps(dict(list(fields.items())[:-1]), ensure_ascii=False)
+                return payload
+
+        try:
+            await recover_numeric_text(LocalProvider(), chunk, value_pattern=_VALUE_RE,
+                                       row_signature=financial_row_signature, trace={})
+        except ProfileComplete:
+            pass
+        return requests
+
+    return {"complete_first": asyncio.run(simulate(omit_one=False)),
+            "partial_first": asyncio.run(simulate(omit_one=True))}
+
+
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
     try:
@@ -2081,8 +2119,18 @@ def diagnose(folder):
         try:
             with (local/"original.pdf").open("rb") as handle:
                 raw = bounded_read(handle,MAX_PDF)
-            metrics = source_metrics(extract_pdf_text(raw))
+            source = extract_pdf_text(raw)
+            metrics = source_metrics(source)
             print(json.dumps({"document_id":doc,"queue_original":"verified_r2",**metrics},sort_keys=True))
+            if doc == 253 and (len(source), metrics["chunks"]) == (197529, 62):
+                chunk = dict(stable_chunks(source)).get("chunk-0013")
+                if chunk is not None:
+                    try:
+                        profile = numeric_request_profile_253(chunk)
+                    except Exception:
+                        profile = {"status": "unavailable"}
+                    print(json.dumps({"document_id": doc, "candidate_chunk": "chunk-0013",
+                                      "local_request_profile": profile}, sort_keys=True))
             if doc in ready_rows:
                 audit_ready_original(folder, ready_rows, doc, raw)
         except Exception:
