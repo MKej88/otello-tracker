@@ -1166,6 +1166,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_format_retry_1475",
     "translation_text_only_retry_1245",
     "translation_format_retry_1612",
+    "translation_post_1295_retry_252",
 )
 
 
@@ -1615,7 +1616,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     EDGE_1475_SELECT, edge_1475_retry_open,
                     FORMAT_1475_SELECT, format_1475_retry_open,
                     TEXT_ONLY_SELECT, text_only_retry_open,
-                    FORMAT_1612_SELECT, TERMS_250_SELECT, format_1612_retry_open,
+                    FORMAT_1612_SELECT, TERMS_250_SELECT, POST_1295_252_SELECT, format_1612_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1636,6 +1637,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     candidates = await repository.all(TERMS_250_SELECT, ())
                     if not candidates:
                         candidates = await repository.all(FORMAT_1612_SELECT, ())
+                    if not candidates:
+                        candidates = await repository.all(POST_1295_252_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
@@ -1655,7 +1658,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Verification already fetched and parsed a large PDF. Leave the durable
     # PENDING row for the next regular tick with a fresh execution budget.
     staged = (recovery and recovery.get("status") == "requeued"
-              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250"})
+              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250", "post_1295_retry_252"})
     if staged:
         result = {"selected": 0, "completed": 0, "failed": 0}
     else:
