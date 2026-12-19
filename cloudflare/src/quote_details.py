@@ -100,10 +100,20 @@ def _parse_timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def _nasdaq_session_close(day: date) -> time:
+    # Nasdaq's regular-equities early closes occur the Friday after
+    # Thanksgiving, and July 3 / Christmas Eve when not a weekend or
+    # the observed Friday holiday. See Nasdaq's published trading calendar.
+    thanksgiving_friday = day.month == 11 and 23 <= day.day <= 29 and day.weekday() == 4
+    holiday_eve = (day.month, day.day) in {(7, 3), (12, 24)} and day.weekday() < 4
+    return time(hour=13 if thanksgiving_friday or holiday_eve else 16)
+
+
 def _nasdaq_close_timestamp(trading_date: str) -> str:
+    day = date.fromisoformat(trading_date)
     local_close = datetime.combine(
-        date.fromisoformat(trading_date),
-        time(hour=16),
+        day,
+        _nasdaq_session_close(day),
         tzinfo=ZoneInfo("America/New_York"),
     )
     return (
@@ -121,7 +131,7 @@ def _normalize_lif_yahoo_price(latest: dict[str, Any]) -> dict[str, Any]:
     if retrieved_at is not None:
         new_york_time = retrieved_at.astimezone(ZoneInfo("America/New_York"))
         session_open = time(hour=9, minute=30)
-        session_close = time(hour=16)
+        session_close = _nasdaq_session_close(date.fromisoformat(trading_date))
         if (
             new_york_time.date() == date.fromisoformat(trading_date)
             and session_open <= new_york_time.time() < session_close
