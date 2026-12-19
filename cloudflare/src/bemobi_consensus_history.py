@@ -5,6 +5,8 @@ import json
 from datetime import date, timedelta
 from typing import Any
 
+from b3_calendar import is_b3_trading_day
+
 _TRACKED_FORWARD_METRICS = (
     ("revenue_mbrl", "Omsetning"),
     ("ebitda_mbrl", "EBITDA"),
@@ -184,24 +186,37 @@ async def _price_rows(repository, result_date: str) -> list[dict[str, Any]]:
 
 async def _market_reaction(repository, result_date: str) -> dict[str, Any]:
     rows = await _price_rows(repository, result_date)
-    before = [row for row in rows if row["date"] <= result_date]
-    after = [row for row in rows if row["date"] > result_date]
-    if not before or not after:
+    # A gap in observations is not a market holiday. Resolve the actual
+    # session dates first, then look up each price independently.
+    by_date = {row["date"]: row for row in rows}
+    report_day = date.fromisoformat(result_date)
+    baseline_day = report_day
+    while not is_b3_trading_day(baseline_day):
+        baseline_day -= timedelta(days=1)
+    pre = by_date.get(baseline_day.isoformat())
+    sessions = []
+    for offset in range(1, 19):
+        candidate = report_day + timedelta(days=offset)
+        if is_b3_trading_day(candidate):
+            sessions.append(candidate.isoformat())
+        if len(sessions) == 5:
+            break
+    day1 = by_date.get(sessions[0]) if sessions else None
+    day5 = by_date.get(sessions[4]) if len(sessions) >= 5 else None
+    if pre is None or (day1 is None and day5 is None):
         return {
             "status": "MISSING_PRICE_HISTORY",
             "result_date": result_date,
             "method": "BMOB3 sluttkurs på rapportdato mot første og femte påfølgende handelsdag.",
         }
-    pre = before[-1]
-    day1 = after[0]
-    day5 = after[4] if len(after) >= 5 else None
+
     return {
         "status": "OK",
         "result_date": result_date,
         "pre": pre,
         "day1": day1,
         "day5": day5,
-        "reaction_1d_pct": _pct_change(pre["price_brl"], day1["price_brl"]),
+        "reaction_1d_pct": None if day1 is None else _pct_change(pre["price_brl"], day1["price_brl"]),
         "reaction_5d_pct": None if day5 is None else _pct_change(pre["price_brl"], day5["price_brl"]),
         "method": (
             "Resultatene ble publisert etter handel i de historiske periodene. "
