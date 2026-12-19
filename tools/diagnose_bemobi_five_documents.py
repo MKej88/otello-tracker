@@ -1439,6 +1439,13 @@ def collect(folder):
     except Exception:
         budget = {"status": "unavailable"}
     print(json.dumps({"document_id": 1475, "numeric_budget_probe": budget}, sort_keys=True))
+    try:
+        from bemobi_252_frame_probe import KEY as FRAME_KEY, safe_frame_result
+        rows = query("SELECT value FROM runtime_state WHERE key=?", (FRAME_KEY,))["results"]
+        frame = safe_frame_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
+    except Exception:
+        frame = {"status": "unavailable"}
+    print(json.dumps({"document_id": 252, "numeric_frame_probe": frame}, sort_keys=True))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 

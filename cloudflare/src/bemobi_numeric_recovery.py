@@ -106,6 +106,8 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     trace.pop("numeric_recovery_rejection", None)
     trace.pop("numeric_recovery_batch_detail", None)
     trace.pop("numeric_recovery_batch_phase", None)
+    trace.pop("numeric_frame_result", None)
+    trace.pop("numeric_frame_last_class", None)
 
     def detail(reason, phase):
         if reason in BATCH_FAILURE_DETAILS:
@@ -377,12 +379,20 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                             raise
                         raw = None
                     framed, reason, _ = _table_response(raw)
+                    trace.pop("numeric_frame_last_class", None)
+                    trace["numeric_frame_result"] = (
+                        "parse_rejected" if reason is not None else
+                        "key_mismatch" if set(framed) != {key} else "marker_rejected"
+                    )
                     if reason is None and set(framed) == {key}:
                         framed_value = framed[key]
                         if (isinstance(framed_value, str)
                                 and framed_value.endswith(" QXZ")
                                 and framed_value.count("QXZ") == 1):
                             fragment_value = framed_value[:-4]
+                            trace["numeric_frame_result"] = "fragment_rejected"
+                            if fragment_value.strip():
+                                trace["numeric_frame_last_class"] = edge_class(fragment_value.strip()[-1])
                             cleaned = clean(fragment_value, "single_json")
                             if (cleaned is None
                                     and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"):
@@ -392,6 +402,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                                 if normalized != fragment_value:
                                     cleaned = clean(normalized, "single_json")
                             if cleaned is not None:
+                                trace["numeric_frame_result"] = "accepted"
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
                     if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"

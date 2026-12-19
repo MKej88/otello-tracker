@@ -1667,6 +1667,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
     budget_probe = None
+    frame_probe = None
     revision = None
     if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
         try:
@@ -1677,6 +1678,12 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         except Exception:
             edge_probe = {"status": "unavailable"}
         if edge_probe is None and budget_probe is None:
+            try:
+                from bemobi_252_frame_probe import run_252_frame_probe
+                frame_probe = await run_252_frame_probe(repository, bucket, provider)
+            except Exception:
+                frame_probe = {"status": "unavailable"}
+        if edge_probe is None and budget_probe is None and frame_probe is None:
             try:
                 from bemobi_1475_revision import publish_verified_revision
                 revision = await publish_verified_revision(repository, bucket)
@@ -1693,6 +1700,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         **({"percentage_revision_1475": revision} if revision is not None else {}),
         **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
         **({"numeric_budget_probe_1475": budget_probe} if budget_probe is not None else {}),
+        **({"numeric_frame_probe_252": frame_probe} if frame_probe is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "
