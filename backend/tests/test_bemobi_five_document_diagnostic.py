@@ -1183,3 +1183,49 @@ def test_local_253_request_profile_only_reports_bounded_shape():
     assert all(set(item) == {"payload_bytes", "fields", "largest_field_chars"}
                for path in profile.values() for item in path)
     assert "Sensitiv" not in str(profile)
+
+
+def test_interrupted_refresh_window_is_read_only_bounded_and_redacted(capsys):
+    import json
+    import sqlite3
+    from diagnose_bemobi_five_documents import collect_interrupted_refresh_window
+
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        db.execute("""CREATE TABLE job_runs (id INTEGER PRIMARY KEY, job_name TEXT,
+                    status TEXT, finished_at TEXT, error_message TEXT, metadata_json TEXT)""")
+        fast = "cloudflare_fast_refresh"
+        full = "cloudflare_full_refresh"
+        orphaned = ("Refresh ended without finalizing job_run; reconciled as FAILED "
+                    "when the writer lock became available")
+        db.executemany("INSERT INTO job_runs VALUES (?,?,?,?,?,?)", [
+            (6431, fast, "PARTIAL", "prior", None, None),
+            (6432, fast, "FAILED", "reconciled", orphaned, "malformed raw payload"),
+            (6434, fast, "PARTIAL", "finished", "private error",
+             '{"steps":{"bemobi_translation":{"diagnostics":"private content"}}}'),
+            (6435, full, "RUNNING", None, None, "{}"),
+            (6436, "irrelevant_job", "FAILED", None, "private error", "{}"),
+            (6444, fast, "PARTIAL", "terminal", None, None),
+        ])
+        db.execute("PRAGMA query_only=ON")
+        collect_interrupted_refresh_window(
+            lambda sql, args: {"results": [dict(row) for row in db.execute(sql, args)]},
+        )
+
+    output = json.loads(capsys.readouterr().out)["interrupted_refresh_window_296"]
+    assert output == {"attribution": "refresh_only", "runs": [
+        {"run_id": 6432, "job": "fast", "status": "FAILED", "finished": 1,
+         "end_kind": "orphaned_writer", "translation_recorded": 0},
+        {"run_id": 6434, "job": "fast", "status": "PARTIAL", "finished": 1,
+         "end_kind": "other", "translation_recorded": 1},
+        {"run_id": 6435, "job": "full", "status": "RUNNING", "finished": 0,
+         "end_kind": "none", "translation_recorded": 0},
+    ]}
+
+
+def test_interrupted_refresh_window_rejects_unexpected_metadata(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_interrupted_refresh_window
+
+    collect_interrupted_refresh_window(lambda *_: {"results": [{"run_id": 6432, "job": "private"}]})
+    assert json.loads(capsys.readouterr().out) == {"interrupted_refresh_window_296": "unavailable"}

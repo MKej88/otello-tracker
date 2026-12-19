@@ -441,6 +441,58 @@ CHECKPOINT_HISTORY_SQL = QUEUE_HISTORY_SQL.replace(
 ).replace("WHERE seq=1 ORDER BY document_id", "WHERE seq<=4 ORDER BY document_id,seq")
 
 
+# Bound the scan to the gap between the last verified checkpoint (6431) and
+# terminal exhaustion (6444) for document 296. Rows without a document trace
+# describe refresh health only, not which document was being translated.
+INTERRUPTED_REFRESH_SQL = """
+SELECT id AS run_id,
+ CASE job_name WHEN 'cloudflare_fast_refresh' THEN 'fast'
+   WHEN 'cloudflare_full_refresh' THEN 'full' END AS job,
+ CASE status WHEN 'SUCCESS' THEN 'SUCCESS' WHEN 'PARTIAL' THEN 'PARTIAL'
+   WHEN 'FAILED' THEN 'FAILED' WHEN 'RUNNING' THEN 'RUNNING' ELSE 'other' END AS status,
+ CASE WHEN finished_at IS NULL THEN 0 ELSE 1 END AS finished,
+ CASE
+   WHEN error_message = 'Refresh ended without finalizing job_run; reconciled as FAILED when the writer lock became available'
+     THEN 'orphaned_writer'
+   WHEN error_message IS NULL OR error_message = '' THEN 'none'
+   ELSE 'other' END AS end_kind,
+ CASE WHEN json_valid(metadata_json) THEN
+   CASE WHEN json_type(metadata_json, '$.steps.bemobi_translation') = 'object' THEN 1 ELSE 0 END
+   ELSE 0 END AS translation_recorded
+FROM job_runs WHERE id BETWEEN 6432 AND 6443
+ AND job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+ORDER BY id LIMIT 12
+"""
+
+
+def collect_interrupted_refresh_window(query):
+    """Report enums and presence flags only, without unfinished job attribution."""
+    try:
+        rows = query(INTERRUPTED_REFRESH_SQL, ())["results"]
+        if not isinstance(rows, list) or len(rows) > 12:
+            raise ValueError("Unexpected refresh row count")
+        fields = {
+            "job": ("fast", "full"),
+            "status": ("SUCCESS", "PARTIAL", "FAILED", "RUNNING", "other"),
+            "end_kind": ("orphaned_writer", "none", "other"),
+            "finished": (0, 1),
+            "translation_recorded": (0, 1),
+        }
+        checked = []
+        previous_id = 6431
+        for row in rows:
+            run_id = row.get("run_id")
+            if (type(run_id) is not int or not previous_id < run_id < 6444
+                or any(row.get(key) not in options for key, options in fields.items())):
+                raise ValueError("Unexpected refresh row")
+            checked.append({"run_id": run_id, **{key: row[key] for key in fields}})
+            previous_id = run_id
+        result = {"attribution": "refresh_only", "runs": checked}
+    except Exception:
+        result = "unavailable"
+    print(json.dumps({"interrupted_refresh_window_296": result}, sort_keys=True))
+
+
 def collect_checkpoint_history(folder, query):
     targets = {}
     history = []
@@ -1409,6 +1461,7 @@ def collect(folder):
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
     collect_failure_queue(folder,query)
     collect_checkpoint_history(folder, query)
+    collect_interrupted_refresh_window(query)
     collect_campaign_evidence(query)
     collect_targeted_retry_evidence(query)
     collect_hash_retry_evidence(query)
