@@ -50,11 +50,15 @@ def parse_report_text(text: str, *, reference_date: str, as_of_date: str) -> dic
     if not years_match:
         raise ValueError("Focus PDF mangler entydig årsoverskrift")
     years = [int(x) for x in years_match.groups()]
-    if years != list(range(years[0], years[0] + 4)) or years[0] != target.year:
+    if years != list(range(years[0], years[0] + 4)) or years[0] not in (target.year, target.year - 1):
         raise ValueError("Focus PDF har feil prognoseår")
     header = next((line for line in text.splitlines() if "Mediana - Agregado" in line), "")
-    if len(re.findall(r"\bHoje\b", header)) != 4:
+    today_columns = [match.end() for match in re.finditer(r"\bHoje\b", header)]
+    if len(today_columns) != 4:
         raise ValueError("Focus PDF har ukjent kolonnestruktur")
+    rollover = years[0] != target.year
+    if rollover and any(right - left < 8 for left, right in zip(today_columns, today_columns[1:])):
+        raise ValueError("Focus PDF mangler adskilte årskolonner")
     values: dict[str, Any] = {}
     for line in text.splitlines():
         for label, key in LABELS.items():
@@ -62,17 +66,29 @@ def parse_report_text(text: str, *, reference_date: str, as_of_date: str) -> dic
                 continue
             # First two year groups: 4 decimal values each (4w, 1w, today,
             # 5-day sample). Later years: 3 each. Counts/trend markers are integers.
-            numbers = re.findall(r"-?\d+,\d{2}(?!\d)", line)
-            if len(numbers) != 14 or key in values:
+            numbers = list(re.finditer(r"-?\d+,\d{2}(?!\d)", line))
+            if key in values or (not rollover and len(numbers) != 14):
                 raise ValueError("Focus PDF har uventet eller duplisert indikatorrad")
+            if rollover:
+                # At year-end the preceding year's cells can be blank. Match
+                # the two relevant aggregate columns by their right edge in
+                # layout mode, without shifting to the short-window estimates.
+                selected = []
+                for column in today_columns[1:3]:
+                    matching = [m.group() for m in numbers if abs(m.end() - column) <= 2]
+                    if len(matching) != 1:
+                        raise ValueError("Focus PDF mangler median i forventet årskolonne")
+                    selected.append(matching[0])
+            else:
+                selected = [numbers[i].group() for i in (2, 6)]
             values[key] = {
-                str(years[i]): {
-                    "median": float(numbers[index].replace(",", ".")),
+                str(year): {
+                    "median": float(value.replace(",", ".")),
                     "survey_date": reference_date,
                     "source_url": f"{REPORT_ROOT}R{reference:%Y%m%d}.pdf",
                     "data_source": "BCB_PUBLISHED_FOCUS_REPORT",
                 }
-                for i, index in enumerate((2, 6))
+                for year, value in zip((target.year, target.year + 1), selected, strict=True)
             }
     if set(values) != set(LABELS.values()):
         raise ValueError("Focus PDF mangler nødvendige indikatorer")
