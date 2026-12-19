@@ -134,6 +134,24 @@ def test_live_news_merge_prefers_ir_without_duplicate(tmp_path):
     assert len(result["news"]) == 1
     assert result["news"][0]["headline"] == "Norsk tittel"
     assert result["news"][0]["translated_pdf_url"]
+
+    # A timed NewsWeb item sorts before the date-only CVM row in SQL.
+    # The complete CVM translation must still supersede the untimed IR card.
+    connection.execute("""
+        INSERT INTO source_documents(source_id, document_type, title, published_at, url)
+        SELECT id, 'REGULATORY_NEWS', 'Otello update', '2026-10-14T10:00:00Z',
+               'https://newsweb.oslobors.no/message/123456' FROM sources WHERE code='NEWSWEB'
+    """)
+    connection.execute("""
+        INSERT INTO company_news(issuer_instrument_id, source_document_id, headline,
+                                 published_at, category, nav_impact, processing_status)
+        SELECT id, last_insert_rowid(), 'Otello update', '2026-10-14T10:00:00Z',
+               'CORPORATE', 'NONE', 'PARSED' FROM instruments WHERE symbol='OTEC'
+    """)
+    pair = asyncio.run(news_and_events(repository, as_of_date="2026-10-17", news_limit=2))
+    first = asyncio.run(news_and_events(repository, as_of_date="2026-10-17", news_limit=1))
+    assert [item["headline"] for item in pair["news"]] == ["Otello update", "Norsk tittel"]
+    assert first["news"] == pair["news"][:1]
     connection.close()
 
 
