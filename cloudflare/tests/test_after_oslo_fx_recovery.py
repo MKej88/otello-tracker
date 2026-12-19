@@ -197,6 +197,28 @@ def test_quality_waits_for_later_quote_after_valid_reference():
     assert after["reason"] is None
 
 
+def test_close_clock_tolerance_does_not_make_reference_a_later_quote():
+    repo = Repository()
+    repo.official()
+    reference = iso(CLOSE + timedelta(seconds=1))
+    repo.quote(reference, "1.7100")
+    now = CLOSE + timedelta(minutes=25)
+    assert asyncio.run(recover_fx_close_reference(repo, now=now))["status"] == "ok"
+
+    move = asyncio.run(fx_close_movement(repo, CLOSE, now))
+    assert move["ready"] is False
+    assert move["reason"] == "missing_fx_after_oslo_close"
+    assert asyncio.run(_oslo_close_fx_quality(repo, now=now))["status"] == "WAITING"
+
+    # An unchanged rate is a valid zero move when observed again later.
+    later = iso(CLOSE + timedelta(minutes=35))
+    repo.quote(later, "1.7100")
+    move = asyncio.run(fx_close_movement(repo, CLOSE, NOW))
+    assert move["ready"] is True
+    assert move["change_pct"] == 0
+    assert [point["at"] for point in move["points"]] == [iso(CLOSE), later]
+
+
 def test_friday_to_monday_open_freezes_fx_and_chart_without_later_quotes():
     repo = Repository()
     repo.official()
