@@ -638,6 +638,12 @@ def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
     source = "Receita 100"
     result = recover(provider, source, trace)
     assert result == expected
+    assert trace["numeric_frame_result"] == (
+        "accepted" if expected is not None else
+        "marker_rejected" if framed.count("QXZ") != 1 else "fragment_rejected"
+    )
+    if framed == "Inntekt: QXZ":
+        assert trace["numeric_frame_last_class"] == "punctuation"
     assert provider.calls == 5
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
     if expected is not None:
