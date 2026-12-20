@@ -8,7 +8,6 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 try:
-    from .bounded_response import read_response_bytes
     from .oslo_calendar import closing_auction, is_oslo_bors_trading_day
     from .otec_ingestion import (
         DOWNLOAD_URL,
@@ -16,10 +15,10 @@ try:
         MAX_RECOVERY_ZIP_BYTES,
         OTEC_SYMBOL,
         TRADING_LOCATION,
+        download_euronext_zip,
         parse_euronext_recovery_trades,
     )
 except ImportError:
-    from bounded_response import read_response_bytes
     from oslo_calendar import closing_auction, is_oslo_bors_trading_day
     from otec_ingestion import (
         DOWNLOAD_URL,
@@ -27,6 +26,7 @@ except ImportError:
         MAX_RECOVERY_ZIP_BYTES,
         OTEC_SYMBOL,
         TRADING_LOCATION,
+        download_euronext_zip,
         parse_euronext_recovery_trades,
     )
 
@@ -68,27 +68,12 @@ async def _download_activity(
     *,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
 ) -> tuple[str, bytes]:
-    url = _activity_url(selection)
-    if fetcher is None:
-        from workers import fetch
-
-        fetcher = fetch
-    response = await fetcher(
-        url,
-        headers={
-            "User-Agent": "otello-tracker/1.0 private-investor-dashboard",
-            "Accept": "application/zip,application/octet-stream,*/*;q=0.8",
-        },
-    )
-    if not bool(getattr(response, "ok", False)):
-        status = getattr(response, "status", "unknown")
-        raise RuntimeError(f"Euronext OTEC dagsvolum feilet med HTTP {status}")
-    payload = await read_response_bytes(
-        response,
+    return await download_euronext_zip(
+        _activity_url(selection),
         max_bytes=MAX_RECOVERY_ZIP_BYTES,
         label=f"Euronext OTEC dagsvolum {selection}",
+        fetcher=fetcher,
     )
-    return url, payload
 
 
 async def _official_activity_exists(

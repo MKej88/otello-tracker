@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -20,6 +21,8 @@ OTEC_SYMBOL = "OTEC"
 OSLO_VENUE = "XOSL"
 TRADING_LOCATION = "OSL"
 FILE_TYPE = "EQUITIES"
+# Each ZIP has its own budget so a stalled body cannot consume the cron run.
+EURONEXT_TIMEOUT_SECONDS = 60
 INTRADAY_SELECTIONS = ("LAST_15_MINUTES", "LAST_HOUR")
 FULL_DAY_SELECTION = "CURRENT_TRADING_DAY"
 DOWNLOAD_URL = (
@@ -287,48 +290,38 @@ def latest_otec_recovery_trade(
     )
 
 
-async def _response_bytes(
-    response: Any,
+async def download_euronext_zip(
+    url: str,
     *,
     max_bytes: int,
-    payload_label: str,
-) -> bytes:
-    return await read_response_bytes(
-        response,
-        max_bytes=max_bytes,
-        label=f"Euronext {payload_label}-ZIP",
-    )
-
-
-async def _download_euronext(
-    time_selection: str,
-    *,
-    max_bytes: int,
-    payload_label: str,
+    label: str,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
 ) -> tuple[str, bytes]:
-    selection = time_selection.strip().upper()
-    url = delayed_download_url(selection)
     if fetcher is None:
         from workers import fetch
 
         fetcher = fetch
 
-    response = await fetcher(
-        url,
-        headers={
-            "User-Agent": "otello-tracker/1.0 private-investor-dashboard",
-            "Accept": "application/zip,application/octet-stream,*/*;q=0.8",
-        },
-    )
-    if not bool(getattr(response, "ok", False)):
-        status = getattr(response, "status", "unknown")
-        raise RuntimeError(f"Euronext delayed-data feilet med HTTP {status}")
-    return url, await _response_bytes(
-        response,
-        max_bytes=max_bytes,
-        payload_label=payload_label,
-    )
+    deadline = asyncio.timeout(EURONEXT_TIMEOUT_SECONDS)
+    try:
+        async with deadline:
+            response = await fetcher(
+                url,
+                headers={
+                    "User-Agent": "otello-tracker/1.0 private-investor-dashboard",
+                    "Accept": "application/zip,application/octet-stream,*/*;q=0.8",
+                },
+            )
+            if not bool(getattr(response, "ok", False)):
+                status = getattr(response, "status", "unknown")
+                raise RuntimeError(f"{label} feilet med HTTP {status}")
+            return url, await read_response_bytes(
+                response, max_bytes=max_bytes, label=label
+            )
+    except TimeoutError as exc:
+        if not deadline.expired():
+            raise
+        raise TimeoutError(f"{label} overskred {EURONEXT_TIMEOUT_SECONDS} s") from exc
 
 
 async def download_euronext_intraday(
@@ -339,10 +332,10 @@ async def download_euronext_intraday(
     selection = time_selection.strip().upper()
     if selection not in INTRADAY_SELECTIONS:
         raise ValueError(f"Ugyldig Worker intradag-selection: {time_selection}")
-    return await _download_euronext(
-        selection,
+    return await download_euronext_zip(
+        delayed_download_url(selection),
         max_bytes=MAX_INTRADAY_ZIP_BYTES,
-        payload_label="intradag",
+        label="Euronext intradag-ZIP",
         fetcher=fetcher,
     )
 
@@ -351,10 +344,10 @@ async def download_euronext_recovery(
     *,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
 ) -> tuple[str, bytes]:
-    return await _download_euronext(
-        FULL_DAY_SELECTION,
+    return await download_euronext_zip(
+        delayed_download_url(FULL_DAY_SELECTION),
         max_bytes=MAX_RECOVERY_ZIP_BYTES,
-        payload_label="recovery",
+        label="Euronext recovery-ZIP",
         fetcher=fetcher,
     )
 
