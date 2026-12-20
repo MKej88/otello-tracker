@@ -99,7 +99,8 @@ def _canonical_single_json_edge(value, boundaries):
 
 
 async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace,
-                               resumed_fragments=None, save_timeout_progress=None):
+                               resumed_fragments=None, save_timeout_progress=None,
+                               numeric_batch_fields=None):
     def reject(reason):
         trace["numeric_recovery_rejection"] = reason
         return None
@@ -185,11 +186,26 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         trace.pop("numeric_recovery_batch_detail", None)
         trace.pop("numeric_recovery_batch_phase", None)
 
+    incremental = numeric_batch_fields is not None
+    if incremental and (
+        type(numeric_batch_fields) is not int
+        or not 1 <= numeric_batch_fields <= BATCH_FIELDS
+        or save_timeout_progress is None
+    ):
+        raise ValueError("incremental numeric recovery requires a bounded batch and checkpoint")
+    if incremental and resumed_fragments is not None and not output:
+        return reject("invalid_checkpoint")
+    persisted = dict(output)
+
     async def complete(instruction, payload):
+        nonlocal persisted
+        if incremental and output != persisted:
+            await save_timeout_progress(output)
+            persisted = dict(output)
         try:
             return await provider.complete(instruction, payload)
         except Exception as exc:
-            if (save_timeout_progress is not None and output
+            if (not incremental and save_timeout_progress is not None and output
                     and (isinstance(exc, TimeoutError) or getattr(exc, "category", None) == "timeout")):
                 await save_timeout_progress(output)
             raise
@@ -203,7 +219,8 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     return reject("invalid_batch")
                 output[key] = translated
     items = [(key, text) for key, text in fields.items() if key not in output]
-    batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
+    batch_fields = numeric_batch_fields if incremental else BATCH_FIELDS
+    batches = deque(dict(items[i:i + batch_fields]) for i in range(0, len(items), batch_fields))
     while batches:
         if calls >= MAX_CALLS:
             return reject("call_budget")

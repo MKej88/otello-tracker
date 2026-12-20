@@ -653,7 +653,8 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
 
 
 async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: dict, *,
-                                    resumed_fragments=None, save_timeout_progress=None) -> str:
+                                    resumed_fragments=None, save_timeout_progress=None,
+                                    numeric_batch_fields=None) -> str:
     """Oversett tekst; originalens numeriske innhold genereres aldri av modellen."""
     if not any(ch.isalpha() for ch in chunk):
         return chunk
@@ -669,6 +670,7 @@ async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: 
         provider, chunk, value_pattern=_VALUE_RE,
         row_signature=financial_row_signature, trace=trace,
         resumed_fragments=resumed_fragments, save_timeout_progress=save_timeout_progress,
+        numeric_batch_fields=numeric_batch_fields,
     )
     if translated is None or not numeric_occurrences_match(chunk, translated):
         trace["numeric_recovery_failed_chunk"] = chunk_id
