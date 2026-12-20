@@ -105,12 +105,13 @@ def test_other_documents_chunks_and_external_failures_do_not_write_progress(doc,
     asyncio.run(run())
 
 
-def test_exact_253_probe_saves_checkpoint_but_never_requeues():
+@pytest.mark.parametrize("microbatch", [False, True])
+def test_exact_253_probe_saves_checkpoint_but_never_requeues(microbatch):
     import hashlib
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock, patch
 
-    from bemobi_253_progress_probe import CONTINUATION, TRIAL, run_253_progress_probe, safe_progress_result
+    from bemobi_253_progress_probe import CONTINUATION, MICROBATCH, TRIAL, run_253_progress_probe, safe_progress_result
     from bemobi_document_translation import (
         DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider,
         _part_identity, _read_translation_checkpoint, _write_translation_checkpoint,
@@ -163,18 +164,133 @@ def test_exact_253_probe_saves_checkpoint_but_never_requeues():
                 assert len(stopped.calls) == 2
                 checkpoint = _part_identity(identity, *chunks[12])
                 assert await _read_translation_checkpoint(bucket, checkpoint, SOURCE) is None
-            resumed = Model()
+            resumed = Model(WorkersAIError("timeout")) if microbatch else Model()
+            if microbatch:
+                resumed.calls.append(())  # first model call of the continuation times out
             with patch.object(WorkersAIProvider, "complete", new=resumed.complete):
-                assert (await probe())["status"] == "part_verified"
-                assert resumed.calls == stopped.calls[1:]
-                assert await probe() is None
+                result = await probe()
+                if microbatch:
+                    assert result["status"] == "timeout" and result["calls"] == 1
+                    assert await _read_translation_checkpoint(bucket, checkpoint, SOURCE) is None
+                else:
+                    assert result["status"] == "part_verified"
+                    assert resumed.calls == stopped.calls[1:]
+                    assert await probe() is None
+            if microbatch:
+                small = Model()
+                with patch.object(WorkersAIProvider, "complete", new=small.complete):
+                    repo.add(252, status="PENDING", attempts=2)
+                    assert await probe() is None and not small.calls
+                    repo.db.execute("DELETE FROM source_documents WHERE id=252")
+                    assert (await probe())["status"] == "part_verified"
+                    assert len(small.calls) == 4 and all(len(batch) == 4 for batch in small.calls)
+                    assert tuple(key for batch in small.calls for key in batch) == stopped.calls[1]
+                    assert await probe() is None
         result = await _read_translation_checkpoint(bucket, checkpoint, SOURCE)
         assert result == SOURCE.replace("Receita", "Inntekt")
         assert financial_row_signature(result) == financial_row_signature(SOURCE)
         assert before == tuple(repo.db.execute("SELECT * FROM source_documents").fetchone())
-        assert {row[0] for row in repo.db.execute("SELECT key FROM runtime_state")} == {TRIAL, CONTINUATION}
+        assert {row[0] for row in repo.db.execute("SELECT key FROM runtime_state")} == (
+            {TRIAL, CONTINUATION, MICROBATCH} if microbatch else {TRIAL, CONTINUATION}
+        )
         assert safe_progress_result({"status": "part_verified", "calls": 1, "raw": "PRIVATE"}) == {
             "status": "part_verified", "calls": 1,
         }
+
+    asyncio.run(run())
+
+
+def test_scoped_small_batches_checkpoint_before_later_timeout():
+    from bemobi_document_translation import translate_text_only_chunk
+
+    class SizeSensitiveModel(Model):
+        async def complete(self, instruction, payload):
+            data = json.loads(payload)
+            assert len(data) <= 4
+            return await super().complete(instruction, payload)
+
+    async def run():
+        checkpoint = None
+
+        async def save(fragments):
+            nonlocal checkpoint
+            checkpoint = dict(fragments)
+
+        first = SizeSensitiveModel(WorkersAIError("timeout"))
+        with pytest.raises(WorkersAIError):
+            await translate_text_only_chunk(
+                first, "chunk-0013", SOURCE, {},
+                numeric_batch_fields=4, save_timeout_progress=save,
+            )
+        assert checkpoint is not None and len(checkpoint) == 4
+        before = checkpoint.copy()
+        second = SizeSensitiveModel(WorkersAIError("timeout"))
+        second.calls.append(())  # first call of the resumed run times out
+        with pytest.raises(WorkersAIError):
+            await translate_text_only_chunk(
+                second, "chunk-0013", SOURCE, {}, resumed_fragments=checkpoint,
+                numeric_batch_fields=4, save_timeout_progress=save,
+            )
+        assert checkpoint == before and not (set(second.calls[-1]) & set(before))
+        final = SizeSensitiveModel()
+        result = await translate_text_only_chunk(
+            final, "chunk-0013", SOURCE, {}, resumed_fragments=checkpoint,
+            numeric_batch_fields=4, save_timeout_progress=save,
+        )
+        assert result == SOURCE.replace("Receita", "Inntekt")
+        assert numeric_occurrences_match(SOURCE, result)
+        assert financial_row_signature(SOURCE) == financial_row_signature(result)
+        assert not set(before).intersection(key for batch in final.calls for key in batch)
+
+    asyncio.run(run())
+
+
+def test_small_batches_save_partial_response_before_attempt_budget_is_hit():
+    from bemobi_253_progress_probe import _BoundedProvider
+    from bemobi_document_translation import translate_text_only_chunk
+
+    class PartialModel(Model):
+        async def complete(self, instruction, payload):
+            if not payload.startswith("{"):
+                self.calls.append(())
+                return payload.replace("Receita", "Inntekt")
+            values = json.loads(await super().complete(instruction, payload))
+            if len(self.calls) == 2:
+                return json.dumps(dict(list(values.items())[:-1]))
+            return json.dumps(values)
+
+    async def run():
+        checkpoints = []
+
+        async def save(fragments):
+            checkpoints.append(dict(fragments))
+
+        model = PartialModel()
+        bounded = _BoundedProvider(model)
+        with pytest.raises(WorkersAIError) as error:
+            await translate_text_only_chunk(
+                bounded, "chunk-0013", SOURCE, {}, numeric_batch_fields=4,
+                save_timeout_progress=save,
+            )
+        assert error.value.category == "timeout"
+        assert bounded.calls == len(model.calls) == 4
+        assert [len(saved) for saved in checkpoints] == [4, 7, 8, 12]
+
+        corrupted = dict(checkpoints[-1], segment_0="Inntekt 999")
+        clean_model = Model()
+        from bemobi_document_translation import NumericOccurrenceError
+        with pytest.raises(NumericOccurrenceError):
+            await translate_text_only_chunk(
+                clean_model, "chunk-0013", SOURCE, {}, resumed_fragments=corrupted,
+                numeric_batch_fields=4, save_timeout_progress=save,
+            )
+        assert not clean_model.calls
+        result = await translate_text_only_chunk(
+            clean_model, "chunk-0013", SOURCE, {}, resumed_fragments=checkpoints[-1],
+            numeric_batch_fields=4, save_timeout_progress=save,
+        )
+        assert result == SOURCE.replace("Receita", "Inntekt")
+        assert numeric_occurrences_match(SOURCE, result)
+        assert financial_row_signature(SOURCE) == financial_row_signature(result)
 
     asyncio.run(run())
