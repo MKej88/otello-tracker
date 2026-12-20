@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from time import monotonic
 
@@ -22,6 +23,7 @@ from bemobi_translation_recovery import BUSY, verified_pdf_hash
 TRIAL = "bemobi_253_timeout_progress_v1"
 CONTINUATION = "bemobi_253_timeout_progress_v1_resume"
 MICROBATCH = "bemobi_253_timeout_progress_v1_microbatch"
+STANDARD_DEADLINE = "bemobi_253_timeout_progress_v1_standard_deadline"
 EXPIRES = datetime(2026, 12, 24, tzinfo=UTC)
 SELECT = """
 SELECT sd.url,sd.external_id,sd.metadata_json,sd.content_sha256,sd.translated_pdf_key,'CVM' AS source_code
@@ -44,6 +46,9 @@ WHERE sd.id=253 AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
    json_extract(value,'$.status')='partial_saved' ELSE 0 END))
  AND (?=0 OR EXISTS (SELECT 1 FROM runtime_state WHERE key=? AND CASE WHEN json_valid(value) THEN
    json_extract(value,'$.status')='timeout' ELSE 0 END))
+ AND (?=0 OR EXISTS (SELECT 1 FROM runtime_state WHERE key=? AND CASE WHEN json_valid(value) THEN
+   json_extract(value,'$.status')='timeout' AND json_extract(value,'$.limit')='local_deadline'
+   AND json_extract(value,'$.calls')=1 ELSE 0 END))
  AND """ + BUSY + " LIMIT 1"
 CLAIM = """
 INSERT INTO runtime_state(key,value,updated_at)
@@ -62,22 +67,24 @@ def safe_progress_result(value):
     safe = {"status": value["status"]}
     if type(value.get("calls")) is int and 0 <= value["calls"] <= 4:
         safe["calls"] = value["calls"]
-    if value.get("limit") in {"call_budget", "local_deadline", "provider_timeout"}:
+    if value.get("limit") in {"call_budget", "local_deadline", "provider_timeout", "adapter_timeout"}:
         safe["limit"] = value["limit"]
     return safe
 
 
 class _BoundedProvider:
-    def __init__(self, provider):
+    def __init__(self, provider, *, max_calls=4, call_seconds=65):
         self.provider = provider
+        self.max_calls = max_calls
+        self.call_seconds = call_seconds
         self.calls = 0
         self.started = monotonic()
         self.limit = None
 
     async def complete(self, prompt, payload):
         remaining = 115 - (monotonic() - self.started)
-        if self.calls >= 4 or remaining <= 0:
-            self.limit = "call_budget" if self.calls >= 4 else "local_deadline"
+        if self.calls >= self.max_calls or remaining <= 0:
+            self.limit = "call_budget" if self.calls >= self.max_calls else "local_deadline"
             raise WorkersAIError("timeout")
         self.calls += 1
 
@@ -90,7 +97,7 @@ class _BoundedProvider:
                 raise
 
         try:
-            return await asyncio.wait_for(invoke(), timeout=min(65, remaining))
+            return await asyncio.wait_for(invoke(), timeout=min(self.call_seconds, remaining))
         except TimeoutError:
             if self.limit is None:
                 self.limit = "local_deadline"
@@ -101,8 +108,10 @@ async def run_253_progress_probe(repository, bucket, provider, *, now=None):
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
             or (now or datetime.now(UTC)) >= EXPIRES):
         return None
-    for key in (TRIAL, CONTINUATION, MICROBATCH):
-        conditions = (key, int(key != TRIAL), TRIAL, int(key == MICROBATCH), CONTINUATION)
+    for key in (TRIAL, CONTINUATION, MICROBATCH, STANDARD_DEADLINE):
+        conditions = (key, int(key != TRIAL), TRIAL,
+                      int(key in (MICROBATCH, STANDARD_DEADLINE)), CONTINUATION,
+                      int(key == STANDARD_DEADLINE), MICROBATCH)
         rows = await repository.all(SELECT, conditions)
         if rows:
             break
@@ -147,7 +156,10 @@ async def run_253_progress_probe(repository, bucket, provider, *, now=None):
     ))
     if int(getattr(getattr(result, "meta", None), "changes", 0)) != 1:
         return None
-    bounded = _BoundedProvider(provider)
+    # Keep the adapter's ordinary 90-second deadline. This scoped trial permits
+    # just one small response and keeps the same 115-second overall ceiling.
+    bounded = (_BoundedProvider(replace(provider, max_output_tokens=512), max_calls=1, call_seconds=115)
+               if key == STANDARD_DEADLINE else _BoundedProvider(provider))
 
     async def save(fragments):
         await _write_numeric_timeout_progress(bucket, partial_identity, fragments)
@@ -155,7 +167,7 @@ async def run_253_progress_probe(repository, bucket, provider, *, now=None):
     try:
         translated = await translate_text_only_chunk(
             bounded, part, block, {}, resumed_fragments=resumed, save_timeout_progress=save,
-            numeric_batch_fields=4 if key == MICROBATCH else None,
+            numeric_batch_fields=4 if key in (MICROBATCH, STANDARD_DEADLINE) else None,
         )
         await _write_translation_checkpoint(bucket, part_identity, translated)
         persisted = await _read_translation_checkpoint(bucket, part_identity, block)
@@ -168,7 +180,8 @@ async def run_253_progress_probe(repository, bucket, provider, *, now=None):
         status = "rejected"
     result = {"status": status, "document_id": 253, "part": "chunk-0013", "calls": bounded.calls,
               "continuation": key != TRIAL}
-    if key == MICROBATCH and bounded.limit is not None:
-        result["limit"] = bounded.limit
+    if key in (MICROBATCH, STANDARD_DEADLINE) and bounded.limit is not None:
+        result["limit"] = ("adapter_timeout" if key == STANDARD_DEADLINE and bounded.limit == "provider_timeout"
+                           else bounded.limit)
     await repository.run(SAVE, (json.dumps(result, sort_keys=True), key, claimed))
     return result
