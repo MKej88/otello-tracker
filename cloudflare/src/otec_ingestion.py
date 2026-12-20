@@ -629,12 +629,16 @@ async def eod_otec_check_done(repository: D1WriteRepository, target_date: str) -
         SELECT 1 AS ok
         FROM source_documents sd
         JOIN sources s ON s.id=sd.source_id
-        WHERE s.code='EURONEXT' AND sd.external_id=?
+        JOIN market_prices mp ON mp.source_document_id=sd.id AND mp.source_id=s.id
+        JOIN instruments i ON i.id=mp.instrument_id
+        WHERE i.symbol='OTEC' AND mp.trading_date=? AND mp.price_type='LAST'
+          AND s.code='EURONEXT' AND sd.external_id=?
           AND (julianday(COALESCE(json_extract(sd.metadata_json,'$.latest_trade_at'),sd.published_at))>=julianday(?)
                OR json_extract(sd.metadata_json,'$.current_refresh_selected')='CURRENT_TRADING_DAY')
         LIMIT 1
         """,
         (
+            target_date,
             f"otec-eod-last-check-{target_date}",
             closing_auction(date.fromisoformat(target_date)).isoformat(),
         ),

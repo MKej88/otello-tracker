@@ -575,10 +575,15 @@ def test_legacy_early_eod_marker_is_retried_and_can_be_upgraded():
 
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
-    db.executescript("""CREATE TABLE sources(id INTEGER,code TEXT);
-        CREATE TABLE source_documents(source_id INTEGER,external_id TEXT,published_at TEXT,metadata_json TEXT);
+    db.executescript("""
+        CREATE TABLE sources(id INTEGER,code TEXT);
+        CREATE TABLE source_documents(id INTEGER,source_id INTEGER,external_id TEXT,published_at TEXT,metadata_json TEXT);
+        CREATE TABLE instruments(id INTEGER,symbol TEXT);
+        CREATE TABLE market_prices(instrument_id INTEGER,source_id INTEGER,source_document_id INTEGER,trading_date TEXT,price_type TEXT);
         INSERT INTO sources VALUES(1,'EURONEXT');
-        INSERT INTO source_documents VALUES(1,'otec-eod-last-check-2026-08-17','2026-08-17T10:00:00Z','{}');""")
+        INSERT INTO source_documents VALUES(1,1,'otec-eod-last-check-2026-08-17','2026-08-17T10:00:00Z','{}');
+        INSERT INTO instruments VALUES(1,'OTEC');
+        INSERT INTO market_prices VALUES(1,1,1,'2026-08-17','LAST');""")
 
     class ReadRepository:
         async def first(self, sql, parameters):
@@ -604,4 +609,62 @@ def test_legacy_early_eod_marker_is_retried_and_can_be_upgraded():
         ),
     )
     assert asyncio.run(eod_otec_check_done(repo, "2026-08-17"))
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "symbol,source",
+    [("OTEC", "EURONEXT"), ("BMOB3", "B3"), ("BMOB3", "YAHOO_FINANCE")],
+)
+def test_eod_document_without_matching_price_is_retryable(symbol, source):
+    import sqlite3
+    from bmob3_ingestion import bmob3_eod_check_done
+    from otec_ingestion import eod_otec_check_done
+
+    check = eod_otec_check_done if symbol == "OTEC" else bmob3_eod_check_done
+    day = "2026-08-17"
+    marker = f"{symbol.lower()}-eod-last-check-{day}"
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    for migration in (
+        "0001_initial_schema.sql",
+        "0002_reference_data.sql",
+        "0013_life360_market_data.sql",
+    ):
+        db.executescript((ROOT / "cloudflare/migrations" / migration).read_text())
+
+    class ReadRepository:
+        async def first(self, sql, parameters):
+            row = db.execute(sql, parameters).fetchone()
+            return dict(row) if row else None
+
+    repo = ReadRepository()
+    db.execute(
+        """INSERT INTO source_documents(source_id,external_id,document_type,title,url,published_at)
+           SELECT id,?,'EOD_MARKET_DATA_CHECK','test','test','2026-08-17T20:00:00Z'
+           FROM sources WHERE code=?""", (marker, source)
+    )
+    db.commit()
+    assert not asyncio.run(check(repo, day))
+    db.execute(
+        """INSERT INTO market_prices(instrument_id,source_id,observed_at,trading_date,price_type,price,currency)
+           SELECT i.id,s.id,'2026-08-17T20:00:00Z',?,'LAST','12.34',i.currency
+           FROM instruments i, sources s WHERE i.symbol=? AND s.code=?""", (day, symbol, source)
+    )
+    assert not asyncio.run(check(repo, day))
+    db.execute(
+        """UPDATE market_prices SET source_document_id=(
+               SELECT id FROM source_documents WHERE external_id=?
+           )""",
+        (marker,),
+    )
+    assert asyncio.run(check(repo, day))
+    if symbol == "BMOB3":
+        # A changed payload on retry gets an immutable document version.
+        db.execute(
+            "UPDATE source_documents SET external_id=?, metadata_json=? WHERE external_id=?",
+            (marker + "#sha256:" + "a" * 20, json.dumps({"logical_external_id": marker}), marker),
+        )
+        assert asyncio.run(check(repo, day))
     db.close()
