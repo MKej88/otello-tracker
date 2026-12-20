@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -525,6 +526,60 @@ def test_historical_reference_validates_instrument_currency_and_timezone(metadat
         )
 
 
+@pytest.mark.parametrize("reference_first", [False, True])
+def test_yahoo_oslo_reference_is_separate_from_intraday_last(reference_first):
+    from quote_details import market_quote_details
+    from repository import D1WriteRepository
+
+    class MarketRepository(Repository, D1WriteRepository):
+        def __init__(self):
+            self.db = sqlite3.connect(":memory:")
+            self.db.row_factory = sqlite3.Row
+            for migration in sorted((ROOT / "cloudflare/migrations").glob("*.sql")):
+                self.db.executescript(migration.read_text())
+
+    repo = MarketRepository()
+    now = dt("2026-10-07T15:00:00Z")
+    payload = yahoo_payload(
+        [("2026-10-07T14:24:00Z", 31.09), ("2026-10-07T14:25:00Z", 31.05)],
+        regularMarketVolume=53000,
+    )
+
+    async def fetch(url, **kwargs):
+        if url == feed.B3_QUOTE_URL:
+            return SimpleNamespace(ok=False, status=503)
+        return SimpleNamespace(ok=True, headers={}, arrayBuffer=lambda: payload)
+
+    async def recover():
+        result = await feature.recover_reference(repo, now=now, fetcher=fetch)
+        assert result["reference"]["price"] == "31.09"
+        assert result["reference"]["observed_at"] == "2026-10-07T14:25:00Z"
+
+    async def run():
+        if reference_first:
+            await recover()
+            assert not await repo.all("SELECT id FROM market_prices")
+        quote = await feed.refresh_bmob3_intraday_price(
+            repository=repo, now=now, fetcher=fetch
+        )
+        assert quote["price_brl"] == "31.05"
+        if not reference_first:
+            await recover()
+        details = await market_quote_details(repo)
+        assert details["symbols"]["BMOB3"]["last"] == 31.05
+        row = await repo.first(
+            "SELECT metadata_json, source_document_id FROM market_prices WHERE id=?",
+            (quote["price_id"],),
+        )
+        assert json.loads(row["metadata_json"])["volume_shares"] == 53000
+        card = await feature.bemobi_after_oslo(repo, now=now)
+        assert card["status"] == "waiting_quote"  # Equal timestamps are not post-close.
+        assert card["reference"]["price"] == 31.09
+        assert card["reference"]["source_document_id"] != row["source_document_id"]
+
+    asyncio.run(run())
+
+
 def test_recovery_backfills_once_after_b3_window_and_makes_card_ready(monkeypatch):
     repo = Repository()
     repo.quote("2026-10-07T14:45:00Z", 32)
@@ -537,19 +592,19 @@ def test_recovery_backfills_once_after_b3_window_and_makes_card_ready(monkeypatc
         calls.append("download")
         return "https://query1.finance.yahoo.com/chart", payload, None, "query1"
 
-    async def persist(repository, quote, *args, **kwargs):
+    async def persist(self, **kwargs):
         calls.append("persist")
-        repository.quote(quote.observed_at, quote.price, source=2)
         return 7
 
     monkeypatch.setattr(feed, "download_bmob3_yahoo_quote", download)
-    monkeypatch.setattr(feed, "_persist_yahoo_quote", persist)
+    monkeypatch.setattr(Repository, "create_source_document", persist, raising=False)
     early = asyncio.run(feature.recover_reference(repo, now=dt("2026-10-07T14:42:00Z")))
     assert early["status"] == "missing" and not calls
     result = asyncio.run(
         feature.recover_reference(repo, now=dt("2026-10-07T15:00:00Z"))
     )
     assert result["reference"]["source"] == "YAHOO_FINANCE"
+    assert result["reference"]["source_document_id"] == 7
     assert result["reference"]["bar_start_at"] == "2026-10-07T14:24:00Z"
     card = asyncio.run(feature.bemobi_after_oslo(repo, now=dt("2026-10-07T15:00:00Z")))
     assert card["ready"] and card["change_pct"] == pytest.approx((32 / 31.09 - 1) * 100)
@@ -605,7 +660,7 @@ def test_historical_recovery_does_not_hide_persistence_failure(monkeypatch):
         raise sqlite3.OperationalError("database unavailable")
 
     monkeypatch.setattr(feed, "download_bmob3_yahoo_quote", download)
-    monkeypatch.setattr(feed, "_persist_yahoo_quote", persist)
+    monkeypatch.setattr(Repository, "create_source_document", persist, raising=False)
     with pytest.raises(sqlite3.OperationalError):
         asyncio.run(
             feature.recover_reference(Repository(), now=dt("2026-10-07T15:00:00Z"))

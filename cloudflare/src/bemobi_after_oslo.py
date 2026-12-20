@@ -7,6 +7,7 @@ time, not an exchange trade timestamp. The reference is explicitly approximate.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -170,10 +171,10 @@ async def recover_reference(repository, *, now=None, fetcher=None):
             return {"status": "missing", "reason": "no_valid_stored_reference"}
         if not is_b3_trading_day(close.astimezone(B3_TZ).date()):
             return {"status": "missing", "reason": "not_b3_trading_day"}
-        from bmob3_ingestion import download_bmob3_yahoo_quote, _persist_yahoo_quote
+        from bmob3_ingestion import download_bmob3_yahoo_quote
 
         try:
-            url, payload, _, base = await asyncio.wait_for(
+            url, payload, _, _ = await asyncio.wait_for(
                 download_bmob3_yahoo_quote(fetcher=fetcher), timeout=20
             )
             quote = yahoo_reference_quote(payload, close, current)
@@ -185,27 +186,34 @@ async def recover_reference(repository, *, now=None, fetcher=None):
             }
         if quote is None:
             return {"status": "missing", "reason": "no_valid_historical_reference"}
-        # Persistence failures must remain visible to the scheduler.
-        price_id = await _persist_yahoo_quote(
-            repository,
-            quote,
-            payload,
-            source_url=url,
-            provider_base=base,
-            fallback_reason="Missing B3 Oslo close reference; completed pre-close minute bar",
-        )
+        # The bar end can equal the next Yahoo LAST timestamp. Keep the
+        # reference and its provenance separate from the live price series.
+        digest = hashlib.sha256(payload).hexdigest()
         reference = {
             "price": str(quote.price),
             "observed_at": quote.observed_at,
             "oslo_close_at": iso(close),
             "source": "YAHOO_FINANCE",
             "source_url": url,
-            "price_id": price_id,
             "approximate": True,
             "recovered": True,
             "basis": "COMPLETED_PRE_CLOSE_1M_BAR",
             "bar_start_at": iso(quote.provider_datetime - timedelta(minutes=1)),
         }
+        reference["source_document_id"] = await repository.create_source_document(
+            source_code="YAHOO_FINANCE",
+            external_id=f"bmob3-oslo-yahoo-{digest[:20]}",
+            document_type="API_RESPONSE",
+            title=f"BMOB3 Yahoo Finance reference for Oslo close {iso(close)}",
+            url=url,
+            published_at=quote.observed_at,
+            content_sha256=digest,
+            metadata={
+                **reference,
+                "feed": "YAHOO_FINANCE_CHART",
+                "source_policy": "UNOFFICIAL_SECONDARY_FALLBACK",
+            },
+        )
     await repository.run(
         "INSERT INTO runtime_state(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO NOTHING",
         (key, json.dumps(reference, sort_keys=True), iso(current)),
