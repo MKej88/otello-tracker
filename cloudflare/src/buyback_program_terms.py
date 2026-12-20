@@ -53,7 +53,7 @@ def parse_amended_price_cap(body: str) -> Decimal:
     for match in _CAP_CONTEXT.finditer(clean):
         sentence = clean[match.start():][:350]
         # Decimal dots inside NOK 20.00 must not terminate this context.
-        sentence = re.split(r"(?<!\d)\.(?!\d)\s+|;\s+", sentence, maxsplit=1)[0]
+        sentence = re.split(r"[.;]\s+", sentence, maxsplit=1)[0]
         prices = list(_NOK_AMOUNT.finditer(sentence))
         if not prices or "per share" not in sentence.lower():
             continue
