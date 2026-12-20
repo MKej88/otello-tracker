@@ -7,6 +7,8 @@ import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -295,6 +297,70 @@ def test_intraday_refresh_uses_last_hour_when_short_window_fails() -> None:
         "error": "midlertidig feil i korttidsfil",
     }
     assert len(repository.prices) == 1
+
+
+@pytest.mark.parametrize(
+    ("stalled", "selected"),
+    [("LAST_15_MINUTES", "LAST_HOUR"), ("LAST_HOUR", "LAST_15_MINUTES")],
+)
+def test_stalled_zip_body_preserves_other_window(monkeypatch, stalled, selected):
+    monkeypatch.setattr("otec_ingestion.EURONEXT_TIMEOUT_SECONDS", 0.02, raising=False)
+    payload = _zip_payload(
+        [
+            _otec_row(
+                trade_time="2026-08-17T10:05:00Z",
+                publication_time="2026-08-17T10:20:00Z",
+                price="18.52",
+                quantity="100",
+                trade_id="valid",
+            )
+        ]
+    )
+    reader = SimpleNamespace(cancel=AsyncMock(), releaseLock=Mock())
+
+    async def read():
+        if reader.read.await_count == 1:
+            return SimpleNamespace(done=False, value=b"PK")
+        await asyncio.Event().wait()
+
+    reader.read = AsyncMock(side_effect=read)
+
+    async def fetch(url, **kwargs):
+        response = FakeResponse(payload)
+        if stalled in url:
+            response.body = SimpleNamespace(getReader=lambda: reader)
+        return response
+
+    repository = FakeRepository()
+    result = asyncio.run(
+        asyncio.wait_for(
+            refresh_otec_intraday(repository=repository, fetcher=fetch), timeout=1
+        )
+    )
+    assert result["selected"] == selected
+    assert [row["price"] for row in repository.prices] == ["18.52"]
+    assert result["attempts"][-1]["time_selection"] == stalled
+    assert "overskred" in result["attempts"][-1]["error"]
+    reader.cancel.assert_awaited_once()
+    reader.releaseLock.assert_called_once()
+
+
+@pytest.mark.parametrize("activity", [False, True])
+def test_euronext_day_file_deadline_includes_fetch(monkeypatch, activity):
+    from otec_activity import PREVIOUS_DAY_SELECTION, _download_activity
+
+    monkeypatch.setattr("otec_ingestion.EURONEXT_TIMEOUT_SECONDS", 0.02, raising=False)
+
+    async def fetch(url, **kwargs):
+        await asyncio.Event().wait()
+
+    download = (
+        _download_activity(PREVIOUS_DAY_SELECTION, fetcher=fetch)
+        if activity
+        else download_euronext_recovery(fetcher=fetch)
+    )
+    with pytest.raises(TimeoutError, match="Euronext"):
+        asyncio.run(asyncio.wait_for(download, timeout=1))
 
 
 def test_intraday_refresh_compares_both_windows_before_selecting_trade() -> None:
