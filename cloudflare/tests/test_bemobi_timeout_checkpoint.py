@@ -105,13 +105,18 @@ def test_other_documents_chunks_and_external_failures_do_not_write_progress(doc,
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("microbatch", [False, True])
-def test_exact_253_probe_saves_checkpoint_but_never_requeues(microbatch):
+@pytest.mark.parametrize("scenario", ["continuation", "microbatch", "standard_deadline"])
+def test_exact_253_probe_saves_checkpoint_but_never_requeues(scenario):
+    microbatch = scenario != "continuation"
+    standard = scenario == "standard_deadline"
     import hashlib
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock, patch
 
-    from bemobi_253_progress_probe import CONTINUATION, MICROBATCH, TRIAL, run_253_progress_probe, safe_progress_result
+    from bemobi_253_progress_probe import (
+        CONTINUATION, MICROBATCH, STANDARD_DEADLINE, TRIAL, _BoundedProvider,
+        run_253_progress_probe, safe_progress_result,
+    )
     from bemobi_document_translation import (
         DEFAULT_WORKERS_AI_MODEL, TRANSLATION_ATTEMPT_POLICY, WorkersAIProvider,
         _part_identity, _read_translation_checkpoint, _write_translation_checkpoint,
@@ -176,7 +181,26 @@ def test_exact_253_probe_saves_checkpoint_but_never_requeues(microbatch):
                     assert result["status"] == "part_verified"
                     assert resumed.calls == stopped.calls[1:]
                     assert await probe() is None
-            if microbatch:
+            if standard:
+                async def local_deadline(self, prompt, payload):
+                    self.calls = 1
+                    self.limit = "local_deadline"
+                    raise TimeoutError
+
+                with patch.object(_BoundedProvider, "complete", new=local_deadline):
+                    assert (await probe())["limit"] == "local_deadline"
+                single = Model()
+
+                async def complete(self, prompt, payload):
+                    assert self.max_output_tokens == 512
+                    return await single.complete(prompt, payload)
+
+                with patch.object(WorkersAIProvider, "complete", new=complete):
+                    assert (await probe())["status"] == "partial_saved"
+                    assert len(single.calls) == 1 and len(single.calls[0]) == 4
+                    assert single.calls[0] == stopped.calls[1][:4]
+                    assert await probe() is None
+            elif microbatch:
                 small = Model()
                 with patch.object(WorkersAIProvider, "complete", new=small.complete):
                     repo.add(252, status="PENDING", attempts=2)
@@ -187,12 +211,18 @@ def test_exact_253_probe_saves_checkpoint_but_never_requeues(microbatch):
                     assert tuple(key for batch in small.calls for key in batch) == stopped.calls[1]
                     assert await probe() is None
         result = await _read_translation_checkpoint(bucket, checkpoint, SOURCE)
-        assert result == SOURCE.replace("Receita", "Inntekt")
-        assert financial_row_signature(result) == financial_row_signature(SOURCE)
+        if standard:
+            assert result is None
+        else:
+            assert result == SOURCE.replace("Receita", "Inntekt")
+            assert financial_row_signature(result) == financial_row_signature(SOURCE)
         assert before == tuple(repo.db.execute("SELECT * FROM source_documents").fetchone())
-        assert {row[0] for row in repo.db.execute("SELECT key FROM runtime_state")} == (
-            {TRIAL, CONTINUATION, MICROBATCH} if microbatch else {TRIAL, CONTINUATION}
-        )
+        expected = {TRIAL, CONTINUATION}
+        if microbatch:
+            expected.add(MICROBATCH)
+        if standard:
+            expected.add(STANDARD_DEADLINE)
+        assert {row[0] for row in repo.db.execute("SELECT key FROM runtime_state")} == expected
         assert safe_progress_result({"status": "part_verified", "calls": 1, "raw": "PRIVATE"}) == {
             "status": "part_verified", "calls": 1,
         }

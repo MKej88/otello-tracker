@@ -1500,9 +1500,10 @@ def collect(folder):
         frame = {"status": "unavailable"}
     print(json.dumps({"document_id": 252, "numeric_frame_probe": frame}, sort_keys=True))
     try:
-        from bemobi_253_progress_probe import CONTINUATION, MICROBATCH, TRIAL, safe_progress_result
+        from bemobi_253_progress_probe import CONTINUATION, MICROBATCH, STANDARD_DEADLINE, TRIAL, safe_progress_result
         progress = {}
-        for label, key in (("trial", TRIAL), ("continuation", CONTINUATION), ("microbatch", MICROBATCH)):
+        for label, key in (("trial", TRIAL), ("continuation", CONTINUATION), ("microbatch", MICROBATCH),
+                           ("standard_deadline", STANDARD_DEADLINE)):
             rows = query("SELECT value FROM runtime_state WHERE key=?", (key,))["results"]
             progress[label] = safe_progress_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
     except Exception:
