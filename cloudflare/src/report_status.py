@@ -54,6 +54,7 @@ async def _latest_result_news(repository) -> dict[str, Any] | None:
         SELECT headline, published_at, processing_status, summary, notes
         FROM company_news
         WHERE category='RESULTS'
+          AND issuer_instrument_id IN (SELECT id FROM instruments WHERE symbol='OTEC')
           AND substr(COALESCE(published_at,''),1,10) >= ?
         ORDER BY COALESCE(published_at, created_at) DESC, id DESC
         LIMIT 1

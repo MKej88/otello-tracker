@@ -58,7 +58,7 @@ type SummaryPayload = {
   as_of_date?: string | null;
   brl_nok?: number | null;
   market_timestamps?: {
-    brl_nok?: { source?: string | null };
+    brl_nok?: { source?: string | null; observed_at?: string | null };
   };
   bmob3_price?: number | null;
   bemobi_shares?: number | null;
@@ -336,15 +336,16 @@ export default function FxPage() {
   }
 
   const series = (fx.series ?? []).filter(point => finite(point.brl_nok) && point.brl_nok > 0).sort((a, b) => a.date.localeCompare(b.date));
-  const isIndicativeSpot = fx.current?.source === "EXCHANGERATE_DEV"
-    || summary?.market_timestamps?.brl_nok?.source === "EXCHANGERATE_DEV";
-  const spot = fx.current?.source === "EXCHANGERATE_DEV" && finite(fx.current.brl_nok)
-    ? fx.current.brl_nok
-    : summary?.market_timestamps?.brl_nok?.source === "EXCHANGERATE_DEV" && finite(summary?.brl_nok)
-      ? summary.brl_nok
-      : fx.current?.brl_nok ?? summary?.brl_nok;
-  const fxObservedAt = fx.current?.source === "EXCHANGERATE_DEV" ? fx.current.observed_at : null;
-  const fxObservedLabel = fxObservedAt
+  const summaryFx = summary?.market_timestamps?.brl_nok;
+  const indicativeSpot = fx.current?.source === "EXCHANGERATE_DEV" && finite(fx.current.brl_nok)
+    ? fx.current
+    : summaryFx?.source === "EXCHANGERATE_DEV" && finite(summary?.brl_nok)
+      ? { brl_nok: summary.brl_nok, observed_at: summaryFx.observed_at }
+      : null;
+  const isIndicativeSpot = indicativeSpot != null;
+  const spot = indicativeSpot?.brl_nok ?? fx.current?.brl_nok ?? summary?.brl_nok;
+  const fxObservedAt = indicativeSpot?.observed_at;
+  const fxObservedLabel = fxObservedAt && Number.isFinite(Date.parse(fxObservedAt))
     ? new Date(fxObservedAt).toLocaleString("nb-NO", { timeZone: "Europe/Oslo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
     : null;
   const bmob3 = summary?.bemobi_insights?.price_brl ?? summary?.bmob3_price;

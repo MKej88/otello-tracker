@@ -1166,6 +1166,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_format_retry_1475",
     "translation_text_only_retry_1245",
     "translation_format_retry_1612",
+    "translation_post_1295_retry_252",
 )
 
 
@@ -1615,7 +1616,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     EDGE_1475_SELECT, edge_1475_retry_open,
                     FORMAT_1475_SELECT, format_1475_retry_open,
                     TEXT_ONLY_SELECT, text_only_retry_open,
-                    FORMAT_1612_SELECT, TERMS_250_SELECT, format_1612_retry_open,
+                    FORMAT_1612_SELECT, TERMS_250_SELECT, POST_1295_252_SELECT, format_1612_retry_open,
+                    TIMEOUT_253_SELECT, timeout_253_retry_open,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1636,6 +1638,10 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     candidates = await repository.all(TERMS_250_SELECT, ())
                     if not candidates:
                         candidates = await repository.all(FORMAT_1612_SELECT, ())
+                    if not candidates:
+                        candidates = await repository.all(POST_1295_252_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and timeout_253_retry_open():
+                    candidates = await repository.all(TIMEOUT_253_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
@@ -1655,7 +1661,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Verification already fetched and parsed a large PDF. Leave the durable
     # PENDING row for the next regular tick with a fresh execution budget.
     staged = (recovery and recovery.get("status") == "requeued"
-              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250"})
+              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250", "post_1295_retry_252", "timeout_resume_253"})
     if staged:
         result = {"selected": 0, "completed": 0, "failed": 0}
     else:
@@ -1664,6 +1670,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
     budget_probe = None
+    frame_probe = None
     revision = None
     if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
         try:
@@ -1674,6 +1681,12 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         except Exception:
             edge_probe = {"status": "unavailable"}
         if edge_probe is None and budget_probe is None:
+            try:
+                from bemobi_252_frame_probe import run_252_frame_probe
+                frame_probe = await run_252_frame_probe(repository, bucket, provider)
+            except Exception:
+                frame_probe = {"status": "unavailable"}
+        if edge_probe is None and budget_probe is None and frame_probe is None:
             try:
                 from bemobi_1475_revision import publish_verified_revision
                 revision = await publish_verified_revision(repository, bucket)
@@ -1690,6 +1703,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         **({"percentage_revision_1475": revision} if revision is not None else {}),
         **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
         **({"numeric_budget_probe_1475": budget_probe} if budget_probe is not None else {}),
+        **({"numeric_frame_probe_252": frame_probe} if frame_probe is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "

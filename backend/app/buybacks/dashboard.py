@@ -9,6 +9,7 @@ from typing import Any
 from app.buybacks.forecast import LOOKBACK_DAYS, SAFE_HARBOUR_SHARE, buyback_forecast
 from app.db.connection import get_connection
 from app.estimated_nav_history import _share_count_driver
+from app.marketdata.oslo_calendar import oslo_bors_trading_days
 
 FULL_CALCULATION_VERSION = "full-market-nav-daily-v2"
 
@@ -93,6 +94,12 @@ def _latest_week_metrics(connection, latest) -> dict[str, int | float | None]:
         """,
         (start, end),
     ).fetchall()
+    # The reported purchases cover the whole period, even if a daily file is missing.
+    expected_days = oslo_bors_trading_days(date.fromisoformat(start), date.fromisoformat(end))
+    observed_dates = {row["trading_date"] for row in period_activity}
+    if any(day.isoformat() not in observed_dates for day in expected_days):
+        return empty
+
     market_volume = sum(int(row["volume_shares"]) for row in period_activity)
     actual = int(latest["shares"] or 0)
     result = {

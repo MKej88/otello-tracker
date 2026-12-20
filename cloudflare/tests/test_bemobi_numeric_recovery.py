@@ -638,6 +638,12 @@ def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
     source = "Receita 100"
     result = recover(provider, source, trace)
     assert result == expected
+    assert trace["numeric_frame_result"] == (
+        "accepted" if expected is not None else
+        "marker_rejected" if framed.count("QXZ") != 1 else "fragment_rejected"
+    )
+    if framed == "Inntekt: QXZ":
+        assert trace["numeric_frame_last_class"] == "punctuation"
     assert provider.calls == 5
     assert trace["numeric_recovery_calls"] <= MAX_CALLS
     if expected is not None:
@@ -645,6 +651,37 @@ def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
         assert financial_row_signature(source) == financial_row_signature(result)
     else:
         assert trace.get("numeric_recovery_edge_recovered", 0) == 0
+
+
+@pytest.mark.parametrize("second_label,expected", [
+    ("Receita:", "Inntekt:  -100  18,50\nInntekt:  (100)  25,00"),
+    ("Receita", None),
+])
+def test_framed_reply_can_only_remove_punctuation_already_present_in_every_slot(second_label, expected):
+    class Provider:
+        calls = 0
+
+        async def complete(self, instruction, payload):
+            self.calls += 1
+            if not payload.startswith("{"):
+                return "Inntekt;"
+            fields = json.loads(payload)
+            assert list(fields.values()) == ["Receita"]
+            if self.calls == 5:
+                assert "faste markøren QXZ" in instruction
+                return json.dumps({key: "Inntekt: QXZ" for key in fields})
+            return json.dumps({key: "Inntekt;" for key in fields})
+
+    source = f"Receita:  -100  18,50\n{second_label}  (100)  25,00"
+    provider = Provider()
+    trace = {}
+    actual = recover(provider, source, trace)
+    assert provider.calls == 5
+    assert actual == expected
+    if expected is not None:
+        assert numeric_occurrences_match(source, actual)
+        assert financial_row_signature(source) == financial_row_signature(actual)
+        assert trace["numeric_recovery_edge_recovered"] == 1
 
 
 @pytest.mark.parametrize("costs,other,period", [

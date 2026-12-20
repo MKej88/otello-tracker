@@ -123,7 +123,19 @@ function storeBootstrap(payload: BootstrapPayload): void {
   }
 }
 
+// Keep independent poll results in this tab without changing the age of the persisted snapshot.
+const latestPolls = new Map<BootstrapComponent, { storedAt: number; value: unknown }>();
+
+export function rememberDashboardPoll(url: string, value: unknown): void {
+  const component = COMPONENT_BY_PATH[url];
+  if (component && !servedFromClientCache.has(component) && isObject(value)) {
+    latestPolls.set(component, { storedAt: Date.now(), value });
+  }
+}
+
 export function getCachedDashboardComponent<T>(component: BootstrapComponent): T | null {
+  const poll = latestPolls.get(component);
+  if (poll && validStoredAge(poll.storedAt)) return poll.value as T;
   const stored = loadStoredBootstrap();
   const value = stored?.payload[component];
   return isObject(value) ? value as T : null;
@@ -232,7 +244,14 @@ async function fetchComponentWithBootstrapFallback(
   let fallbackTimer: number | undefined;
   const hedgedFallback = new Promise<Response>((resolve, reject) => {
     fallbackTimer = window.setTimeout(() => {
-      void startFallback().then(resolve, reject);
+      // Only a usable dedicated response may preempt a pending bootstrap.
+      // If bootstrap also fails, bootstrapResult returns this same fallback
+      // response (or rejection) so callers still receive the original error.
+      void startFallback().then((response) => {
+        if (response.ok) resolve(response);
+      }, (error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") reject(error);
+      });
     }, BOOTSTRAP_HEDGE_MS);
   });
   const bootstrapResult = bootstrapPromise!.then((payload) => {

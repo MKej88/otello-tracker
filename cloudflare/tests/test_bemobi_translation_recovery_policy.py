@@ -759,7 +759,7 @@ def test_verified_large_retry_waits_for_a_fresh_worker_budget():
     async def scenario():
         provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
         repo = SimpleNamespace(first=AsyncMock(return_value={"id": 250}))
-        for kind in ("format_retry_1612", "resume_250"):
+        for kind in ("format_retry_1612", "resume_250", "post_1295_retry_252"):
             staged = {"status": "requeued", "document_id": 250, "kind": kind}
             with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})), \
                  patch("bemobi_translation_recovery.requeue_one_verified_ready", new=AsyncMock(return_value=None)), \
@@ -884,5 +884,145 @@ def test_terms_250_only_exact_failure_once_after_queue_idle():
                 repo.db.execute("""UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,
                     translation_processed_at=?,translation_error=? WHERE id=250""", (stamp, error))
                 assert await retry() is None
+
+    asyncio.run(scenario())
+
+
+def test_post_1295_252_retry_requires_exact_failure_and_same_verified_original():
+    from bemobi_translation_recovery import requeue_post_1295_252
+    from bemobi_document_translation import recovery_source_digest
+
+    async def scenario():
+        repo = Repository()
+        stamp = "2026-12-17T07:01:50.245Z"
+        error = "value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres"
+        digest = "c"*64
+        meta = {"is_latest_version": True, "translation_attempt_policy": TRANSLATION_ATTEMPT_POLICY,
+                "translation_format_retry_1612": {"verified_pdf_sha256": digest,
+                    "queued_at": "2026-12-17T04:30:43.000Z"}}
+        for doc in (252, 253):
+            repo.add(doc, policy=TRANSLATION_ATTEMPT_POLICY, processed=stamp, error=error)
+            repo.db.execute("UPDATE source_documents SET published_at=?,metadata_json=? WHERE id=?",
+                            ("2025-08-14", json.dumps(meta), doc))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+
+        async def retry(at=now):
+            return await requeue_post_1295_252(repo, None, provider, now=at)
+
+        with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="d"*64)) as verify:
+            assert await retry() is None
+            verify.return_value = digest
+            assert await retry(datetime(2026, 12, 30, tzinfo=timezone.utc)) is None
+            repo.add(999, status="PROCESSING")
+            assert await retry() is None
+            repo.db.execute("DELETE FROM source_documents WHERE id=999")
+
+            async def changed(*_args):
+                repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-17T07:02:00Z' WHERE id=252")
+                return digest
+
+            verify.side_effect = changed
+            assert await retry() is None
+            verify.side_effect = None
+            repo.db.execute("UPDATE source_documents SET translation_processed_at=? WHERE id=252", (stamp,))
+            assert await retry() == {"status":"requeued","document_id":252,"kind":"post_1295_retry_252"}
+            row = repo.db.execute("SELECT * FROM source_documents WHERE id=252").fetchone()
+            assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+            state = json.loads(row["metadata_json"])
+            marker = state["translation_post_1295_retry_252"]
+            assert marker["previous_processed_at"] == stamp and marker["verified_pdf_sha256"] == digest
+            marker["queued_at"] = "2026-12-19T12:00:00.000Z"
+            assert recovery_source_digest(state) == ("translation_post_1295_retry_252", digest)
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                            "translation_processed_at=?,translation_error=? WHERE id=252", (stamp,error))
+            assert await retry() is None
+            row = repo.db.execute("SELECT translation_status,translation_attempts FROM source_documents WHERE id=253").fetchone()
+            assert tuple(row) == ("FAILED", 3)
+
+    asyncio.run(scenario())
+
+
+def test_timeout_253_resumes_only_exact_verified_prefix_once():
+    import hashlib
+    from bemobi_translation_recovery import requeue_timeout_253
+    from bemobi_document_translation import recovery_source_digest, run_translation_queue
+
+    async def scenario():
+        repo = Repository()
+        stamp = "2026-12-17T17:03:09.909Z"
+        error = "translation:WorkersAIError: ai_category=timeout; ai_code=0; ai_http=0"
+        raw = b"exact archived original"
+        digest = hashlib.sha256(raw).hexdigest()
+        parts = ["a"*3184]*61
+        parts.append("b"*(197529 - 61*3184 - 2*61))
+        chunks = [(f"chunk-{i:04d}", part) for i, part in enumerate(parts, 1)]
+        text = "\n\n".join(parts)
+        meta = {"is_latest_version": True, "translation_attempt_policy": TRANSLATION_ATTEMPT_POLICY,
+                "translation_format_retry_1612": {"verified_pdf_sha256": digest,
+                    "queued_at": "2026-12-17T10:30:43.000Z"}}
+        url = ("https://www.rad.cvm.gov.br/ENET/frmDownloadDocumento.aspx?"
+               "CodigoInstituicao=1&descTipo=IPE&numProtocolo=1&numSequencia=2&numVersao=1")
+        for doc in (253, 296):
+            repo.add(doc, policy=TRANSLATION_ATTEMPT_POLICY, processed=stamp, error=error)
+            repo.db.execute("UPDATE source_documents SET published_at=?,metadata_json=?,url=? WHERE id=?",
+                            ("2025-11-13", json.dumps(meta), url, doc))
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+
+        async def retry(at=now):
+            return await requeue_timeout_253(repo, None, provider, now=at)
+
+        with patch("bemobi_translation_recovery.read_translation_mirror", new=AsyncMock(return_value=raw)) as read, \
+             patch("bemobi_translation_recovery.extract_pdf_text", return_value=text), \
+             patch("bemobi_translation_recovery.stable_chunks", return_value=chunks), \
+             patch("bemobi_translation_recovery._read_translation_checkpoint", new=AsyncMock(return_value="validert")) as saved:
+            assert await retry(datetime(2026, 12, 24, tzinfo=timezone.utc)) is None
+            repo.db.execute("UPDATE source_documents SET translation_error='translation:other' WHERE id=253")
+            assert await retry() is None
+            read.assert_not_awaited()
+            repo.db.execute("UPDATE source_documents SET translation_error=? WHERE id=253", (error,))
+            read.return_value = b"changed"
+            assert await retry() is None
+            saved.assert_not_awaited()
+            read.return_value = raw
+            saved.side_effect = ["ok"]*10 + [None]
+            assert await retry() is None
+            assert saved.await_count == 11
+
+            async def concurrent_change(*_args):
+                repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-17T17:04:00Z' WHERE id=253")
+                return "ok"
+
+            saved.side_effect = concurrent_change
+            assert await retry() is None
+            repo.db.execute("UPDATE source_documents SET translation_processed_at=? WHERE id=253", (stamp,))
+            saved.side_effect = None
+            saved.reset_mock()
+            # Exercise real idle-probe selection and stage the row, no new AI
+            # translation in the same invocation as prefix verification.
+            with patch("datetime.datetime", wraps=datetime) as clock, \
+                 patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock()) as probe:
+                clock.now.return_value = now
+                probe.return_value = {"status":"error"}
+                # A non-null bucket is required; use the guarded real queue path.
+                assert (await run_translation_queue(repo, object(), provider))["selected"] == 0
+                assert repo.db.execute("SELECT translation_status FROM source_documents WHERE id=253").fetchone()[0] == "FAILED"
+                probe.return_value = {"status":"ok"}
+                result = await run_translation_queue(repo, object(), provider, limit=1)
+                assert result["numeric_recovery_campaign"]["kind"] == "timeout_resume_253"
+                assert result["selected"] == 0
+            assert saved.await_count == 12
+            row = repo.db.execute("SELECT * FROM source_documents WHERE id=253").fetchone()
+            assert row["translation_status"] == "PENDING" and row["translation_attempts"] == 2
+            state = json.loads(row["metadata_json"])
+            assert state["translation_timeout_resume_253"]["verified_prefix_parts"] == 12
+            # Preserve one-part budget and same existing source digest.
+            assert recovery_source_digest(state) == ("translation_format_retry_1612", digest)
+            repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=3,"
+                            "translation_processed_at=?,translation_error=? WHERE id=253", (stamp,error))
+            assert await retry() is None
+            row = repo.db.execute("SELECT translation_status,translation_attempts FROM source_documents WHERE id=296").fetchone()
+            assert tuple(row) == ("FAILED", 3)
 
     asyncio.run(scenario())

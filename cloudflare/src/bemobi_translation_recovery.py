@@ -834,6 +834,76 @@ async def requeue_format_1612_failure(repository, bucket, provider, *, now=None)
     return None
 
 
+# One retry of the unchanged 252 failure after the numeric recovery fix in #1295.
+# Read-only diagnostic 49156818494/job/155779619768 verified the exact row,
+# official R2 original and lossless chunking. The prior source digest must match.
+POST_1295_252_GUARD = """
+sd.id=252 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND substr(sd.published_at,1,10)='2025-08-14'
+ AND sd.translation_processed_at='2026-12-17T07:01:50.245Z'
+ AND instr(sd.translation_error,'value_validation:NumericOccurrenceError: Tallforekomster kunne ikke verifiseres')=1
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_type(sd.metadata_json,'$.translation_format_retry_1612')='object'
+   AND json_type(sd.metadata_json,'$.translation_post_1295_retry_252') IS NULL
+ ELSE 0 END
+"""
+POST_1295_252_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code
+FROM source_documents sd WHERE """ + POST_1295_252_GUARD + " AND " + BUSY + " LIMIT 1"
+POST_1295_252_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_post_1295_retry_252',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + POST_1295_252_GUARD + " AND " + BUSY + """
+ AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_attempts=? AND sd.translation_processed_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+async def requeue_post_1295_252(repository, bucket, provider, *, now=None):
+    """One guarded retry, only of the failure that preceded #1295."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not format_1612_retry_open(now)):
+        return None
+    rows = await repository.all(POST_1295_252_SELECT, ())
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    try:
+        digest = await verified_source(repository, bucket, row)
+        marker, expected = recovery_source_digest(json.loads(row["metadata_json"]))
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or marker != "translation_format_retry_1612" or expected != digest):
+            return None
+    except Exception:
+        return None
+    try:
+        result = await repository.run(POST_1295_252_UPDATE, (
+            digest, row["id"], row["url"], row["external_id"], row["published_at"],
+            row["translation_attempts"], row["translation_processed_at"],
+            row["translation_error"], row["metadata_json"], row["content_sha256"],
+            row["translated_pdf_key"],
+        ))
+    except Exception as exc:
+        return {"status": "unavailable", "stage": "update", "error_kind": recovery_error_kind(exc)}
+    if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+        return {"status": "requeued", "document_id": 252, "kind": "post_1295_retry_252"}
+    return None
+
+
 # Read-only audit 49878083238/job/153706061937 verified the 15:32 claim,
 # its exact original and checkpoint 19 of 66. Checkpoint 20 was unavailable.
 # Only that exact lease may be resumed, once, after the normal six-hour expiry.
@@ -980,6 +1050,95 @@ async def requeue_terms_250(repository, bucket, provider, *, now=None):
     return None
 
 
+# One bounded recovery after the documented external timeout, not a new
+# translation policy. The prior campaign's PDF digest and one-part budget
+# remain authoritative. Require all 12 completed checkpoints, not just slot 12.
+TIMEOUT_253_GUARD = """
+sd.id=253 AND sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED' AND sd.translation_attempts=3
+ AND substr(sd.published_at,1,10)='2025-11-13'
+ AND sd.translation_processed_at='2026-12-17T17:03:09.909Z'
+ AND instr(sd.translation_error,'translation:WorkersAIError: ai_category=timeout;')=1
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_type(sd.metadata_json,'$.translation_format_retry_1612')='object'
+   AND json_type(sd.metadata_json,'$.translation_timeout_resume_253') IS NULL
+ ELSE 0 END
+"""
+TIMEOUT_253_SELECT = """
+SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
+ sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
+ sd.translated_pdf_key,'CVM' AS source_code
+FROM source_documents sd WHERE """ + TIMEOUT_253_GUARD + " AND " + BUSY + " LIMIT 1"
+TIMEOUT_253_UPDATE = """
+UPDATE source_documents AS sd
+SET translation_status='PENDING',translation_attempts=2,
+ translation_error=NULL,translation_processed_at=NULL,
+ extraction_status='PENDING',summary_status='PENDING',
+ metadata_json=json_set(metadata_json,'$.translation_timeout_resume_253',
+ json_object('previous_attempts',translation_attempts,
+ 'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
+ 'verified_prefix_parts',12,'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
+WHERE """ + TIMEOUT_253_GUARD + " AND " + BUSY + """
+ AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
+ AND sd.translation_attempts=? AND sd.translation_processed_at=?
+ AND sd.translation_error=? AND sd.metadata_json=?
+ AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
+"""
+
+
+def timeout_253_retry_open(now=None):
+    from datetime import datetime, timezone
+    return (datetime(2026, 12, 20, tzinfo=timezone.utc)
+            <= (now or datetime.now(timezone.utc))
+            < datetime(2026, 12, 24, tzinfo=timezone.utc))
+
+
+async def requeue_timeout_253(repository, bucket, provider, *, now=None):
+    """Resume only the exhausted external timeout with an intact 12-part prefix."""
+    if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
+            or not timeout_253_retry_open(now)):
+        return None
+    rows = await repository.all(TIMEOUT_253_SELECT, ())
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    try:
+        marker, digest = recovery_source_digest(json.loads(row["metadata_json"]))
+        if marker != "translation_format_retry_1612" or not filing_identity(row["url"]):
+            return None
+        raw = await read_translation_mirror(bucket, row["url"], delivery=row["published_at"][:10])
+        if hashlib.sha256(raw).hexdigest() != digest or not verified_pdf_hash(row, raw):
+            return None
+        text = extract_pdf_text(raw)
+        chunks = stable_chunks(text)
+        if (len(text) != 197529 or len(chunks) != 62
+                or _ordered_normalized_values(text) !=
+                _ordered_normalized_values("\n\n".join(part for _, part in chunks))):
+            return None
+        identity = _checkpoint_identity(digest, text, provider.model)
+        for index, (part, original) in enumerate(chunks[:12], 1):
+            if (part != f"chunk-{index:04d}" or not await _read_translation_checkpoint(
+                    bucket, _part_identity(identity, part, original), original)):
+                return None
+    except Exception:
+        return None
+    try:
+        result = await repository.run(TIMEOUT_253_UPDATE, (
+            digest, row["id"], row["url"], row["external_id"], row["published_at"],
+            row["translation_attempts"], row["translation_processed_at"],
+            row["translation_error"], row["metadata_json"], row["content_sha256"],
+            row["translated_pdf_key"],
+        ))
+    except Exception as exc:
+        return {"status": "unavailable", "stage": "update", "error_kind": recovery_error_kind(exc)}
+    if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
+        return {"status": "requeued", "document_id": 253, "kind": "timeout_resume_253"}
+    return None
+
+
 async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
@@ -1012,6 +1171,12 @@ async def requeue_one_verified_failure(repository, bucket, provider):
         if targeted is not None:
             return targeted
         targeted = await requeue_format_1612_failure(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_post_1295_252(repository, bucket, provider)
+        if targeted is not None:
+            return targeted
+        targeted = await requeue_timeout_253(repository, bucket, provider)
         if targeted is not None:
             return targeted
         candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))

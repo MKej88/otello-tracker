@@ -1094,3 +1094,138 @@ def test_finished_recovery_enters_bounded_audit_without_dropping_queue_rows(tmp_
             old, {"document_id": 251, "url": url, "delivery": "2025-05-13"}]
     output = capsys.readouterr().out
     assert url not in output and "private text" not in output
+
+
+def test_interrupted_checkpoint_history_is_bounded_and_redacted(tmp_path, capsys):
+    import json
+    import sqlite3
+    import diagnose_bemobi_five_documents as diag
+
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE job_runs(id INTEGER, started_at TEXT, job_name TEXT, metadata_json TEXT)")
+        for n in range(1, 9):
+            traces = []
+            for doc in (253, 296, 999):
+                traces.append({"document_id": doc, "outcome": "progress", "translation_checkpoint": "progress",
+                               "parts_saved": 1, "parts_reused": n, "parts_total": 62 if doc == 253 else 87,
+                               "secret": "private"})
+            traces.append({"document_id": 253, "outcome": "error", "stage": "translation",
+                           "parts_saved": 80, "secret": "private"})
+            traces.append({"document_id": 296, "outcome": "READY", "secret": "private"})
+            db.execute("INSERT INTO job_runs VALUES (?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'cloudflare_fast_refresh',?)",
+                       (n, json.dumps({"steps": {"bemobi_translation": {"diagnostics": traces}}})))
+
+        def query(sql, params):
+            return {"results": [dict(r) for r in db.execute(sql, params)]}
+
+        diag.collect_checkpoint_history(tmp_path, query)
+        raw = capsys.readouterr().out
+        history = json.loads(raw)["interrupted_checkpoint_history"]
+        assert len(history) == 8
+        assert {r["document_id"] for r in history} == {253, 296}
+        assert "private" not in raw and "secret" not in raw
+        targets = json.loads((tmp_path/"checkpoint-targets.json").read_text())
+        assert targets == [{"document_id":253,"slot":9,"total":62}, {"document_id":296,"slot":9,"total":87}]
+        old = query(diag.QUEUE_HISTORY_SQL, (json.dumps([253,296]),))["results"]
+        assert len(old) == 1 and old[0]["document_id"] == 253
+
+        def malformed(sql, params):
+            return {"results": [{"document_id": 296, "trace": {"document_id": 296, "outcome": "progress",
+                       "translation_checkpoint": "progress", "parts_saved": True, "parts_reused": 1, "parts_total": 87}}]}
+
+        diag.collect_checkpoint_history(tmp_path, malformed)
+        assert json.loads((tmp_path/"checkpoint-targets.json").read_text()) == []
+
+
+def test_interrupted_checkpoint_reads_only_exact_validated_part(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import diagnose_bemobi_five_documents as diag
+
+    target = {"document_id": 253, "slot": 31, "total": 62}
+    assert diag.inspect_interrupted_part(tmp_path, None, target) == {"status":"unverified_source"}
+    (tmp_path/"verified").touch()
+    (tmp_path/"original.pdf").write_bytes(b"source")
+    chunks = [(f"chunk-{n:04d}", f"part {n}") for n in range(1,63)]
+    monkeypatch.setattr(diag, "extract_pdf_text", lambda _: "source text")
+    monkeypatch.setattr(diag, "stable_chunks", lambda _: chunks)
+    root = diag._checkpoint_identity(hashlib.sha256(b"source").hexdigest(), "source text", diag.DEFAULT_WORKERS_AI_MODEL)
+    identity = diag._part_identity(root, *chunks[30])
+    calls = []
+    digest = hashlib.sha256(b"part 31").hexdigest()
+
+    def download(key, path):
+        assert key == diag._checkpoint_key(identity)
+        calls.append(key)
+        path.write_text(json.dumps({"identity": identity, "translation": "part 31", "translation_sha256": digest}))
+
+    assert diag.inspect_interrupted_part(tmp_path, download, target) == {"status":"verified","slot":31,"total":62}
+    assert len(calls) == 1
+    digest = "bad"
+    assert diag.inspect_interrupted_part(tmp_path, download, target)["status"] == "invalid"
+    assert len(calls) == 2
+    assert diag.inspect_interrupted_part(tmp_path, download, dict(target,total=87))["status"] == "unexpected_source"
+    assert diag.inspect_interrupted_part(tmp_path, download, dict(target,document_id=252))["status"] == "invalid_target"
+    assert len(calls) == 2
+
+
+def test_local_253_request_profile_only_reports_bounded_shape():
+    from diagnose_bemobi_five_documents import numeric_request_profile_253
+
+    source = " ".join(f"Sensitiv unik tekst {chr(65 + i)} {100 + i}" for i in range(20))
+    profile = numeric_request_profile_253(source)
+    assert len(profile["complete_first"]) == len(profile["partial_first"]) == 2
+    assert profile["complete_first"][0] == profile["partial_first"][0]
+    assert profile["complete_first"][0]["fields"] == 16
+    assert profile["complete_first"][1]["fields"] == 4
+    assert profile["partial_first"][1]["fields"] == 1
+    assert all(set(item) == {"payload_bytes", "fields", "largest_field_chars"}
+               for path in profile.values() for item in path)
+    assert "Sensitiv" not in str(profile)
+
+
+def test_interrupted_refresh_window_is_read_only_bounded_and_redacted(capsys):
+    import json
+    import sqlite3
+    from diagnose_bemobi_five_documents import collect_interrupted_refresh_window
+
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        db.execute("""CREATE TABLE job_runs (id INTEGER PRIMARY KEY, job_name TEXT,
+                    status TEXT, finished_at TEXT, error_message TEXT, metadata_json TEXT)""")
+        fast = "cloudflare_fast_refresh"
+        full = "cloudflare_full_refresh"
+        orphaned = ("Refresh ended without finalizing job_run; reconciled as FAILED "
+                    "when the writer lock became available")
+        db.executemany("INSERT INTO job_runs VALUES (?,?,?,?,?,?)", [
+            (6431, fast, "PARTIAL", "prior", None, None),
+            (6432, fast, "FAILED", "reconciled", orphaned, "malformed raw payload"),
+            (6434, fast, "PARTIAL", "finished", "private error",
+             '{"steps":{"bemobi_translation":{"diagnostics":"private content"}}}'),
+            (6435, full, "RUNNING", None, None, "{}"),
+            (6436, "irrelevant_job", "FAILED", None, "private error", "{}"),
+            (6444, fast, "PARTIAL", "terminal", None, None),
+        ])
+        db.execute("PRAGMA query_only=ON")
+        collect_interrupted_refresh_window(
+            lambda sql, args: {"results": [dict(row) for row in db.execute(sql, args)]},
+        )
+
+    output = json.loads(capsys.readouterr().out)["interrupted_refresh_window_296"]
+    assert output == {"attribution": "refresh_only", "runs": [
+        {"run_id": 6432, "job": "fast", "status": "FAILED", "finished": 1,
+         "end_kind": "orphaned_writer", "translation_recorded": 0},
+        {"run_id": 6434, "job": "fast", "status": "PARTIAL", "finished": 1,
+         "end_kind": "other", "translation_recorded": 1},
+        {"run_id": 6435, "job": "full", "status": "RUNNING", "finished": 0,
+         "end_kind": "none", "translation_recorded": 0},
+    ]}
+
+
+def test_interrupted_refresh_window_rejects_unexpected_metadata(capsys):
+    import json
+    from diagnose_bemobi_five_documents import collect_interrupted_refresh_window
+
+    collect_interrupted_refresh_window(lambda *_: {"results": [{"run_id": 6432, "job": "private"}]})
+    assert json.loads(capsys.readouterr().out) == {"interrupted_refresh_window_296": "unavailable"}
