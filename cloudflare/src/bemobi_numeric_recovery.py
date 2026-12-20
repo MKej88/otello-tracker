@@ -98,7 +98,8 @@ def _canonical_single_json_edge(value, boundaries):
     return candidate
 
 
-async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace):
+async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace,
+                               resumed_fragments=None, save_timeout_progress=None):
     def reject(reason):
         trace["numeric_recovery_rejection"] = reason
         return None
@@ -176,6 +177,23 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             return None
         return value
 
+    if resumed_fragments is not None:
+        if isinstance(resumed_fragments, dict) and set(resumed_fragments) <= fields.keys():
+            restored = {key: clean(value, "checkpoint") for key, value in resumed_fragments.items()}
+            if all(value is not None for value in restored.values()):
+                output.update(restored)
+        trace.pop("numeric_recovery_batch_detail", None)
+        trace.pop("numeric_recovery_batch_phase", None)
+
+    async def complete(instruction, payload):
+        try:
+            return await provider.complete(instruction, payload)
+        except Exception as exc:
+            if (save_timeout_progress is not None and output
+                    and (isinstance(exc, TimeoutError) or getattr(exc, "category", None) == "timeout")):
+                await save_timeout_progress(output)
+            raise
+
     if ({"Receita líquida", "Lucro bruto", "Lucro operacional"} <= by_text.keys()
             and len(row_signature(source)) >= 2):
         for key, fragment in fields.items():
@@ -193,7 +211,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         calls += 1
         trace["numeric_recovery_calls"] = trace.get("numeric_recovery_calls", 0) + 1
         try:
-            raw = await provider.complete(
+            raw = await complete(
                 "Oversett bare tekstverdiene i dette JSON-objektet til norsk bokmål. "
             "Behold samme nøkler og betydning. Tall og skilletegn utenfor "
             "fragmentene settes tilbake fra originalen automatisk. Ikke legg "
@@ -251,7 +269,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             calls += 1
             trace["numeric_recovery_calls"] += 1
             try:
-                raw = await provider.complete(
+                raw = await complete(
                     "Oversett bare dette ene tekstfragmentet til norsk bokmål. "
                     "Returner kun oversettelsen på én linje, uten tall, "
                     "markører, anførselstegn eller innledende/avsluttende "
@@ -274,7 +292,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 calls += 1
                 trace["numeric_recovery_calls"] += 1
                 try:
-                    raw = await provider.complete(
+                    raw = await complete(
                         "Oversett kun strengverdien til norsk bokmål. Behold nøkkelen. "
                         "Verdien skal begynne og slutte med en bokstav, uten tall, "
                         "linjeskift eller ytre skilletegn. Returner kun ett gyldig JSON-objekt.",
@@ -312,7 +330,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     calls += 1
                     trace["numeric_recovery_calls"] += 1
                     try:
-                        raw = await provider.complete(
+                        raw = await complete(
                             "Oversett det opprinnelige tekstfragmentet til norsk bokmål. "
                             "Fragmentet er en del av en tabell eller setning, ikke en hel setning. "
                             "Behold alle ord og betydningen, også negasjoner, valutaord og enheter. "
@@ -363,7 +381,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     calls += 1
                     trace["numeric_recovery_calls"] += 1
                     try:
-                        raw = await provider.complete(
+                        raw = await complete(
                             "Oversett bare strengverdien til norsk bokmål. "
                             "Behold alle ord, betydning og negasjoner. Avslutt verdien "
                             "med et mellomrom og den faste markøren QXZ. "

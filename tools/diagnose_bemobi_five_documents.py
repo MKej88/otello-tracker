@@ -1499,6 +1499,15 @@ def collect(folder):
     except Exception:
         frame = {"status": "unavailable"}
     print(json.dumps({"document_id": 252, "numeric_frame_probe": frame}, sort_keys=True))
+    try:
+        from bemobi_253_progress_probe import CONTINUATION, TRIAL, safe_progress_result
+        progress = {}
+        for label, key in (("trial", TRIAL), ("continuation", CONTINUATION)):
+            rows = query("SELECT value FROM runtime_state WHERE key=?", (key,))["results"]
+            progress[label] = safe_progress_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
+    except Exception:
+        progress = {"status": "unavailable"}
+    print(json.dumps({"document_id": 253, "numeric_progress_probe": progress}, sort_keys=True))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
