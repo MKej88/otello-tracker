@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
+import { subscribePageResumeRefresh } from "./pageResumeRefresh";
 import InvestorNavigation from "./InvestorNavigation";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import OverviewPage from "./OverviewPage";
@@ -188,6 +189,17 @@ export default function InvestorApp() {
 
 function ActiveInvestorView({ view }: { view: View }) {
   const [pageUpdate, setPageUpdate] = useState<PageUpdate | null>(null);
+  // Relative dates and freshness change even when polling returns the same timestamp.
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setClockTick(tick => tick + 1);
+    const timer = window.setInterval(refresh, 60_000);
+    const unsubscribe = subscribePageResumeRefresh(refresh);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribe();
+    };
+  }, []);
   const hasUpdate = Boolean(
     pageUpdate?.timestamp
     && Number.isFinite(new Date(pageUpdate.timestamp).getTime()),
