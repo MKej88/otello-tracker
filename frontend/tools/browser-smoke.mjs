@@ -484,6 +484,35 @@ async function checkCashWithoutMandate(session) {
   }
 }
 
+async function checkTopbarMidnight(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (url, init) => String(url).endsWith("/api/news-events")
+      ? Promise.resolve(Response.json({ready:true, news:[], events:[],
+          freshness:{checked_at:"2026-09-28T21:30:00Z"}}))
+      : originalFetch(url, init);
+    const RealDate = Date;
+    window.testNow = RealDate.parse("2026-09-28T21:59:40Z");
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [window.testNow])); }
+      static now() { return window.testNow; }
+    };
+    const interval = window.setInterval.bind(window);
+    window.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 100 : ms, ...args);
+  `});
+  try {
+    await session.send("Page.reload", {ignoreCache:true});
+    await waitFor(session, "window.testNow && document.readyState === 'complete'", "testklokke");
+    await session.evaluate("location.hash = '#nyheter'");
+    const label = "document.querySelector('.investorTopbarStatus strong')?.textContent";
+    await waitFor(session, label + " === 'Sist kontrollert i dag kl. 23:30'", "før midnatt");
+    await session.evaluate("window.testNow += 310000");
+    await waitFor(session, label + " === 'Sist kontrollert i går kl. 23:30'", "etter midnatt", 3000);
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:script.identifier});
+  }
+}
+
 async function main() {
   const debugPort = await waitForDevtools();
   const page = await jsonFetch(
@@ -707,6 +736,7 @@ async function main() {
   await checkOverviewNavInitialFailure(session);
   await checkNavAfterResume(session);
   await checkFxExposureAtCurrentRate(session);
+  await checkTopbarMidnight(session);
   session.close();
 }
 
