@@ -19,6 +19,10 @@ on:
           - brasil-risiko
           - kildestatus
           - alle
+      kun_kilde_252:
+        description: Kontroller bare kildeformen i del 30 for dokument 252 (fem-dokumenter)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -129,6 +133,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
+    env:
+      SOURCE_252_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.kontroll == 'fem-dokumenter' && inputs.kun_kilde_252 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -140,11 +146,14 @@ jobs:
         with:
           node-version: "22"
       - run: python3 -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-      - name: Les kun de sju dokumentradene
+      - name: Les avgrensede dokumentmetadata
         env:
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python3 tools/diagnose_bemobi_five_documents.py collect "$RUNNER_TEMP/bemobi-five"
+        run: |
+          mode=collect
+          if [ "$SOURCE_252_ONLY" = true ]; then mode=collect-252; fi
+          python3 tools/diagnose_bemobi_five_documents.py "$mode" "$RUNNER_TEMP/bemobi-five"
       - run: npm ci --prefix cloudflare --no-audit --no-fund
       - name: Verifiser eksisterende R2-originaler (kun GET)
         env:
@@ -152,9 +161,15 @@ jobs:
           CLOUDFLARE_R2_READ_TOKEN: ${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_R2_BUCKET_NAME: ${{ vars.CLOUDFLARE_R2_BUCKET_NAME }}
-        run: python3 tools/diagnose_bemobi_five_documents.py read-r2 "$RUNNER_TEMP/bemobi-five"
+        run: |
+          mode=read-r2
+          if [ "$SOURCE_252_ONLY" = true ]; then mode=read-r2-252; fi
+          python3 tools/diagnose_bemobi_five_documents.py "$mode" "$RUNNER_TEMP/bemobi-five"
       - name: Analyser originaltekst og numerisk deling uten credentials
-        run: python3 tools/diagnose_bemobi_five_documents.py diagnose "$RUNNER_TEMP/bemobi-five"
+        run: |
+          mode=diagnose
+          if [ "$SOURCE_252_ONLY" = true ]; then mode=diagnose-252; fi
+          python3 tools/diagnose_bemobi_five_documents.py "$mode" "$RUNNER_TEMP/bemobi-five"
 
   validate-archive:
     needs: select

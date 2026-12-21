@@ -6,6 +6,88 @@ sys.path.insert(0, str(ROOT / "tools"))
 from diagnose_bemobi_five_documents import IDS, IR_IDS, PDF_PROBE_IDS, SQL, classify_error, source_metrics, pdf_shape, compare_pdf_sources
 
 
+def test_source_252_workflow_modes_fail_closed_and_only_report_counts(tmp_path, monkeypatch, capsys):
+    import hashlib
+    import json
+
+    import pytest
+    import diagnose_bemobi_five_documents as diag
+    from bemobi_translation_mirror import manifest_key, official_urls, pdf_key
+
+    identity = ("1413515", "938227", "1")
+    url = official_urls(identity)[0]
+    raw = b"%PDF-synthetic\n%%EOF"
+    digest = hashlib.sha256(raw).hexdigest()
+    document = {"url": url, "delivery": "2025-08-14", "digest": digest}
+    fields = ["BEMOBI MOBILE TECH S.A.", "025500", "Comunicado", "Aviso", "Documento",
+              "14/08/2025", "14/08/2025", "Ativo", "", "PT",
+              "OpenDownloadDocumentos('938227','1','1413515','IPE')", "Documento"]
+    key = pdf_key(identity, digest)
+    manifest = {
+        "schema": 1, "cvm_code": "25500", "identity": list(identity), "delivery": "2025-08-14",
+        "listing": {"d": {"temErro": False, "dados": "$&".join(fields)}},
+        "artifact": {"url": url, "sha256": digest, "bytes": len(raw), "key": key},
+    }
+    sent = []
+
+    def query(sql, params):
+        assert sql.lstrip().startswith("SELECT") and "sd.id=252" in sql and params == ()
+        return {"results": [document]}
+
+    def download(object_key, path):
+        sent.append(object_key)
+        content = {manifest_key(identity): json.dumps(manifest).encode(), key: raw}
+        path.write_bytes(content[object_key])
+
+    monkeypatch.setattr(diag, "d1_client", lambda _: query)
+    monkeypatch.setattr(diag, "r2_downloader", lambda: download)
+    diag.main(["collect-252", str(tmp_path)])
+    diag.main(["read-r2-252", str(tmp_path)])
+    assert sent == [manifest_key(identity), key]
+
+    for second_suffix, expected in (("\u00a0:", 1), (" ;", 0), (":", 1)):
+        part = f"Receita :  -100  18,50\nReceita{second_suffix}  (100)  25,00\n"
+        chunks = ["z" * 3500] * 56
+        chunks[29] = part + "z" * (3500 - len(part))
+        chunks[-1] += "z" * (196350 - len("\n\n".join(chunks)))
+        source = "\n\n".join(chunks)
+        assert len(source) == 196350 and len(diag.stable_chunks(source)) == 56
+        monkeypatch.setattr(diag, "extract_pdf_text", lambda _: source)
+        diag.main(["diagnose-252", str(tmp_path)])
+        assert json.loads(capsys.readouterr().out) == {
+            "document_id": 252, "slot": 30, "parser_branch_possible": expected > 0,
+            "matching_fragment_groups": expected,
+        }
+
+    monkeypatch.setattr(diag, "extract_pdf_text", lambda _: "Receita 100")
+    with pytest.raises(SystemExit, match="unexpected_split"):
+        diag.diagnose_252(tmp_path)
+
+    manifest["identity"] = ["1413515", "938227", "2"]
+    with pytest.raises(SystemExit, match="mirror_unverified"):
+        diag.read_r2_252(tmp_path)
+    manifest["identity"] = list(identity)
+    document["digest"] = "a" * 64
+    diag.collect_252(tmp_path)
+    with pytest.raises(SystemExit, match="attempt_hash_mismatch"):
+        diag.read_r2_252(tmp_path)
+    with pytest.raises(SystemExit, match="attempt_hash_mismatch"):
+        diag.diagnose_252(tmp_path)
+
+    document["url"] = official_urls(("1413515", "938227", "2"))[0]
+    with pytest.raises(SystemExit, match="identity_or_delivery_mismatch"):
+        diag.collect_252(tmp_path)
+    assert capsys.readouterr().out == ""
+
+
+def test_source_252_workflow_change_only_routes_live_checks_manually():
+    from select_bemobi_diagnostics import SOURCE_252_SCOPE, select
+
+    assert not any(select("push", changed=SOURCE_252_SCOPE).values())
+    assert select("pull_request", changed=SOURCE_252_SCOPE)["five"]
+    assert select("workflow_dispatch", "fem-dokumenter")["five"]
+
+
 def test_fixed_scope_and_redaction():
     assert IDS == (7538, 7537, 5282, 1475, 292, 306, 8624, 287, 301, 7536, 298, 311, 297, 8702, 8703)
     assert IR_IDS == {8702, 8703}
