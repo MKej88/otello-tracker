@@ -1311,9 +1311,10 @@ async def resume_fragment_tick(repository, bindings):
     model = str(getattr(bindings, "BEMOBI_TRANSLATION_MODEL", None) or DEFAULT_WORKERS_AI_MODEL)
     if ai is None or bucket is None or model != DEFAULT_WORKERS_AI_MODEL:
         return
-    if not await repository.first("SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="") + " LIMIT 1", ()):
-        return
     provider = WorkersAIProvider(ai, model)
+    if not await repository.first("SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="") + " LIMIT 1", ()):
+        from bemobi_296_parts import resume_private_parts
+        return await resume_private_parts(repository, bucket, provider)
     if (await probe_workers_ai(provider))["status"] == "ok":
         diagnostics = []
         result = await process_pending_translations(

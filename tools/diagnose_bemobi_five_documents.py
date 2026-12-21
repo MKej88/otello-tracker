@@ -1519,6 +1519,14 @@ def collect(folder):
                 print(json.dumps({"fragment_failure": safe}, sort_keys=True))
         except Exception:
             print(json.dumps({"fragment_failure": "unavailable", "document_id": doc}))
+    try:
+        records = query("SELECT value FROM runtime_state WHERE key=?", ("bemobi_296_private_parts_v1",))["results"]
+        if len(records) == 1:
+            state = json.loads(records[0]["value"])
+            print(json.dumps({"private_parts_296": {k: state[k] for k in ("parts", "busy", "runs", "stalls")
+                                                     if type(state.get(k)) is int and 0 <= state[k] <= 87}}))
+    except Exception:
+        print(json.dumps({"private_parts_296": "unavailable"}))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
