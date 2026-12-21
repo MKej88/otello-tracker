@@ -1026,3 +1026,33 @@ def test_timeout_253_resumes_only_exact_verified_prefix_once():
             assert tuple(row) == ("FAILED", 3)
 
     asyncio.run(scenario())
+
+
+def test_fragment_recovery_only_exact_failures_and_verified_digest():
+    from bemobi_translation_recovery import FRAGMENT_SELECT, FRAGMENT_UPDATE, _retry_verified_row
+
+    async def run():
+        for doc, date, processed, attempts, error in (
+            (252, "2025-08-14", "2026-12-19T13:32:09.985Z", 3, "value_validation:NumericOccurrenceError: test"),
+            (253, "2025-11-13", "2026-12-20T08:02:55.591Z", 3, "translation:WorkersAIError: ai_category=timeout;"),
+            (296, "2026-03-19", "2026-12-18T01:01:40.364Z", 4,
+             "claim:ValueError: Maksimalt antall behandlingsforsøk etter avbrutt kjøring"),
+        ):
+            repo = Repository()
+            repo.add(doc, processed=processed, attempts=attempts, error=error, policy=TRANSLATION_ATTEMPT_POLICY)
+            marker = json.dumps({"verified_pdf_sha256": "a"*64, "queued_at": processed})
+            repo.db.execute("UPDATE source_documents SET published_at=?,metadata_json=json_set("
+                            "metadata_json,'$.translation_format_retry_1612',json(?))", (date, marker))
+            args = (repo, None, FRAGMENT_SELECT, FRAGMENT_UPDATE, "fragment_resume_983")
+            with patch("bemobi_translation_recovery.verified_source", new=AsyncMock(return_value="b"*64)) as verify:
+                assert await _retry_verified_row(*args) is None
+                verify.return_value = "a"*64
+                repo.db.execute("UPDATE source_documents SET translation_processed_at='newer'")
+                assert await _retry_verified_row(*args) is None
+                repo.db.execute("UPDATE source_documents SET translation_processed_at=?", (processed,))
+                assert (await _retry_verified_row(*args))["document_id"] == doc
+                repo.db.execute("UPDATE source_documents SET translation_status='FAILED',translation_attempts=?,"
+                                "translation_processed_at=?,translation_error=?", (attempts, processed, error))
+                assert await _retry_verified_row(*args) is None
+
+    asyncio.run(run())

@@ -324,3 +324,47 @@ def test_small_batches_save_partial_response_before_attempt_budget_is_hit():
         assert financial_row_signature(SOURCE) == financial_row_signature(result)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("doc", [252, 253, 296])
+def test_fragment_resume_preserves_source_after_timeout(doc):
+    class Punctuation(Model):
+        async def complete(self, instruction, payload):
+            result = json.loads(await super().complete(instruction, payload))
+            return json.dumps({key: text + "." for key, text in result.items()})
+
+    async def run():
+        trace = {"document_id": doc, "recovery_source_marker": "translation_fragment_resume_983"}
+        bucket = Bucket()
+        identity = _checkpoint_identity("a" * 64, SOURCE, "fake-model")
+        chunks = [("chunk-0013", SOURCE)]
+        first = Punctuation(WorkersAIError("timeout"))
+        assert await _translate_document_parts(bucket, identity, chunks, first, trace) is None
+        assert len(first.calls[0]) == (4 if doc == 253 else 12)
+        second = Punctuation()
+        result = await _translate_document_parts(bucket, identity, chunks, second, trace)
+        assert result == SOURCE.replace("Receita", "Inntekt")
+        assert first.calls[1] == second.calls[0]
+        assert all(set(first.calls[0]).isdisjoint(batch) for batch in second.calls)
+
+    asyncio.run(run())
+
+
+def test_fragment_time_budget_yields_only_with_readable_progress(monkeypatch):
+    async def run():
+        trace = {"document_id": 296, "recovery_source_marker": "translation_fragment_resume_983"}
+        bucket = Bucket()
+        identity = _checkpoint_identity("a" * 64, SOURCE, "fake-model")
+        chunks = [("chunk-0003", SOURCE)]
+        clock = iter([0, 101])
+        monkeypatch.setattr("bemobi_document_translation.monotonic", lambda: next(clock))
+        first = Model()
+        assert await _translate_document_parts(bucket, identity, chunks, first, trace) is None
+        assert len(first.calls) == 1
+        monkeypatch.setattr("bemobi_document_translation.monotonic", lambda: 0)
+        second = Model()
+        result = await _translate_document_parts(bucket, identity, chunks, second, trace)
+        assert result == SOURCE.replace("Receita", "Inntekt")
+        assert all(set(first.calls[0]).isdisjoint(batch) for batch in second.calls)
+
+    asyncio.run(run())

@@ -956,6 +956,10 @@ async def _write_numeric_timeout_progress(bucket, identity, fragments):
         pass
 
 
+class _FragmentYield(Exception):
+    """Stop at a verified fragment checkpoint before the invocation expires."""
+
+
 async def _translate_document_parts(bucket, identity, chunks, provider, trace) -> str | None:
     """Persist verified parts and do bounded new work; None means durable progress."""
     translations = []
@@ -967,6 +971,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     # budget. Keep the existing single-part ceiling for 253 and 296.
     campaign = trace.get("recovery_source_marker") == "translation_format_retry_1612"
     doc = trace.get("document_id")
+    incremental = trace.get("recovery_source_marker") == "translation_fragment_resume_983" and doc in (252, 253, 296)
     max_new = 1 if campaign and doc in (250, 253, 296) else MAX_NEW_CHUNKS_PER_CLAIM
     for chunk_id, chunk in chunks:
         part_identity = _part_identity(identity, chunk_id, chunk)
@@ -985,18 +990,36 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
                 return None
-            if campaign and doc == 253 and chunk_id == "chunk-0013":
+            if incremental or (campaign and doc == 253 and chunk_id == "chunk-0013"):
                 # Separate private object: a partial response is never a completed part.
                 partial = {**part_identity, "numeric_progress_policy": "timeout-v1"}
                 resumed = await _read_numeric_timeout_progress(bucket, partial)
 
                 async def save_timeout_progress(fragments):
                     await _write_numeric_timeout_progress(bucket, partial, fragments)
+                    if incremental and monotonic() - started >= 100:
+                        if await _read_numeric_timeout_progress(bucket, partial) == fragments:
+                            raise _FragmentYield()
 
-                translated = await translate_text_only_chunk(
-                    provider, chunk_id, chunk, trace, resumed_fragments=resumed,
-                    save_timeout_progress=save_timeout_progress,
-                )
+                small = incremental and doc == 253 and chunk_id == "chunk-0013"
+                adapter = provider
+                if small and isinstance(provider, _ObservedProvider) and isinstance(provider.provider, WorkersAIProvider):
+                    adapter = replace(provider, provider=replace(provider.provider, max_output_tokens=512))
+                try:
+                    translated = await translate_text_only_chunk(
+                        adapter, chunk_id, chunk, trace, resumed_fragments=resumed,
+                        save_timeout_progress=save_timeout_progress,
+                        numeric_batch_fields=(4 if small else 12) if incremental else None,
+                    )
+                except (_FragmentYield, WorkersAIError, TimeoutError) as exc:
+                    if not incremental or (isinstance(exc, WorkersAIError) and exc.category != "timeout"):
+                        raise
+                    saved = await _read_numeric_timeout_progress(bucket, partial)
+                    if not saved or len(saved) <= len(resumed or {}):
+                        raise
+                    trace.update(parts_saved=new, parts_reused=reused, parts_total=len(chunks),
+                                 translation_checkpoint="progress")
+                    return None
             else:
                 translated = await translate_text_only_chunk(provider, chunk_id, chunk, trace)
             # Progress is not acknowledged unless this verified part is durable.
@@ -1226,6 +1249,7 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_text_only_retry_1245",
     "translation_format_retry_1612",
     "translation_post_1295_retry_252",
+    "translation_fragment_resume_983",
 )
 
 
@@ -1676,7 +1700,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     FORMAT_1475_SELECT, format_1475_retry_open,
                     TEXT_ONLY_SELECT, text_only_retry_open,
                     FORMAT_1612_SELECT, TERMS_250_SELECT, POST_1295_252_SELECT, format_1612_retry_open,
-                    TIMEOUT_253_SELECT, timeout_253_retry_open,
+                    TIMEOUT_253_SELECT, timeout_253_retry_open, FRAGMENT_SELECT,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1694,7 +1718,9 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and text_only_retry_open():
                     candidates = await repository.all(TEXT_ONLY_SELECT, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and format_1612_retry_open():
-                    candidates = await repository.all(TERMS_250_SELECT, ())
+                    candidates = await repository.all(FRAGMENT_SELECT, ())
+                    if not candidates:
+                        candidates = await repository.all(TERMS_250_SELECT, ())
                     if not candidates:
                         candidates = await repository.all(FORMAT_1612_SELECT, ())
                     if not candidates:
@@ -1720,7 +1746,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Verification already fetched and parsed a large PDF. Leave the durable
     # PENDING row for the next regular tick with a fresh execution budget.
     staged = (recovery and recovery.get("status") == "requeued"
-              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250", "post_1295_retry_252", "timeout_resume_253"})
+              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250", "post_1295_retry_252", "timeout_resume_253", "fragment_resume_983"})
     if staged:
         result = {"selected": 0, "completed": 0, "failed": 0}
     else:

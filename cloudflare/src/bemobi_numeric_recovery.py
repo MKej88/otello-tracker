@@ -159,6 +159,10 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             reason = "fragment_type"
         else:
             value = value.strip()
+            # Fragment boundaries are copied from the source. Discard only
+            # redundant model sentence punctuation, never signs or digits.
+            if numeric_batch_fields is not None and phase != "checkpoint":
+                value = value.rstrip(".,:;!?…").rstrip()
             if not value:
                 reason = "fragment_empty"
             elif len(value) > 4000:
