@@ -1,0 +1,73 @@
+@media (max-width: 850px) {
+  .investorMainV2 .mobileDetails {
+    min-width: 0;
+    display: block;
+  }
+
+  .investorMainV2 .mobileDetails > summary {
+    cursor: pointer;
+    padding: 14px 16px;
+    background: #171d24;
+    border: 1px solid #354152;
+    border-radius: 14px;
+    color: #f2f6fa;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .mobileDetails[open] > summary { margin-bottom: 12px; }
+  .mobileDetails > :not(summary) + * { margin-top: 12px; }
+  .mobileDetails > summary::marker { color: #70c8bd; }
+  .mobileDetails > summary:focus-visible { outline: 2px solid #70c8bd; }
+
+  .investorMainV2 :is(.periodButtons, .sensitivityModeButtons, .sensitivityRangeActions,
+    .rangeEditorButtons, .exactScenarioFields, .selectedHeader, .bemobiHistoryControls,
+    .brazilMarketPeriods, .brazilRevisionYears, .fxCalcPresets, .newsToolbar) button,
+  .investorMainV2 button.newsLoadMore {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .investorMainV2 :is(.overviewDeepLink, .overviewConsensusLink, .bemobiSurpriseLink,
+    .bemobiHeroQuote a, .bemobiValuationSources a, .newsSourceLink,
+    .buybackHistoryLinks a, .qualityReportSummary a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .investorMainV2 :is(.bemobiHistoryDetails, .qualityReportDetails,
+    .fxPositionDetails, .brazilResearchGrid details) > summary {
+    min-height: 44px;
+    box-sizing: border-box;
+    padding-block: 12px;
+  }
+
+  .investorMainV2 :is(.cashNote, .estimatedCashFootnote, .qualityFootnote, .bemobiCleanNote,
+    .sensitivityMethodNote, .sensitivityScrollHint, .newsSourceMeta, .fxMethodCard p) {
+    font-size: max(14px, .875rem);
+    line-height: 1.5;
+  }
+
+  .investorMainV2 :is(input:not([type="checkbox"]):not([type="range"]):not([type="radio"]), select) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .investorMainV2 :is(summary, label:has(input[type="checkbox"]), input[type="range"]) {
+    min-height: 44px;
+  }
+
+  .investorMainV2 a[href]:not(p a):not(.overviewDeepLink),
+  footer a[href] {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
