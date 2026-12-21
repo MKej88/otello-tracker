@@ -44,6 +44,14 @@ AND url=? AND metadata_json=? AND content_sha256 IS ? AND translated_pdf_key IS 
 """
 
 
+def saved_count(state):
+    # D1 can encode a bound JavaScript integer as a JSON real (e.g. 57.0).
+    count = state.get("parts")
+    if type(count) in (int, float) and 44 <= count <= 87 and int(count) == count:
+        return int(count)
+    return 44
+
+
 async def resume_private_parts(repository, bucket, provider):
     row = await repository.first(
         "SELECT url,metadata_json,content_sha256,translated_pdf_key,'CVM' AS source_code "
@@ -71,8 +79,14 @@ async def resume_private_parts(repository, bucket, provider):
     trace = _new_trace(296, "CVM", provider)
     trace["recovery_source_marker"] = marker
     # Run 6645 verified the first 44 parts. Recheck every part for final assembly.
-    completed = await _translate_document_parts(bucket, identity, parts[44:], _ObservedProvider(provider, trace), trace)
-    if completed is not None:
+    record = await repository.first("SELECT value FROM runtime_state WHERE key=?", (STATE,))
+    start = saved_count(json.loads(record["value"]))
+    if start < len(parts):
+        await _translate_document_parts(bucket, identity, parts[start:], _ObservedProvider(provider, trace), trace)
+        count = start + trace["parts_reused"] + trace["parts_saved"]
+    else:
+        # Give final readback its own invocation, without any translation calls.
+        count = len(parts)
         translations = []
         for key, text in parts:
             part = await _read_translation_checkpoint(bucket, _part_identity(identity, key, text), text)
@@ -90,6 +104,6 @@ async def resume_private_parts(repository, bucket, provider):
         await repository.run(RELEASE, (row["url"], row["metadata_json"], row["content_sha256"],
                                        row["translated_pdf_key"]))
     await repository.run(
-        """UPDATE runtime_state SET value=json_set(value,'$.busy',0,'$.stalls',0,'$.parts',?),
+        """UPDATE runtime_state SET value=json_set(value,'$.busy',0,'$.stalls',0,'$.parts',CAST(? AS INTEGER)),
            updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key=?""",
-        (44 + trace["parts_reused"] + trace["parts_saved"], STATE))
+        (count, STATE))
