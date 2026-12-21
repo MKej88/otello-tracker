@@ -1160,8 +1160,18 @@ def test_296_private_parts_release_only_after_full_readback(monkeypatch):
              patch("bemobi_296_parts.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})), \
              patch.object(WorkersAIProvider, "complete", new=translate):
             await resume_private_parts(repo, bucket, provider)
+            assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0] == "PROCESSING"
+            assert json.loads(repo.db.execute("SELECT value FROM runtime_state").fetchone()[0])["parts"] == 87
+            await resume_private_parts(repo, bucket, provider)
             row = repo.db.execute("SELECT translation_status,translation_attempts FROM source_documents").fetchone()
             assert tuple(row) == ("PENDING", 2)
             assert (await repo.run(CLAIM, (STATE,))).meta.changes == 0
 
     asyncio.run(run())
+
+
+def test_296_counter_accepts_only_in_range_whole_numbers():
+    from bemobi_296_parts import saved_count
+    assert saved_count({"parts": 65.0}) == 65
+    for bad in (None, True, 67.5, "70", -5, 88):
+        assert saved_count({"parts": bad}) == 44
