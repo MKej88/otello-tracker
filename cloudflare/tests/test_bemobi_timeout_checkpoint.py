@@ -340,7 +340,7 @@ def test_fragment_resume_preserves_source_after_timeout(doc):
         chunks = [("chunk-0013", SOURCE)]
         first = Punctuation(WorkersAIError("timeout"))
         assert await _translate_document_parts(bucket, identity, chunks, first, trace) is None
-        assert len(first.calls[0]) == (4 if doc == 253 else 12)
+        assert len(first.calls[0]) == (4 if doc == 253 else 8 if doc == 296 else 12)
         second = Punctuation()
         result = await _translate_document_parts(bucket, identity, chunks, second, trace)
         assert result == SOURCE.replace("Receita", "Inntekt")
@@ -382,3 +382,18 @@ def test_fragment_batch_restores_only_source_wrappers():
     result = asyncio.run(_translate_document_parts(Bucket(), identity, [("chunk-0019", SOURCE)], model, trace))
     assert len(model.calls[0]) == 8
     assert result == SOURCE.replace("Receita", "Inntekt")
+
+
+def test_large_report_yields_after_two_new_parts():
+    async def run():
+        trace = {"document_id": 296, "recovery_source_marker": "translation_fragment_resume_983"}
+        chunks = [(f"chunk-{i:04d}", f"Receita {i}") for i in range(1, 4)]
+        identity = _checkpoint_identity("a"*64, SOURCE, "fake-model")
+        bucket, model = Bucket(), Model()
+        assert await _translate_document_parts(bucket, identity, chunks, model, trace) is None
+        assert trace["parts_saved"] == 2
+        result = await _translate_document_parts(bucket, identity, chunks, model, trace)
+        assert trace["parts_reused"] == 2
+        assert result == "Inntekt 1\n\nInntekt 2\n\nInntekt 3"
+
+    asyncio.run(run())

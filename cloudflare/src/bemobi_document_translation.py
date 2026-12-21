@@ -973,6 +973,10 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     doc = trace.get("document_id")
     incremental = trace.get("recovery_source_marker") == "translation_fragment_resume_983" and doc in (252, 253, 296)
     max_new = 1 if campaign and doc in (250, 253, 296) else MAX_NEW_CHUNKS_PER_CLAIM
+    large_report = incremental and doc == 296
+    if large_report:
+        max_new = 2
+    yield_after = 55 if large_report else MAX_SECONDS_BEFORE_YIELD
     for chunk_id, chunk in chunks:
         part_identity = _part_identity(identity, chunk_id, chunk)
         translated = await _read_translation_checkpoint(bucket, part_identity, chunk)
@@ -985,7 +989,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
             # the soft threshold, but cannot prevent the next tick resuming.
             if new >= max_new or (new and (
                 trace.get("ai_provider_calls", 0) - initial_calls >= MAX_AI_CALLS_BEFORE_YIELD
-                or monotonic() - started >= MAX_SECONDS_BEFORE_YIELD
+                or monotonic() - started >= yield_after
             )):
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
@@ -997,12 +1001,12 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
 
                 async def save_timeout_progress(fragments):
                     await _write_numeric_timeout_progress(bucket, partial, fragments)
-                    if incremental and monotonic() - started >= 100:
+                    if incremental and monotonic() - started >= min(100, yield_after):
                         if await _read_numeric_timeout_progress(bucket, partial) == fragments:
                             raise _FragmentYield()
 
                 small = incremental and doc == 253 and chunk_id == "chunk-0013"
-                batch_size = 4 if small else (8 if doc == 253 else 12)
+                batch_size = 4 if small else (8 if doc in (253, 296) else 12)
                 adapter = provider
                 if small and isinstance(provider, _ObservedProvider) and isinstance(provider.provider, WorkersAIProvider):
                     adapter = replace(provider, provider=replace(provider.provider, max_output_tokens=512))
@@ -1279,8 +1283,8 @@ def recovery_source_digest(metadata: dict[str, Any]) -> tuple[str | None, str | 
     return key, digest
 
 
-# One exact numeric rejection can use its remaining ordinary attempt with
-# smaller batches. Do not reset attempts or retry later failures.
+# Only the observed 253 rejection and 296 interrupted scheduled invocation
+# can spend their last attempt early. Leave all newer timestamps untouched.
 _FRAGMENT_PENDING = """
 {prefix}id IN (252,253,296)
 AND source_id IN (SELECT id FROM sources WHERE code='CVM')
@@ -1288,7 +1292,12 @@ AND ((translation_status='PENDING' AND translation_attempts BETWEEN 1 AND 2
       AND translation_processed_at IS NULL AND translation_error IS NULL)
  OR ({prefix}id=253 AND translation_status='FAILED' AND translation_attempts=2
      AND translation_processed_at='2026-12-21T17:53:33.873Z'
-     AND instr(translation_error,'value_validation:NumericOccurrenceError:')=1))
+     AND instr(translation_error,'value_validation:NumericOccurrenceError:')=1)
+ OR ({prefix}id=296 AND translation_status='PROCESSING' AND translation_attempts=2
+     AND translation_processed_at='2026-12-21T18:46:47.334Z'
+     AND translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 minutes')
+     AND translation_error IS NULL AND substr(published_at,1,10)='2026-03-19'))
+
 AND CASE WHEN json_valid(metadata_json) THEN
  json_extract(metadata_json,'$.is_latest_version')=1
  AND json_type(metadata_json,'$.translation_fragment_resume_983')='object'

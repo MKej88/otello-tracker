@@ -1105,3 +1105,18 @@ def test_only_exact_253_rejection_may_spend_remaining_attempt_early():
     assert not list(repo.db.execute(query))
     repo.db.execute("UPDATE source_documents SET translation_processed_at=?,translation_attempts=3", (stamp,))
     assert not list(repo.db.execute(query))
+
+
+def test_only_observed_interrupted_296_claim_can_resume_early():
+    from bemobi_document_translation import _FRAGMENT_PENDING
+
+    repo = Repository()
+    repo.add(296, status="PROCESSING", processed="2026-12-21T18:46:47.334Z", attempts=2, error=None)
+    repo.db.execute("UPDATE source_documents SET published_at='2026-03-19',metadata_json=json_set("
+                    "metadata_json,'$.translation_fragment_resume_983',json('{}'))")
+    query = "SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="")
+    assert not list(repo.db.execute(query.replace("'now'", "'2026-12-21T18:59:00Z'")))
+    after = query.replace("'now'", "'2026-12-21T19:19:00Z'")
+    assert [row[0] for row in repo.db.execute(after)] == [296]
+    repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-21T18:47:00.000Z'")
+    assert not list(repo.db.execute(after))
