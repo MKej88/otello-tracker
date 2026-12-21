@@ -1278,20 +1278,51 @@ def recovery_source_digest(metadata: dict[str, Any]) -> tuple[str | None, str | 
     return key, digest
 
 
+# Extra ticks only continue already verified work. No stale claims, retries
+# with errors, requeues or unrelated documents are eligible for these ticks.
+_FRAGMENT_PENDING = """
+{prefix}id IN (252,253,296)
+AND source_id IN (SELECT id FROM sources WHERE code='CVM')
+AND translation_status='PENDING' AND translation_attempts BETWEEN 1 AND 2
+AND translation_processed_at IS NULL AND translation_error IS NULL
+AND CASE WHEN json_valid(metadata_json) THEN
+ json_extract(metadata_json,'$.is_latest_version')=1
+ AND json_type(metadata_json,'$.translation_fragment_resume_983')='object'
+ ELSE 0 END
+"""
+
+
+async def resume_fragment_tick(repository, bindings):
+    ai = getattr(bindings, "AI", None)
+    bucket = getattr(bindings, "SOURCE_ARCHIVE", None)
+    model = str(getattr(bindings, "BEMOBI_TRANSLATION_MODEL", None) or DEFAULT_WORKERS_AI_MODEL)
+    if ai is None or bucket is None or model != DEFAULT_WORKERS_AI_MODEL:
+        return
+    if not await repository.first("SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="") + " LIMIT 1", ()):
+        return
+    provider = WorkersAIProvider(ai, model)
+    if (await probe_workers_ai(provider))["status"] == "ok":
+        return await process_pending_translations(repository, bucket, provider, limit=1, fragments_only=True)
+
+
 async def process_pending_translations(
     repository: Any,
     bucket: Any,
     provider: TranslationProvider,
     *,
     limit: int = 3,
+    fragments_only: bool = False,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    extra = " AND " + _FRAGMENT_PENDING if fragments_only else ""
+    selection = extra.format(prefix="sd.")
+    extra = extra.format(prefix="")
     rows = await repository.all(
         f"""SELECT sd.id, sd.url, sd.title, sd.published_at, sd.content_sha256,
                   sd.translation_attempts, sd.metadata_json, s.code AS source_code
            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-           WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}
+           WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}{selection}
            ORDER BY CASE WHEN sd.translation_status IN ('FAILED','PROCESSING')
                              OR COALESCE(sd.translation_attempts,0)>0 THEN 0 ELSE 1 END,
                     sd.published_at DESC, sd.id DESC LIMIT ?""",
@@ -1310,7 +1341,7 @@ async def process_pending_translations(
                            json_set(metadata_json,'$.translation_attempt_policy','{TRANSLATION_ATTEMPT_POLICY}')
                        ELSE metadata_json END
                        ELSE metadata_json END
-               WHERE id=? AND {_ELIGIBLE}""",
+               WHERE id=? AND {_ELIGIBLE}{extra}""",
             (document_id,),
         )
         if (

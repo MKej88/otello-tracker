@@ -187,6 +187,13 @@ class Default(WorkerEntrypoint):
         now = datetime.fromtimestamp(float(controller.scheduledTime) / 1000, tz=UTC)
         from bemobi_after_oslo import REFERENCE_CRONS, run_reference_capture
 
+        if cron == "4-28/3,34-58/3 * 21-23 12 *":
+            if now.year != 2026:
+                return
+            from bemobi_document_translation import resume_fragment_tick
+            from performance_repository import PerformanceD1WriteRepository
+            return await resume_fragment_tick(PerformanceD1WriteRepository(bindings.DB), bindings)
+
         if cron in REFERENCE_CRONS:
             from after_oslo_fx import run_fx_close_capture
             try:

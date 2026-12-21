@@ -1056,3 +1056,35 @@ def test_fragment_recovery_only_exact_failures_and_verified_digest():
                 assert await _retry_verified_row(*args) is None
 
     asyncio.run(run())
+
+
+def test_extra_tick_only_claims_pending_verified_fragment_work():
+    from bemobi_document_translation import resume_fragment_tick
+
+    async def run():
+        repo = Repository()
+        repo.db.execute("ALTER TABLE source_documents ADD COLUMN title TEXT")
+        bindings = SimpleNamespace(AI=object(), SOURCE_ARCHIVE=object())
+        for doc in (252, 253, 296, 250):
+            repo.db.execute("""INSERT INTO source_documents
+                (id,source_id,translation_status,translation_attempts,metadata_json)
+                VALUES (?,1,'PENDING',1,?)""",
+                (doc, json.dumps({"is_latest_version": True, "translation_fragment_resume_983": {}})))
+        repo.db.execute("UPDATE source_documents SET translation_status='READY' WHERE id=252")
+        repo.db.execute("UPDATE source_documents SET translation_error='timeout' WHERE id=253")
+        repo.db.execute("UPDATE source_documents SET metadata_json='{}' WHERE id=296")
+        with patch("bemobi_document_translation.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})) as probe:
+            assert await resume_fragment_tick(repo, bindings) is None
+            probe.assert_not_called()
+            repo.db.execute("UPDATE source_documents SET translation_error=NULL WHERE id=253")
+            async def claim_only(query, args):
+                assert args == (253,)
+                assert (await Repository.run(repo, query, args)).meta.changes == 1
+                assert (await Repository.run(repo, query, args)).meta.changes == 0
+                return SimpleNamespace(meta=SimpleNamespace(changes=0))
+            repo.run = claim_only
+            await resume_fragment_tick(repo, bindings)
+            probe.assert_awaited_once()
+            assert repo.db.execute("SELECT id FROM source_documents WHERE translation_status='PROCESSING'").fetchone()[0] == 253
+
+    asyncio.run(run())
