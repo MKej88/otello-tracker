@@ -8,6 +8,11 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 
+try:
+    from .nav_crosscheck import check_nav
+except ImportError:
+    from nav_crosscheck import check_nav
+
 
 # Keep the hot-snapshot read path intentionally light. These wrappers preserve the public
 # module names used by tests, but only import the expensive calculators if a snapshot really
@@ -365,6 +370,7 @@ async def dashboard_hot_snapshot_status(
     return {
         **base,
         "valid": valid,
+        "nav_crosscheck": check_nav(payload),
         "cache_status": "HIT" if valid else "MISS",
         "stored_version": stored_version,
         "generated_at": generated_at,
@@ -440,5 +446,6 @@ async def refresh_dashboard_hot_snapshot(
         "status": "ok",
         "generated_at": generated_at,
         "bytes": len(encoded.encode("utf-8")),
+        "nav_crosscheck": check_nav(payload),
         "components": sorted(_COMPONENTS),
     }

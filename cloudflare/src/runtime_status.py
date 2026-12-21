@@ -559,6 +559,7 @@ async def runtime_status_summary(
         or bool(full.get("stale"))
         or bool(fast.get("stale"))
         or not bool(hot_snapshot.get("valid"))
+        or hot_snapshot.get("nav_crosscheck", {}).get("status") == "mismatch"
         or full_status in {"FAILED", "PARTIAL"}
         or fast_status in {"FAILED", "PARTIAL"}
         or health_status in {"DOWN", "DEGRADED"}

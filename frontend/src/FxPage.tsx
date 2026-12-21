@@ -189,7 +189,8 @@ function nearestLineByDate(series: LinePoint[], dates: string[]) {
   });
 }
 
-function FxChart({ series, range, mode, exposure, showReferences, median }: {
+function FxChart({ ma50All, ma200All, series, range, mode, exposure, showReferences, median }: {
+  ma50All: LinePoint[]; ma200All: LinePoint[];
   series: FxPoint[]; range: RangeKey; mode: "rate" | "nav"; exposure: number | null; showReferences: boolean; median: number | null;
 }) {
   const endDate = series[series.length - 1]?.date;
@@ -197,8 +198,6 @@ function FxChart({ series, range, mode, exposure, showReferences, median }: {
     () => endDate ? periodSeries(series, range, endDate) : [],
     [series, range, endDate],
   );
-  const ma50All = useMemo(() => movingAverage(series, 50), [series]);
-  const ma200All = useMemo(() => movingAverage(series, 200), [series]);
   const chartContainer = useRef<HTMLDivElement>(null);
   const [chartWidth, setChartWidth] = useState(1000);
   const hasHistory = filtered.length >= 2 && (mode === "rate" || exposure != null);
@@ -322,6 +321,10 @@ export default function FxPage() {
   const [scenarioPct, setScenarioPct] = useState(0);
   const [driverPeriod, setDriverPeriod] = useState<"d1" | "m1" | "ytd" | "y1">("m1");
 
+  const series = useMemo(() => (fx?.series ?? []).filter(point => finite(point.brl_nok) && point.brl_nok > 0).sort((a, b) => a.date.localeCompare(b.date)), [fx?.series]);
+  const ma50All = useMemo(() => movingAverage(series, 50), [series]);
+  const ma200All = useMemo(() => movingAverage(series, 200), [series]);
+
   if (!fx && !fxRefreshFailed) {
     return <LoadingPlaceholder className="loadingPlaceholderPage" label="Henter valutadata" />;
   }
@@ -335,7 +338,6 @@ export default function FxPage() {
     );
   }
 
-  const series = (fx.series ?? []).filter(point => finite(point.brl_nok) && point.brl_nok > 0).sort((a, b) => a.date.localeCompare(b.date));
   const summaryFx = summary?.market_timestamps?.brl_nok;
   const indicativeSpot = fx.current?.source === "EXCHANGERATE_DEV" && finite(fx.current.brl_nok)
     ? fx.current
@@ -355,8 +357,8 @@ export default function FxPage() {
   const exposure = summaryRefreshFailed ? null : fxExposurePerRate(bmob3, holdingShares, sharesOutstanding);
   const m1 = fx.periods?.m1?.brl_nok_pct ?? summary?.brl_nok_insights?.month_pct;
 
-  const ma50 = latestAverage(movingAverage(series, 50));
-  const ma200 = latestAverage(movingAverage(series, 200));
+  const ma50 = latestAverage(ma50All);
+  const ma200 = latestAverage(ma200All);
   const historyEnd = series.at(-1)?.date;
   const selectedSeries = historyEnd ? periodSeries(series, range, historyEnd) : [];
   const yearSeries = historyEnd ? periodSeries(series, "1Y", historyEnd) : [];
@@ -476,7 +478,7 @@ export default function FxPage() {
           <div><span>Høy</span><strong className="numeric">{number(selectedStats.high, 4)}</strong></div>
           <div><span>Persentil</span><strong className="numeric">{finite(selectedStats.percentile) ? `${number(selectedStats.percentile, 0)}.` : "–"}</strong></div>
         </div>
-        <FxChart range={range} series={series} mode={chartMode} exposure={exposure} showReferences={showReferences} median={distribution?.median ?? null} />
+        <FxChart ma50All={ma50All} ma200All={ma200All} range={range} series={series} mode={chartMode} exposure={exposure} showReferences={showReferences} median={distribution?.median ?? null} />
         <p className="fxFootnote">Norges Banks dagskurser. {chartMode === "nav" ? "Isolert valutaeffekt fra periodens første observasjon med dagens Bemobi-kurs, beholdning og OTEC-aksjetall; ikke historisk full NAV. Øvrige nøkkeltall viser valutakurs." : "Indikativ intradagkurs er ikke lagt inn i den offisielle historikken."}</p>
       </section>
         <article className="card fxPositionCard fxHistoricalPositionCard">
