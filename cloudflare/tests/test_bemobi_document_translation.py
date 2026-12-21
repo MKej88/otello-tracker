@@ -674,6 +674,105 @@ class ChunkValueRetryTest(unittest.IsolatedAsyncioTestCase):
 
 
 class BoundedDocumentProgressTest(unittest.IsolatedAsyncioTestCase):
+    async def test_part_30_checks_framed_punctuation_before_saving_checkpoint(self):
+        from unittest.mock import AsyncMock
+
+        from bemobi_document_translation import _part_identity
+        from bemobi_financial_rows import financial_row_signature
+
+        class Bucket:
+            def __init__(self):
+                self.objects = {}
+
+            async def put(self, key, raw, **metadata):
+                self.objects[key] = raw
+
+            async def get(self, key):
+                if key in self.objects:
+                    raw = self.objects[key]
+                    return SimpleNamespace(size=len(raw), arrayBuffer=AsyncMock(return_value=raw))
+                return None
+
+        class Provider:
+            model = "test"
+
+            def __init__(self, framed):
+                self.framed = framed
+                self.calls = 0
+
+            async def complete(self, instruction, payload):
+                if self.calls == 5:
+                    assert payload == source
+                    return '{"title":"Regnskap","summary":"Oversikt over selskapets driftsinntekter."}'
+                self.calls += 1
+                if not payload.startswith("{"):
+                    assert payload == "Receita"
+                    return "Inntekt;"
+                fields = json.loads(payload)
+                assert list(fields.values()) == ["Receita"]
+                if self.calls == 5:
+                    assert "faste markøren QXZ" in instruction
+                    return json.dumps({key: self.framed for key in fields})
+                return json.dumps({key: "Inntekt;" for key in fields})
+
+        prior_text = "A companhia informa que tem 123 ações."
+        prefix = [(f"chunk-{n:04d}", prior_text) for n in range(1, 30)]
+        pdf = b"%PDF test fixture"
+        digest = hashlib.sha256(pdf).hexdigest()
+        row = {"id": 252, "source_code": "CVM", "url": "https://example.invalid/test.pdf",
+               "published_at": "2025-08-14", "translation_attempts": 2,
+               "metadata_json": json.dumps({"translation_post_1295_retry_252": {
+                   "verified_pdf_sha256": digest, "queued_at": "2026-12-19T13:00:00.000Z",
+               }})}
+        for second_suffix, framed, accepted in (
+            ("\u00a0:", "Inntekt: QXZ", True),
+            (" ;", "Inntekt: QXZ", False),
+            ("\u00a0:", "Inntekt, QXZ", False),
+            ("\u00a0:", "Inntekt 999: QXZ", False),
+            ("\u00a0:", "-Inntekt: QXZ", False),
+        ):
+            with self.subTest(second_suffix=second_suffix, framed=framed):
+                part = f"Receita :  -100  18,50\nReceita{second_suffix}  (100)  25,00"
+                chunks = [*prefix, ("chunk-0030", part)]
+                source = "\n\n".join(text for _, text in chunks)
+                bucket, provider = Bucket(), Provider(framed)
+                repo = SimpleNamespace(
+                    all=AsyncMock(return_value=[row]), first=AsyncMock(return_value=None),
+                    run=AsyncMock(return_value=SimpleNamespace(meta=SimpleNamespace(changes=1))),
+                )
+                identity = _checkpoint_identity(digest, source, provider.model)
+                for previous in prefix:
+                    await _write_translation_checkpoint(
+                        bucket, _part_identity(identity, *previous), "Selskapet opplyser at det har 123 aksjer.",
+                    )
+                traces = []
+                with (
+                    patch("bemobi_translation_mirror.read_translation_mirror", new=AsyncMock(return_value=pdf)),
+                    patch("bemobi_document_translation.extract_pdf_text", return_value=source),
+                    patch("bemobi_document_translation.stable_chunks", return_value=chunks),
+                ):
+                    fetcher = AsyncMock(side_effect=AssertionError("No network in document fixture"))
+                    result = await process_pending_translations(
+                        repo, bucket, provider, limit=1, fetcher=fetcher, diagnostics=traces,
+                    )
+                fetcher.assert_not_awaited()
+                self.assertEqual(provider.calls, 5)
+                self.assertEqual(traces[0]["recovery_source_hash"], "match")
+                part_identity = _part_identity(identity, *chunks[-1])
+                saved = await _read_translation_checkpoint(bucket, part_identity, part)
+                if accepted:
+                    self.assertEqual(saved, part.replace("Receita", "Inntekt"))
+                    self.assertEqual(financial_row_signature(saved), (("-100", "18,50"), ("(100)", "25,00")))
+                    self.assertEqual(traces[0]["parts_reused"], 29)
+                    self.assertEqual(traces[0]["pdf_readback"], "verified")
+                    self.assertEqual(result["completed"], 1)
+                else:
+                    self.assertIsNone(saved)
+                    self.assertNotIn(_checkpoint_key(part_identity), bucket.objects)
+                    self.assertFalse(any(is_safe_translated_key(key) for key in bucket.objects))
+                    self.assertEqual(traces[0]["numeric_frame_result"], "fragment_rejected")
+                    self.assertEqual(result["failed"], 1)
+
     async def test_large_document_resumes_only_verified_parts(self):
         from bemobi_document_translation import _translate_document_parts
 
