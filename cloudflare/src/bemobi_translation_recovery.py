@@ -851,26 +851,58 @@ sd.id=252 AND sd.document_type='CVM_IPE_METADATA'
    AND json_type(sd.metadata_json,'$.translation_post_1295_retry_252') IS NULL
  ELSE 0 END
 """
-POST_1295_252_SELECT = """
+def _retry_queries(guard, marker, attempts):
+    select = """
 SELECT sd.id,sd.url,sd.external_id,sd.published_at,sd.translation_attempts,
  sd.translation_processed_at,sd.translation_error,sd.metadata_json,sd.content_sha256,
  sd.translated_pdf_key,'CVM' AS source_code
-FROM source_documents sd WHERE """ + POST_1295_252_GUARD + " AND " + BUSY + " LIMIT 1"
-POST_1295_252_UPDATE = """
+FROM source_documents sd WHERE """ + guard + " AND " + BUSY + " LIMIT 1"
+    update = f"""
 UPDATE source_documents AS sd
-SET translation_status='PENDING',translation_attempts=2,
+SET translation_status='PENDING',translation_attempts={attempts},
  translation_error=NULL,translation_processed_at=NULL,
  extraction_status='PENDING',summary_status='PENDING',
- metadata_json=json_set(metadata_json,'$.translation_post_1295_retry_252',
+ metadata_json=json_set(metadata_json,'$.{marker}',
  json_object('previous_attempts',translation_attempts,
  'previous_processed_at',translation_processed_at,'verified_pdf_sha256',?,
  'queued_at',strftime('%Y-%m-%dT%H:%M:%fZ','now')))
-WHERE """ + POST_1295_252_GUARD + " AND " + BUSY + """
+WHERE """ + guard + " AND " + BUSY + """
  AND sd.id=? AND sd.url=? AND sd.external_id IS ? AND sd.published_at=?
  AND sd.translation_attempts=? AND sd.translation_processed_at=?
  AND sd.translation_error=? AND sd.metadata_json=?
  AND sd.content_sha256 IS ? AND sd.translated_pdf_key IS ?
 """
+    return select, update
+
+
+POST_1295_252_SELECT, POST_1295_252_UPDATE = _retry_queries(
+    POST_1295_252_GUARD, "translation_post_1295_retry_252", 2)
+
+# Exact exhausted rows observed in diagnostic 50839961297. Keep the previous
+# attempt count in metadata and allow the ordinary bounded retry policy.
+FRAGMENT_GUARD = """
+sd.document_type='CVM_IPE_METADATA'
+ AND sd.source_id IN (SELECT id FROM sources WHERE code='CVM')
+ AND sd.translation_status='FAILED'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.is_latest_version')=1
+   AND json_extract(sd.metadata_json,'$.translation_attempt_policy')='numeric-recovery-v2'
+   AND json_type(sd.metadata_json,'$.translation_format_retry_1612')='object'
+   AND json_type(sd.metadata_json,'$.translation_fragment_resume_983') IS NULL
+ ELSE 0 END
+ AND (
+ (sd.id=252 AND substr(sd.published_at,1,10)='2025-08-14' AND sd.translation_attempts=3
+  AND sd.translation_processed_at='2026-12-19T13:32:09.985Z'
+  AND instr(sd.translation_error,'value_validation:NumericOccurrenceError:')=1)
+ OR (sd.id=253 AND substr(sd.published_at,1,10)='2025-11-13' AND sd.translation_attempts=3
+  AND sd.translation_processed_at='2026-12-20T08:02:55.591Z'
+  AND instr(sd.translation_error,'translation:WorkersAIError: ai_category=timeout;')=1)
+ OR (sd.id=296 AND substr(sd.published_at,1,10)='2026-03-19' AND sd.translation_attempts=4
+  AND sd.translation_processed_at='2026-12-18T01:01:40.364Z'
+  AND instr(lower(sd.translation_error),'maksimalt antall behandlingsforsøk etter avbrutt kjøring')>0))
+"""
+FRAGMENT_SELECT, FRAGMENT_UPDATE = _retry_queries(
+    FRAGMENT_GUARD, "translation_fragment_resume_983", 1)
 
 
 async def requeue_post_1295_252(repository, bucket, provider, *, now=None):
@@ -878,7 +910,12 @@ async def requeue_post_1295_252(repository, bucket, provider, *, now=None):
     if (not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL
             or not format_1612_retry_open(now)):
         return None
-    rows = await repository.all(POST_1295_252_SELECT, ())
+    return await _retry_verified_row(repository, bucket, POST_1295_252_SELECT, POST_1295_252_UPDATE,
+                                     "post_1295_retry_252")
+
+
+async def _retry_verified_row(repository, bucket, select, update, kind):
+    rows = await repository.all(select, ())
     if len(rows) != 1:
         return None
     row = rows[0]
@@ -886,12 +923,12 @@ async def requeue_post_1295_252(repository, bucket, provider, *, now=None):
         digest = await verified_source(repository, bucket, row)
         marker, expected = recovery_source_digest(json.loads(row["metadata_json"]))
         if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or marker != "translation_format_retry_1612" or expected != digest):
+                or marker not in ("translation_format_retry_1612", "translation_post_1295_retry_252") or expected != digest):
             return None
     except Exception:
         return None
     try:
-        result = await repository.run(POST_1295_252_UPDATE, (
+        result = await repository.run(update, (
             digest, row["id"], row["url"], row["external_id"], row["published_at"],
             row["translation_attempts"], row["translation_processed_at"],
             row["translation_error"], row["metadata_json"], row["content_sha256"],
@@ -900,7 +937,7 @@ async def requeue_post_1295_252(repository, bucket, provider, *, now=None):
     except Exception as exc:
         return {"status": "unavailable", "stage": "update", "error_kind": recovery_error_kind(exc)}
     if int(getattr(getattr(result, "meta", None), "changes", 0)) == 1:
-        return {"status": "requeued", "document_id": 252, "kind": "post_1295_retry_252"}
+        return {"status": "requeued", "document_id": row["id"], "kind": kind}
     return None
 
 
@@ -1143,6 +1180,11 @@ async def requeue_one_verified_failure(repository, bucket, provider):
     if not isinstance(provider, WorkersAIProvider) or provider.model != DEFAULT_WORKERS_AI_MODEL:
         return None
     try:
+        if format_1612_retry_open():
+            targeted = await _retry_verified_row(repository, bucket, FRAGMENT_SELECT, FRAGMENT_UPDATE,
+                                                 "fragment_resume_983")
+            if targeted is not None:
+                return targeted
         targeted = await resume_interrupted_250(repository, bucket, provider)
         if targeted is not None:
             return targeted
