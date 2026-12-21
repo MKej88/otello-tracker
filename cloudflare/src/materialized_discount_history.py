@@ -308,8 +308,10 @@ async def materialized_discount_history(
     )
     miss_reason = "non_preset"
     if period_key is not None:
-        latest_history_date = await _latest_history_date(repository)
-        entry = await _load_entry(repository, period_key)
+        latest_history_date, entry = await asyncio.gather(
+            _latest_history_date(repository),
+            _load_entry(repository, period_key),
+        )
         if (
             latest_history_date is not None
             and entry is not None
