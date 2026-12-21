@@ -1,3 +1,4 @@
+import MobileDetails from "./MobileDetails";
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
@@ -451,39 +452,41 @@ export default function ConsensusPage() {
         )}
       </div>
 
-      <section className="card cardStandard consensusForward consensusForwardV2">
-        <div className="cardHeader">
-          <div><span className="label">FORWARD ESTIMATER</span><h2>{broker?.source ?? "Meglerestimat"}</h2></div>
-          <SourceLink url={broker?.source_url}><span className="pill numeric">{broker?.published_date ? dateLabel(broker.published_date) : "KILDE"}</span></SourceLink>
-        </div>
-        <p className="consensusNote">Kildeverifisert årsmodell fra ett meglerhus, ikke markedskonsensus. Vekst er beregnet fra sammenhengende prognoseår. Multipler bruker vist BMOB3-kurs. Manglende gjelds- eller kontantstrømsestimater er ikke erstattet med antakelser.</p>
-        <div className="consensusTableWrap consensusForwardMatrixWrap">
-          <table className="consensusTable consensusForwardMatrix">
-            <thead><tr><th>Måltall</th>{brokerYears.map((year) => <th key={year.year}>{year.year}E</th>)}</tr></thead>
-            <tbody>
-              {forwardRows.map(([metric, label]) => (
-                <tr key={metric}>
-                  <td><strong>{label}</strong></td>
-                  {brokerYears.map((year, index) => {
-                    const field = metric === "revenue" ? "revenue_mbrl" : metric === "ebitda" ? "ebitda_mbrl" : metric === "net_income" ? "net_income_mbrl" : null;
-                    const previous = brokerYears[index - 1];
-                    const growth = field && previous && previous.year + 1 === year.year ? annualGrowth(previous[field], year[field]) : null;
-                    return <td key={`${metric}-${year.year}`}>{forwardMetricValue(metric, year)}{growth != null && <small className={`consensusAnnualGrowth ${tone(growth)}`}>{signedPct(growth)} år/år</small>}</td>;
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="consensusNetCashRow">
-          {brokerYears.map((year) => (
-            <span className="numeric" key={year.year}>{year.year}E: {finite(year.net_debt_mbrl) ? (year.net_debt_mbrl <= 0 ? `netto kontanter R$ ${value(Math.abs(year.net_debt_mbrl), 0)}m` : `netto gjeld R$ ${value(year.net_debt_mbrl, 0)}m`) : "netto gjeld/kontanter –"}</span>
-          ))}
-        </div>
-        {broker?.note && <p className="consensusNote">{broker.note}</p>}
-      </section>
+      <MobileDetails title="Estimater og meglermodeller">
+        <section className="card cardStandard consensusForward consensusForwardV2">
+          <div className="cardHeader">
+            <div><span className="label">FORWARD ESTIMATER</span><h2>{broker?.source ?? "Meglerestimat"}</h2></div>
+            <SourceLink url={broker?.source_url}><span className="pill numeric">{broker?.published_date ? dateLabel(broker.published_date) : "KILDE"}</span></SourceLink>
+          </div>
+          <p className="consensusNote">Kildeverifisert årsmodell fra ett meglerhus, ikke markedskonsensus. Vekst er beregnet fra sammenhengende prognoseår. Multipler bruker vist BMOB3-kurs. Manglende gjelds- eller kontantstrømsestimater er ikke erstattet med antakelser.</p>
+          <div className="consensusTableWrap consensusForwardMatrixWrap">
+            <table className="consensusTable consensusForwardMatrix">
+              <thead><tr><th>Måltall</th>{brokerYears.map((year) => <th key={year.year}>{year.year}E</th>)}</tr></thead>
+              <tbody>
+                {forwardRows.map(([metric, label]) => (
+                  <tr key={metric}>
+                    <td><strong>{label}</strong></td>
+                    {brokerYears.map((year, index) => {
+                      const field = metric === "revenue" ? "revenue_mbrl" : metric === "ebitda" ? "ebitda_mbrl" : metric === "net_income" ? "net_income_mbrl" : null;
+                      const previous = brokerYears[index - 1];
+                      const growth = field && previous && previous.year + 1 === year.year ? annualGrowth(previous[field], year[field]) : null;
+                      return <td key={`${metric}-${year.year}`}>{forwardMetricValue(metric, year)}{growth != null && <small className={`consensusAnnualGrowth ${tone(growth)}`}>{signedPct(growth)} år/år</small>}</td>;
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="consensusNetCashRow">
+            {brokerYears.map((year) => (
+              <span className="numeric" key={year.year}>{year.year}E: {finite(year.net_debt_mbrl) ? (year.net_debt_mbrl <= 0 ? `netto kontanter R$ ${value(Math.abs(year.net_debt_mbrl), 0)}m` : `netto gjeld R$ ${value(year.net_debt_mbrl, 0)}m`) : "netto gjeld/kontanter –"}</span>
+            ))}
+          </div>
+          {broker?.note && <p className="consensusNote">{broker.note}</p>}
+        </section>
 
-      <ReviewedBrokerModels models={data.reviewed_broker_models ?? []} />
+        <ReviewedBrokerModels models={data.reviewed_broker_models ?? []} />
+      </MobileDetails>
 
       <ConsensusHistoryPanel history={data.history_link} />
 
