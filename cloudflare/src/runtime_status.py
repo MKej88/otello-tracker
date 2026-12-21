@@ -320,18 +320,22 @@ def _guard_orphaned_full_job(
     }
 
 
-async def _latest_job(repository, job_name: str) -> dict[str, Any] | None:
-    return await repository.first(
+async def _latest_jobs(repository):
+    # Keep two bounded index seeks, but read both jobs in one D1 request.
+    rows = await repository.all(
         """
         SELECT id, job_name, started_at, finished_at, status,
                records_written, error_message, metadata_json
         FROM job_runs
-        WHERE job_name=?
-        ORDER BY id DESC
-        LIMIT 1
+        WHERE id IN (
+            (SELECT id FROM job_runs WHERE job_name=? ORDER BY id DESC LIMIT 1),
+            (SELECT id FROM job_runs WHERE job_name=? ORDER BY id DESC LIMIT 1)
+        )
         """,
-        (job_name,),
+        (FULL_JOB, FAST_JOB),
     )
+    by_name = {row["job_name"]: row for row in rows}
+    return by_name.get(FULL_JOB), by_name.get(FAST_JOB)
 
 
 async def _latest_norges_bank_health(repository) -> dict[str, Any] | None:
@@ -502,8 +506,7 @@ async def runtime_status_summary(
 ) -> dict[str, Any]:
     current = (now or datetime.now(UTC)).astimezone(UTC)
     (
-        full_row,
-        fast_row,
+        (full_row, fast_row),
         writer_lock,
         norges_bank_health,
         fx,
@@ -511,8 +514,7 @@ async def runtime_status_summary(
         dashboard_quality,
         oslo_close_fx,
     ) = await asyncio.gather(
-        _latest_job(repository, FULL_JOB),
-        _latest_job(repository, FAST_JOB),
+        _latest_jobs(repository),
         _writer_lock(repository),
         _latest_norges_bank_health(repository),
         norges_bank_fx_coverage(repository),

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { rangePosition, type MarketQuotePayload, type Quote } from "./marketQuoteModel";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import BemobiAfterOsloCard from "./BemobiAfterOsloCard";
@@ -322,8 +323,7 @@ function companyEventType(category?: string | null) {
   return labels[String(category ?? "").toUpperCase()] ?? "Selskap";
 }
 
-function upcomingEvents(payload?: OverviewEventsPayload | null): OverviewEvent[] {
-  const today = osloDateKey();
+function upcomingEvents(payload: OverviewEventsPayload | null, today: string | null): OverviewEvent[] {
   if (!today) return [];
   const events: OverviewEvent[] = [];
 
@@ -491,7 +491,8 @@ export default function OverviewPage() {
   const navUpside = nav?.ready && summary?.ready
     ? navUpsideLine(nav.nav_per_share, summary.otec_price, formatNumber)
     : null;
-  const events = upcomingEvents(overviewEvents);
+  const today = osloDateKey();
+  const events = useMemo(() => upcomingEvents(overviewEvents, today), [overviewEvents, today]);
   const nextEvent = events[0];
   const nextEventMeta = nextEvent ? eventMetaLabel(nextEvent) : null;
   const otecVolumeRelative = quotes?.symbols?.OTEC?.volume?.relative_3m;

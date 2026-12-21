@@ -16,6 +16,12 @@ export function cachePreloadedJson(url: string, value: unknown): void {
   });
 }
 
+/** Read only an already resolved preload. Keep the original expiry and request lifecycle. */
+export function readPreloadedJson<T>(url: string): T | null {
+  const cached = resolvedJson.get(url);
+  return cached && cached.expiresAt > Date.now() ? cached.value as T : null;
+}
+
 function startJsonRequest(url: string): Promise<unknown> {
   const cached = resolvedJson.get(url);
   if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.value);

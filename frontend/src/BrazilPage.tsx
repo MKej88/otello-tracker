@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { cachedDateTimeFormatter, formatNumber as number } from "./uiFormat";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
@@ -257,14 +258,6 @@ function financialText(value?: string | null) {
     .replaceAll("multippel", "verdsettelse");
 }
 
-function number(value?: number | null, digits = 2) {
-  if (value == null || !Number.isFinite(value)) return "–";
-  return value.toLocaleString("nb-NO", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
-}
-
 function signed(value?: number | null, digits = 2) {
   if (value == null || !Number.isFinite(value)) return "–";
   return `${value > 0 ? "+" : ""}${number(value, digits)}`;
@@ -285,7 +278,7 @@ function norwayReleaseTime(value?: string | null) {
   if (!value) return null;
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return null;
-  return new Intl.DateTimeFormat("nb-NO", {
+  return cachedDateTimeFormatter("nb-NO", {
     timeZone: "Europe/Oslo",
     hour: "2-digit",
     minute: "2-digit",

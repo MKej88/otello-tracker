@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cachePreloadedJson, fetchPreloadedJson } from "./navigationDataPreload";
+import { cachePreloadedJson, fetchPreloadedJson, readPreloadedJson } from "./navigationDataPreload";
 import {
   getCachedDashboardComponentForUrl,
   rememberDashboardPoll,
@@ -22,6 +22,7 @@ export function usePollingResource<T>(
 ): PollingResourceState<T> {
   const [data, setData] = useState<T | null>(() => (
     usePreloadedInitial ? getCachedDashboardComponentForUrl<T>(url)
+      ?? readPreloadedJson<T>(url)
       ?? readShortLivedResource<T>(url) : null
   ));
   const [refreshFailed, setRefreshFailed] = useState(false);

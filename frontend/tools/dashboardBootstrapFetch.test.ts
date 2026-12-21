@@ -122,3 +122,33 @@ test("late first component request and explicit refresh bypass startup bootstrap
   assert.deepEqual(requests, ["/api/dashboard/bootstrap", "/api/dashboard/summary",
     "/api/dashboard/summary", "https://other.test/api/market/quotes", "/api/market/quotes"]);
 });
+
+test("direkte NAV-sensitivitet og Cash deler ferske data selv med gammel nettleserkopi", async () => {
+  const original = globalThis.window;
+  const requests: string[] = [];
+  const fresh = completePayload("fersk");
+  const fakeWindow = {
+    location: { origin: "https://otello.test" },
+    localStorage: {
+      getItem: () => JSON.stringify({ cacheVersion: 3, storedAt: Date.now(), payload: completePayload("gammel") }),
+      setItem: () => undefined,
+    },
+    setTimeout, clearTimeout,
+    fetch: async (url: string) => {
+      requests.push(url);
+      return Response.json(fresh);
+    },
+  };
+  Object.assign(globalThis, { window: fakeWindow });
+  try {
+    const bootstrap = await import("../src/dashboardBootstrapFetch.ts?direct");
+    bootstrap.installDashboardBootstrapFetch(false);
+    const responses = await Promise.all(["summary", "economic"].map(
+      async path => (await fakeWindow.fetch("/api/dashboard/" + path)).json()
+    ));
+    assert.deepEqual(responses, [fresh.summary, fresh.economic]);
+    assert.deepEqual(requests, ["/api/dashboard/bootstrap"]);
+  } finally {
+    Object.assign(globalThis, { window: original });
+  }
+});
