@@ -1002,6 +1002,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
                             raise _FragmentYield()
 
                 small = incremental and doc == 253 and chunk_id == "chunk-0013"
+                batch_size = 4 if small else (8 if doc == 253 else 12)
                 adapter = provider
                 if small and isinstance(provider, _ObservedProvider) and isinstance(provider.provider, WorkersAIProvider):
                     adapter = replace(provider, provider=replace(provider.provider, max_output_tokens=512))
@@ -1009,7 +1010,7 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
                     translated = await translate_text_only_chunk(
                         adapter, chunk_id, chunk, trace, resumed_fragments=resumed,
                         save_timeout_progress=save_timeout_progress,
-                        numeric_batch_fields=(4 if small else 12) if incremental else None,
+                        numeric_batch_fields=batch_size if incremental else None,
                     )
                 except (_FragmentYield, WorkersAIError, TimeoutError) as exc:
                     if not incremental or (isinstance(exc, WorkersAIError) and exc.category != "timeout"):
@@ -1278,13 +1279,16 @@ def recovery_source_digest(metadata: dict[str, Any]) -> tuple[str | None, str | 
     return key, digest
 
 
-# Extra ticks only continue already verified work. No stale claims, retries
-# with errors, requeues or unrelated documents are eligible for these ticks.
+# One exact numeric rejection can use its remaining ordinary attempt with
+# smaller batches. Do not reset attempts or retry later failures.
 _FRAGMENT_PENDING = """
 {prefix}id IN (252,253,296)
 AND source_id IN (SELECT id FROM sources WHERE code='CVM')
-AND translation_status='PENDING' AND translation_attempts BETWEEN 1 AND 2
-AND translation_processed_at IS NULL AND translation_error IS NULL
+AND ((translation_status='PENDING' AND translation_attempts BETWEEN 1 AND 2
+      AND translation_processed_at IS NULL AND translation_error IS NULL)
+ OR ({prefix}id=253 AND translation_status='FAILED' AND translation_attempts=2
+     AND translation_processed_at='2026-12-21T17:53:33.873Z'
+     AND instr(translation_error,'value_validation:NumericOccurrenceError:')=1))
 AND CASE WHEN json_valid(metadata_json) THEN
  json_extract(metadata_json,'$.is_latest_version')=1
  AND json_type(metadata_json,'$.translation_fragment_resume_983')='object'
@@ -1302,7 +1306,24 @@ async def resume_fragment_tick(repository, bindings):
         return
     provider = WorkersAIProvider(ai, model)
     if (await probe_workers_ai(provider))["status"] == "ok":
-        return await process_pending_translations(repository, bucket, provider, limit=1, fragments_only=True)
+        diagnostics = []
+        result = await process_pending_translations(
+            repository, bucket, provider, limit=1, fragments_only=True, diagnostics=diagnostics)
+        for trace in diagnostics:
+            if trace.get("outcome") != "error":
+                continue
+            safe = {key: trace[key] for key in (
+                "document_id", "outcome", "stage", "numeric_recovery_rejection",
+                "numeric_recovery_batch_detail", "numeric_recovery_batch_phase",
+                "numeric_recovery_failed_chunk", "numeric_edge_first_class", "numeric_edge_last_class",
+                "ai_provider_calls", "ai_responses", "numeric_recovery_calls",
+            ) if key in trace}
+            await repository.run(
+                """INSERT INTO runtime_state(key,value,updated_at)
+                   VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at""",
+                ("bemobi_fragment_failure_" + str(trace["document_id"]), json.dumps(safe)))
+        return result
 
 
 async def process_pending_translations(
@@ -1315,14 +1336,14 @@ async def process_pending_translations(
     fetcher: Callable[..., Awaitable[Any]] | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    extra = " AND " + _FRAGMENT_PENDING if fragments_only else ""
-    selection = extra.format(prefix="sd.")
-    extra = extra.format(prefix="")
+    predicate = _FRAGMENT_PENDING if fragments_only else _ELIGIBLE
+    selection = predicate.format(prefix="sd.")
+    claim = predicate.format(prefix="")
     rows = await repository.all(
         f"""SELECT sd.id, sd.url, sd.title, sd.published_at, sd.content_sha256,
                   sd.translation_attempts, sd.metadata_json, s.code AS source_code
            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-           WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}{selection}
+           WHERE s.code IN ('CVM','BEMOBI_IR') AND {selection}
            ORDER BY CASE WHEN sd.translation_status IN ('FAILED','PROCESSING')
                              OR COALESCE(sd.translation_attempts,0)>0 THEN 0 ELSE 1 END,
                     sd.published_at DESC, sd.id DESC LIMIT ?""",
@@ -1341,7 +1362,7 @@ async def process_pending_translations(
                            json_set(metadata_json,'$.translation_attempt_policy','{TRANSLATION_ATTEMPT_POLICY}')
                        ELSE metadata_json END
                        ELSE metadata_json END
-               WHERE id=? AND {_ELIGIBLE}{extra}""",
+               WHERE id=? AND {claim}""",
             (document_id,),
         )
         if (
