@@ -33,10 +33,7 @@ def _entry(
 class NavHistoryTimingTest(unittest.IsolatedAsyncioTestCase):
     async def test_valid_precomputed_period_is_returned_unchanged(self) -> None:
         repository = AsyncMock()
-        repository.first.side_effect = [
-            {"max_date": SOURCE_DATE},
-            _entry(),
-        ]
+        repository.first.return_value = {"max_date": SOURCE_DATE, **_entry()}
         diagnostics: dict = {}
         with patch.object(navhistory, "discount_history", new_callable=AsyncMock) as live:
             result = await navhistory.materialized_discount_history(
@@ -45,6 +42,7 @@ class NavHistoryTimingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, PAYLOAD)
         self.assertIsNot(result, PAYLOAD)
         live.assert_not_awaited()
+        repository.first.assert_awaited_once()
         self.assertEqual(diagnostics["cache"], "hit")
         self.assertEqual(diagnostics["reason"], "none")
         self.assertGreaterEqual(diagnostics["lookup_ms"], 0)
@@ -61,7 +59,7 @@ class NavHistoryTimingTest(unittest.IsolatedAsyncioTestCase):
         for expected_reason, latest, entry in cases:
             with self.subTest(reason=expected_reason):
                 repository = AsyncMock()
-                repository.first.side_effect = [latest, entry]
+                repository.first.return_value = {**(latest or {}), **(entry or {})}
                 diagnostics: dict = {}
                 with (
                     patch.object(

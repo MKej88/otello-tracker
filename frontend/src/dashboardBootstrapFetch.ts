@@ -34,6 +34,9 @@ const CLIENT_CACHE_KEY = "otello.dashboard.bootstrap.v3";
 const CLIENT_CACHE_VERSION = 3;
 const CLIENT_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const BOOTSTRAP_HEDGE_MS = 750;
+// Give secondary cards one extra interval before starting duplicate requests.
+// A failed or incomplete bootstrap still starts all necessary fallbacks immediately.
+const SECONDARY_HEDGE_MS = 2 * BOOTSTRAP_HEDGE_MS;
 const STARTUP_BOOTSTRAP_MAX_AGE_MS = 30_000;
 
 let installed = false;
@@ -252,7 +255,7 @@ async function fetchComponentWithBootstrapFallback(
       }, (error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") reject(error);
       });
-    }, BOOTSTRAP_HEDGE_MS);
+    }, component === "events" || component === "buyback" ? SECONDARY_HEDGE_MS : BOOTSTRAP_HEDGE_MS);
   });
   const bootstrapResult = bootstrapPromise!.then((payload) => {
     const componentPayload = payload?.[component];
