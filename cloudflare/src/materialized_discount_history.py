@@ -46,15 +46,20 @@ def _period_key(*, days: int, max_points: int, year_to_date: bool) -> str | None
     return None
 
 
+_LATEST_HISTORY_SQL = """
+    SELECT MAX(date) AS max_date
+    FROM estimated_nav_history_points
+    WHERE calculation_version=? AND quality='VALID'
+"""
+
+
+def _history_date(row: dict[str, Any] | None) -> str | None:
+    return str((row or {}).get("max_date") or "").strip() or None
+
+
 async def _latest_history_date(repository) -> str | None:
-    row = await repository.first(
-        """SELECT MAX(date) AS max_date
-           FROM estimated_nav_history_points
-           WHERE calculation_version=? AND quality='VALID'""",
-        (ESTIMATED_NAV_CALCULATION_VERSION,),
-    )
-    value = str((row or {}).get("max_date") or "").strip()
-    return value or None
+    row = await repository.first(_LATEST_HISTORY_SQL, (ESTIMATED_NAV_CALCULATION_VERSION,))
+    return _history_date(row)
 
 
 def _ytd_days(latest_history_date: str) -> int:
@@ -120,12 +125,17 @@ def _decode_entry(row: dict[str, Any] | None) -> dict[str, Any] | None:
     return entry
 
 
-async def _load_entry(repository, period_key: str) -> dict[str, Any] | None:
+async def _load_period_snapshot(
+    repository, period_key: str
+) -> tuple[str | None, dict[str, Any] | None]:
+    # Read both values in one D1 snapshot. Keep the date even on a cache miss.
     row = await repository.first(
-        "SELECT value, updated_at FROM runtime_state WHERE key=? LIMIT 1",
-        (_cache_key(period_key),),
+        f"""SELECT history.max_date, state.value, state.updated_at
+            FROM ({_LATEST_HISTORY_SQL}) AS history
+            LEFT JOIN runtime_state AS state ON state.key=?""",
+        (ESTIMATED_NAV_CALCULATION_VERSION, _cache_key(period_key)),
     )
-    return _decode_entry(row)
+    return _history_date(row), _decode_entry(row)
 
 
 async def _load_entries(repository) -> dict[str, dict[str, Any]]:
@@ -308,10 +318,7 @@ async def materialized_discount_history(
     )
     miss_reason = "non_preset"
     if period_key is not None:
-        latest_history_date, entry = await asyncio.gather(
-            _latest_history_date(repository),
-            _load_entry(repository, period_key),
-        )
+        latest_history_date, entry = await _load_period_snapshot(repository, period_key)
         if (
             latest_history_date is not None
             and entry is not None
