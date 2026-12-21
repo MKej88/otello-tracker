@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import http.cookiejar
 import hashlib
 import io
@@ -16,13 +17,14 @@ from collections import Counter
 import urllib.request
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 from reactivate_bemobi_translation_documents import d1_client, verify_stored_document
 from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_INDEX, MAX_PDF
 from bemobi_cvm_rad import filing_identity
-from bemobi_translation_mirror import manifest_key
+from bemobi_translation_mirror import manifest_key, read_translation_mirror
 from bemobi_translation_keys import matches_original
 from bemobi_percentage_words import reconcile_percentage_words
 from pypdf import PdfReader
@@ -31,7 +33,7 @@ from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_web_refresh import _official_mziq_document_fallbacks
 from bemobi_document_translation import (
-    AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
+    AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS, _VALUE_RE,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
@@ -1613,7 +1615,7 @@ def audit_source_bytes(local, document_id):
         return bounded_read(handle, MAX_PDF)
 
 
-def read_r2(folder):
+def r2_downloader():
     bucket = os.environ["CLOUDFLARE_R2_BUCKET_NAME"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", bucket):
         raise ValueError("Ugyldig R2-bucket")
@@ -1621,12 +1623,18 @@ def read_r2(folder):
 
     r2_env = r2_download_env(os.environ)
 
-    def download(key, path):
+    def download(key, path, *, timeout=45):
         # Fixed GET operation only; suppress raw CLI output.
         subprocess.run([str(wrangler), "r2", "object", "get", bucket + "/" + key,
                         "--file=" + str(path), "--remote"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
                        env=r2_env)
+
+    return download
+
+
+def read_r2(folder):
+    download = r2_downloader()
 
     def verify_row(row, downloader):
         document_id = row["document_id"]
@@ -1649,10 +1657,7 @@ def read_r2(folder):
         remaining = deadline-time.monotonic()
         if remaining<=0:
             raise TimeoutError("Ekstra lesebudsjett brukt opp")
-        subprocess.run([str(wrangler),"r2","object","get",bucket+"/"+key,
-                        "--file="+str(path),"--remote"],check=True,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                       timeout=min(45,remaining),env=r2_env)
+        download(key, path, timeout=min(45, remaining))
     for row in load_queue_originals(folder):
         if time.monotonic()>=deadline:
             print(json.dumps({"document_id":row["document_id"],"queue_original":"not_checked_budget"}))
@@ -2082,6 +2087,131 @@ def numeric_request_profile_253(chunk):
             "partial_first": asyncio.run(simulate(omit_one=True))}
 
 
+SOURCE_252_IDENTITY = ("1413515", "938227", "1")
+SOURCE_252_DELIVERY = "2025-08-14"
+SOURCE_252_SQL = """
+SELECT sd.url, substr(sd.published_at,1,10) AS delivery,
+       CASE WHEN json_valid(sd.metadata_json) THEN
+         json_extract(sd.metadata_json,'$.translation_post_1295_retry_252.verified_pdf_sha256')
+       END AS digest
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE sd.id=252 AND s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.translation_post_1295_retry_252.previous_processed_at')
+ END = '2026-12-17T07:01:50.245Z'
+"""
+
+
+def source_252_metadata(row):
+    try:
+        if (row["delivery"] != SOURCE_252_DELIVERY
+                or filing_identity(row["url"]) != SOURCE_252_IDENTITY):
+            raise SystemExit("source_252: identity_or_delivery_mismatch")
+        if not re.fullmatch(r"[a-f0-9]{64}", row["digest"] or ""):
+            raise SystemExit("source_252: attempt_hash_missing")
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    return {key: row[key] for key in ("url", "delivery", "digest")}
+
+
+def collect_252(folder):
+    try:
+        rows = d1_client("CLOUDFLARE_READ_TOKEN")(SOURCE_252_SQL, ())["results"]
+    except Exception:
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    if len(rows) != 1:
+        raise SystemExit("source_252: attempt_metadata_unverified")
+    row = source_252_metadata(rows[0])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "source.json").write_text(json.dumps(row), encoding="utf-8")
+
+
+def load_source_252_metadata(folder):
+    try:
+        row = json.loads((folder / "source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    return source_252_metadata(row)
+
+
+def read_r2_252(folder):
+    row = load_source_252_metadata(folder)
+    try:
+        download = r2_downloader()
+        with tempfile.TemporaryDirectory(dir=folder) as pending:
+            class Bucket:
+                async def get(self, key):
+                    path = Path(pending) / "download"
+                    download(key, path)
+                    with path.open("rb") as handle:
+                        data = bounded_read(handle, MAX_PDF)
+                    path.unlink()
+
+                    async def buffer():
+                        return data
+
+                    return SimpleNamespace(size=len(data), arrayBuffer=buffer)
+
+            raw = asyncio.run(read_translation_mirror(Bucket(), row["url"], delivery=row["delivery"]))
+    except (subprocess.SubprocessError, OSError):
+        raise SystemExit("source_252: mirror_unavailable") from None
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("source_252: mirror_unverified") from None
+    if hashlib.sha256(raw).hexdigest() != row["digest"]:
+        raise SystemExit("source_252: attempt_hash_mismatch")
+    (folder / "processing.pdf").write_bytes(raw)
+
+
+def count_252_punctuation(block):
+    # Match the numeric recovery slots without running recovery or a provider.
+    from bemobi_numeric_recovery import _ENVELOPE, _INCOME_LABELS, _LINE_BREAKS
+
+    extra = "".join(sorted({ch for ch in block if ch.isnumeric() and not ch.isdecimal()}))
+    digits = r"\d+" if not extra else r"[\d" + re.escape(extra) + "]+"
+    pieces = re.split(f"({_ENVELOPE}|{_VALUE_RE.pattern}|{digits}|{_LINE_BREAKS})", block, flags=re.IGNORECASE)
+    by_text = {}
+    for piece in pieces[::2]:
+        letters = [index for index, char in enumerate(piece) if char.isalpha()]
+        if letters:
+            end = letters[-1] + 1
+            by_text.setdefault(piece[letters[0]:end], []).append(piece[end:])
+    income = ({"Receita líquida", "Lucro bruto", "Lucro operacional"} <= by_text.keys()
+              and len(financial_row_signature(block)) >= 2)
+    count = 0
+    for fragment, suffixes in by_text.items():
+        if income and fragment in _INCOME_LABELS:
+            continue
+        first_chars = {suffix.lstrip(" \t\u00a0")[:1] for suffix in suffixes}
+        if (len(first_chars) == 1 and first_chars <= set(".:,;!?")
+                and any(suffix.startswith((" ", "\t", "\u00a0")) for suffix in suffixes)):
+            count += 1
+    return count
+
+
+def diagnose_252(folder):
+    row = load_source_252_metadata(folder)
+    try:
+        with (folder / "processing.pdf").open("rb") as handle:
+            raw = bounded_read(handle, MAX_PDF)
+    except (OSError, ValueError):
+        raise SystemExit("source_252: processing_pdf_unavailable") from None
+    if hashlib.sha256(raw).hexdigest() != row["digest"]:
+        raise SystemExit("source_252: attempt_hash_mismatch")
+    try:
+        source = extract_pdf_text(raw)
+        chunks = stable_chunks(source)
+    except Exception:
+        raise SystemExit("source_252: extraction_or_split_failed") from None
+    block = dict(chunks).get("chunk-0030")
+    if (len(source) != 196350 or len(chunks) != 56 or not block or not _VALUE_RE.search(block)
+            or _ordered_normalized_values(source)
+            != _ordered_normalized_values("\n\n".join(part for _, part in chunks))):
+        raise SystemExit("source_252: unexpected_split")
+    count = count_252_punctuation(block)
+    print(json.dumps({"document_id": 252, "slot": 30, "parser_branch_possible": count > 0,
+                      "matching_fragment_groups": count}, sort_keys=True))
+
+
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
     try:
@@ -2201,9 +2331,15 @@ def diagnose(folder):
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("collect", "read-r2", "diagnose"))
+    commands = {"collect": collect, "read-r2": read_r2, "diagnose": diagnose,
+                "collect-252": collect_252, "read-r2-252": read_r2_252, "diagnose-252": diagnose_252}
+    parser.add_argument("mode", choices=commands)
     parser.add_argument("folder", type=Path)
-    args = parser.parse_args()
-    {"collect": collect, "read-r2": read_r2, "diagnose": diagnose}[args.mode](args.folder)
+    args = parser.parse_args(argv)
+    commands[args.mode](args.folder)
+
+
+if __name__ == "__main__":
+    main()
