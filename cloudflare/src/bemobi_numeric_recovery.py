@@ -89,9 +89,9 @@ def _canonical_single_json_edge(value, boundaries):
     if (len(candidate) > 2 and candidate[0] == candidate[-1] == '"'
             and '"' not in candidate[1:-1]):
         candidate = candidate[1:-1]
-    # Only punctuation already copied verbatim from each source slot.
+    # The source slot preserves both its horizontal spacing and punctuation.
     if (candidate and candidate[-1] in ".:,;!?" and boundaries
-            and all(suffix.startswith(candidate[-1]) for _, suffix in boundaries)):
+            and all(suffix.lstrip(" \t\u00a0").startswith(candidate[-1]) for _, suffix in boundaries)):
         candidate = candidate[:-1]
     if not candidate or not candidate[0].isalpha() or not candidate[-1].isalpha():
         return value

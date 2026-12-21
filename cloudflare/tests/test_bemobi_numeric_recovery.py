@@ -653,11 +653,21 @@ def test_persistent_punctuation_uses_strict_suffix_protocol(framed, expected):
         assert trace.get("numeric_recovery_edge_recovered", 0) == 0
 
 
-@pytest.mark.parametrize("second_label,expected", [
-    ("Receita:", "Inntekt:  -100  18,50\nInntekt:  (100)  25,00"),
-    ("Receita", None),
+@pytest.mark.parametrize("first_suffix,second_suffix,accepted", [
+    (":", ":", True),
+    (" :", "\u00a0:", True),
+    ("\t:", " :", True),
+    (" :", "", False),
+    (" :", " (:", False),
+    (" :", " ;", False),
 ])
-def test_framed_reply_can_only_remove_punctuation_already_present_in_every_slot(second_label, expected):
+def test_framed_reply_can_only_remove_punctuation_already_present_in_every_slot(
+        first_suffix, second_suffix, accepted):
+    from bemobi_document_translation import (
+        NumericOccurrenceError,
+        translate_text_only_chunk,
+    )
+
     class Provider:
         calls = 0
 
@@ -672,16 +682,22 @@ def test_framed_reply_can_only_remove_punctuation_already_present_in_every_slot(
                 return json.dumps({key: "Inntekt: QXZ" for key in fields})
             return json.dumps({key: "Inntekt;" for key in fields})
 
-    source = f"Receita:  -100  18,50\n{second_label}  (100)  25,00"
+    source = f"Receita{first_suffix}  -100  18,50\nReceita{second_suffix}  (100)  25,00"
     provider = Provider()
     trace = {}
-    actual = recover(provider, source, trace)
-    assert provider.calls == 5
-    assert actual == expected
-    if expected is not None:
+    if accepted:
+        actual = asyncio.run(translate_text_only_chunk(provider, "chunk-0030", source, trace))
+        assert actual == source.replace("Receita", "Inntekt")
         assert numeric_occurrences_match(source, actual)
         assert financial_row_signature(source) == financial_row_signature(actual)
+        assert trace["numeric_frame_result"] == "accepted"
         assert trace["numeric_recovery_edge_recovered"] == 1
+    else:
+        with pytest.raises(NumericOccurrenceError):
+            asyncio.run(translate_text_only_chunk(provider, "chunk-0030", source, trace))
+        assert trace["numeric_frame_result"] == "fragment_rejected"
+        assert trace["numeric_recovery_failed_chunk"] == "chunk-0030"
+    assert provider.calls == 5
 
 
 @pytest.mark.parametrize("costs,other,period", [
