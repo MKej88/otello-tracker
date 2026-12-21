@@ -1120,3 +1120,48 @@ def test_only_observed_interrupted_296_claim_can_resume_early():
     assert [row[0] for row in repo.db.execute(after)] == [296]
     repo.db.execute("UPDATE source_documents SET translation_processed_at='2026-12-21T18:47:00.000Z'")
     assert not list(repo.db.execute(after))
+
+
+def test_296_private_parts_release_only_after_full_readback(monkeypatch):
+    import bemobi_296_parts as recovery
+    for name in ("GUARD", "CLAIM", "RELEASE"):
+        monkeypatch.setattr(recovery, name, getattr(recovery, name).replace("'now'", "'2026-12-21T21:00:00Z'"))
+    import hashlib
+    from bemobi_296_parts import CLAIM, STATE, resume_private_parts
+    from bemobi_document_translation import _checkpoint_identity, _part_identity, _write_translation_checkpoint
+    from test_bemobi_timeout_checkpoint import Bucket
+
+    async def run():
+        repo, bucket = Repository(), Bucket()
+        repo.add(296, status="PROCESSING", processed="2026-12-21T19:43:47.885Z", attempts=3, error=None)
+        raw = b"verified PDF"
+        digest = hashlib.sha256(raw).hexdigest()
+        marker = json.dumps({"verified_pdf_sha256": digest, "queued_at": "2026-12-21T18:00:00.000Z"})
+        repo.db.execute("UPDATE source_documents SET published_at='2026-03-19',metadata_json=json_set("
+                        "metadata_json,'$.translation_fragment_resume_983',json(?))", (marker,))
+        assert (await repo.run(CLAIM, (STATE,))).meta.changes == 1
+        assert (await repo.run(CLAIM, (STATE,))).meta.changes == 0
+        repo.db.execute("UPDATE runtime_state SET updated_at='2026-12-20T00:00:00.000Z'")
+        parts = [(f"chunk-{i:04d}", f"Receita {i}") for i in range(1, 88)]
+        source = ("\n\n".join(t for _, t in parts) + " ").ljust(290596, "x")
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        identity = _checkpoint_identity(digest, source, provider.model)
+        for key, text in parts[:-2]:
+            await _write_translation_checkpoint(bucket, _part_identity(identity, key, text),
+                                                text.replace("Receita", "Inntekt"))
+
+        async def translate(self, instruction, payload):
+            return json.dumps({k: "Inntekt" for k in json.loads(payload)})
+
+        with patch("bemobi_296_parts.filing_identity", return_value=True), \
+             patch("bemobi_296_parts.read_translation_mirror", new=AsyncMock(return_value=raw)), \
+             patch("bemobi_296_parts.extract_pdf_text", return_value=source), \
+             patch("bemobi_296_parts.stable_chunks", return_value=parts), \
+             patch("bemobi_296_parts.probe_workers_ai", new=AsyncMock(return_value={"status":"ok"})), \
+             patch.object(WorkersAIProvider, "complete", new=translate):
+            await resume_private_parts(repo, bucket, provider)
+            row = repo.db.execute("SELECT translation_status,translation_attempts FROM source_documents").fetchone()
+            assert tuple(row) == ("PENDING", 2)
+            assert (await repo.run(CLAIM, (STATE,))).meta.changes == 0
+
+    asyncio.run(run())
