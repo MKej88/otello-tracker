@@ -1,3 +1,4 @@
+import MobileDetails from "./MobileDetails";
 import { useEffect, useRef, useState } from "react";
 import BemobiResultSurprise, { type ResultSurprise } from "./BemobiResultSurprise";
 import BemobiCapitalAllocation, { type CapitalAllocation } from "./BemobiCapitalAllocation";
@@ -515,59 +516,61 @@ export default function BemobiPageBase() {
       <BemobiValuationHistory history={valuation?.historical_valuation} />
       <BemobiCapitalAllocation data={data.capital_allocation} netCash={netCashMbrl} netCashPeriod={latestQuarter?.period} />
 
-      <section className="card cardStandard bemobiCleanHistory">
-        <div className="cardHeader">
-          <div>
-            <span className="label">KVARTALSUTVIKLING</span>
-            <h2>Kvartalsutvikling</h2>
+      <MobileDetails title="Kvartalsgrafer, tabell og kilder">
+        <section className="card cardStandard bemobiCleanHistory">
+          <div className="cardHeader">
+            <div>
+              <span className="label">KVARTALSUTVIKLING</span>
+              <h2>Kvartalsutvikling</h2>
+            </div>
           </div>
-        </div>
-        <div className="bemobiTrendGrid">
-          {historyMetrics.map(metric => <QuarterChart key={metric.title} title={metric.title} unit={metric.unit} points={history.map(item => ({ period: item.period, amount: item.fact ? metric.read(item.fact) : null }))} />)}
-        </div>
-        <p className="bemobiCleanNote">Inntil åtte kvartaler. Manglende kildebelagte verdier vises som hull; margin beregnes kun fra harmonisert omsetning og justert EBITDA.</p>
-        <details className="bemobiHistoryDetails">
-          <summary>Vis kvartalstabell og kilder</summary>
-        <div className="bemobiQuarterTableWrap">
-          <table className="bemobiQuarterTable">
-            <thead>
-              <tr>
-                <th>Kvartal</th>
-                <th>Omsetning</th>
-                <th>Justert EBITDA</th>
-                <th>Margin</th>
-                <th>Justert resultat</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map(({ period, fact: quarter }) => {
-                const sales = quarter ? revenue(quarter) : null;
-                const ebitda = quarter?.adjusted_ebitda_mbrl ?? null;
-                const marginPct = quarter ? margin(quarter) : null;
-                return (
-                  <tr key={period}>
-                    <td data-label="Kvartal"><strong className="numeric">{period}</strong>{quarter?.source_url && <> · <a href={quarter.source_url} target="_blank" rel="noreferrer">Kilde</a></>}</td>
-                    <td className="numeric" data-label="Omsetning">{metricLabel(sales, "m")}</td>
-                    <td className="numeric" data-label="Justert EBITDA">{metricLabel(ebitda, "m")}</td>
-                    <td className="numeric" data-label="Margin">{metricLabel(marginPct, " %")}</td>
-                    <td className="numeric" data-label="Justert resultat">{metricLabel(quarter?.adjusted_net_income_mbrl, "m")}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        </details>
-        <div className="bemobiCleanFooterMeta">
-          <span className="numeric">Siste rapport: {result?.period ?? "–"} · publisert {dateLabel(result?.published_date)}</span>
-          {result?.source_url && (
-            <a href={result.source_url} target="_blank" rel="noreferrer">Åpne resultatkilden →</a>
-          )}
-          {nextReport?.source_url && (
-            <a href={nextReport.source_url} target="_blank" rel="noreferrer">Bemobi-kalender →</a>
-          )}
-        </div>
-      </section>
+          <div className="bemobiTrendGrid">
+            {historyMetrics.map(metric => <QuarterChart key={metric.title} title={metric.title} unit={metric.unit} points={history.map(item => ({ period: item.period, amount: item.fact ? metric.read(item.fact) : null }))} />)}
+          </div>
+          <p className="bemobiCleanNote">Inntil åtte kvartaler. Manglende kildebelagte verdier vises som hull; margin beregnes kun fra harmonisert omsetning og justert EBITDA.</p>
+          <details className="bemobiHistoryDetails">
+            <summary>Vis kvartalstabell og kilder</summary>
+          <div className="bemobiQuarterTableWrap">
+            <table className="bemobiQuarterTable">
+              <thead>
+                <tr>
+                  <th>Kvartal</th>
+                  <th>Omsetning</th>
+                  <th>Justert EBITDA</th>
+                  <th>Margin</th>
+                  <th>Justert resultat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map(({ period, fact: quarter }) => {
+                  const sales = quarter ? revenue(quarter) : null;
+                  const ebitda = quarter?.adjusted_ebitda_mbrl ?? null;
+                  const marginPct = quarter ? margin(quarter) : null;
+                  return (
+                    <tr key={period}>
+                      <td data-label="Kvartal"><strong className="numeric">{period}</strong>{quarter?.source_url && <> · <a href={quarter.source_url} target="_blank" rel="noreferrer">Kilde</a></>}</td>
+                      <td className="numeric" data-label="Omsetning">{metricLabel(sales, "m")}</td>
+                      <td className="numeric" data-label="Justert EBITDA">{metricLabel(ebitda, "m")}</td>
+                      <td className="numeric" data-label="Margin">{metricLabel(marginPct, " %")}</td>
+                      <td className="numeric" data-label="Justert resultat">{metricLabel(quarter?.adjusted_net_income_mbrl, "m")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          </details>
+          <div className="bemobiCleanFooterMeta">
+            <span className="numeric">Siste rapport: {result?.period ?? "–"} · publisert {dateLabel(result?.published_date)}</span>
+            {result?.source_url && (
+              <a href={result.source_url} target="_blank" rel="noreferrer">Åpne resultatkilden →</a>
+            )}
+            {nextReport?.source_url && (
+              <a href={nextReport.source_url} target="_blank" rel="noreferrer">Bemobi-kalender →</a>
+            )}
+          </div>
+        </section>
+      </MobileDetails>
     </div>
   );
 }

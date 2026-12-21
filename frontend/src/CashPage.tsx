@@ -1,3 +1,4 @@
+import MobileDetails from "./MobileDetails";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
@@ -689,124 +690,126 @@ export default function CashPage() {
         </article>
       </section>
 
-      <section className="cashMainGrid">
-        <article className="card cardStandard cashDistributionCard">
-          <div className="cardHeader">
-            <div>
-              <span className="label">KVARTALSVISE RENTER PÅ EGENKAPITAL</span>
-              <h2 className="numeric">Annonsert 1H26 · {jcp3QGrossMbrl == null ? "Q3 avventer" : "annonsert Q3"} · {q4Action ? "annonsert Q4" : "estimert Q4"}</h2>
+      <MobileDetails title="Utdelinger og renteinntekter fra Bemobi">
+        <section className="cashMainGrid">
+          <article className="card cardStandard cashDistributionCard">
+            <div className="cardHeader">
+              <div>
+                <span className="label">KVARTALSVISE RENTER PÅ EGENKAPITAL</span>
+                <h2 className="numeric">Annonsert 1H26 · {jcp3QGrossMbrl == null ? "Q3 avventer" : "annonsert Q3"} · {q4Action ? "annonsert Q4" : "estimert Q4"}</h2>
+              </div>
+              <span className="pill numeric">15 % KILDESKATT</span>
             </div>
-            <span className="pill numeric">15 % KILDESKATT</span>
-          </div>
 
-          <div className="cashMetricGrid">
-            <div>
-              <span className="numeric">1Q26</span>
-              <strong className="numeric">R$ {formatNumber(JCP_1Q26_ACTUAL_MBRL, 1)}m</strong>
-              <small>annonsert</small>
+            <div className="cashMetricGrid">
+              <div>
+                <span className="numeric">1Q26</span>
+                <strong className="numeric">R$ {formatNumber(JCP_1Q26_ACTUAL_MBRL, 1)}m</strong>
+                <small>annonsert</small>
+              </div>
+              <div>
+                <span className="numeric">2Q26</span>
+                <strong className="numeric">R$ {formatNumber(JCP_2Q26_ACTUAL_MBRL, 1)}m</strong>
+                <small>annonsert</small>
+              </div>
+              <div>
+                <span className="numeric">3Q26{jcp3QGrossMbrl == null ? " – datakontroll" : ""}</span>
+                <strong className="numeric">R$ {formatNumber(jcp3QGrossMbrl, 1)}m</strong>
+                <small>{jcp3QGrossMbrl == null
+                  ? "avventer registrert selskapsmelding"
+                  : "annonsert · offisiell melding"}
+                  {q3Action?.source_url && (
+                    <> · <a href={q3Action.source_url} target="_blank" rel="noreferrer">kilde</a></>
+                  )}
+                </small>
+              </div>
+              <div>
+                <span className="numeric">{q4Action ? "4Q26" : "4Q26E"}</span>
+                <strong className="numeric">R$ {formatNumber(jcp4QGrossMbrl, 1)}m</strong>
+                <small>{q4Action ? <>vedtatt {formatDate(q4Action.announcement_date)} · <a href={q4Action.source_url ?? undefined} target="_blank" rel="noreferrer">kilde</a></> : "tracker-estimat · lavere sikkerhet"}</small>
+              </div>
             </div>
-            <div>
-              <span className="numeric">2Q26</span>
-              <strong className="numeric">R$ {formatNumber(JCP_2Q26_ACTUAL_MBRL, 1)}m</strong>
-              <small>annonsert</small>
-            </div>
-            <div>
-              <span className="numeric">3Q26{jcp3QGrossMbrl == null ? " – datakontroll" : ""}</span>
-              <strong className="numeric">R$ {formatNumber(jcp3QGrossMbrl, 1)}m</strong>
-              <small>{jcp3QGrossMbrl == null
-                ? "avventer registrert selskapsmelding"
-                : "annonsert · offisiell melding"}
-                {q3Action?.source_url && (
-                  <> · <a href={q3Action.source_url} target="_blank" rel="noreferrer">kilde</a></>
-                )}
-              </small>
-            </div>
-            <div>
-              <span className="numeric">{q4Action ? "4Q26" : "4Q26E"}</span>
-              <strong className="numeric">R$ {formatNumber(jcp4QGrossMbrl, 1)}m</strong>
-              <small>{q4Action ? <>vedtatt {formatDate(q4Action.announcement_date)} · <a href={q4Action.source_url ?? undefined} target="_blank" rel="noreferrer">kilde</a></> : "tracker-estimat · lavere sikkerhet"}</small>
-            </div>
-          </div>
 
-          {q4Action && <p className="cashNote">
-            Ex-dato {formatDate(q4Action.ex_date)} · Betalingsdato {formatDate(q4Action.payment_date)}
-            {q4Action.withholding_rate_pct != null && ` · Publisert standardskatt ${formatNumber(q4Action.withholding_rate_pct, 1)} %`}
-          </p>}
-          <div className="cashInterestStrip">
-            <div>
-              <span className="numeric">Renter på egenkapital · 3Q + 4Q {q4Action ? "annonsert" : "estimert"}</span>
-              <strong className="numeric">R$ {formatNumber(jcp2H26GrossMbrl, 1)}m</strong>
-              <small>Bemobi brutto</small>
+            {q4Action && <p className="cashNote">
+              Ex-dato {formatDate(q4Action.ex_date)} · Betalingsdato {formatDate(q4Action.payment_date)}
+              {q4Action.withholding_rate_pct != null && ` · Publisert standardskatt ${formatNumber(q4Action.withholding_rate_pct, 1)} %`}
+            </p>}
+            <div className="cashInterestStrip">
+              <div>
+                <span className="numeric">Renter på egenkapital · 3Q + 4Q {q4Action ? "annonsert" : "estimert"}</span>
+                <strong className="numeric">R$ {formatNumber(jcp2H26GrossMbrl, 1)}m</strong>
+                <small>Bemobi brutto</small>
+              </div>
+              <div>
+                <span className="numeric">Beregnet netto til Otello 3Q + 4Q</span>
+                <strong className="numeric">{moneyM(jcp2H26NetOtecMnok)}</strong>
+                <small className="numeric">etter 15 % kildeskatt · dagens BRL/NOK</small>
+              </div>
             </div>
-            <div>
-              <span className="numeric">Beregnet netto til Otello 3Q + 4Q</span>
-              <strong className="numeric">{moneyM(jcp2H26NetOtecMnok)}</strong>
-              <small className="numeric">etter 15 % kildeskatt · dagens BRL/NOK</small>
-            </div>
-          </div>
 
-          <div className="placeholderRows">
-            <div>
-              <span className="numeric">3Q26 annonsert · netto til Otello</span>
-              <strong className="numeric">{moneyM(jcp3Q.netOtecMnok)}</strong>
+            <div className="placeholderRows">
+              <div>
+                <span className="numeric">3Q26 annonsert · netto til Otello</span>
+                <strong className="numeric">{moneyM(jcp3Q.netOtecMnok)}</strong>
+              </div>
+              <div>
+                <span className="numeric">{q4Action ? "4Q26" : "4Q26E"} netto til Otello</span>
+                <strong className="numeric">{moneyM(jcp4Q.netOtecMnok)}</strong>
+              </div>
+              <div>
+                <span className="numeric">Renter på egenkapital 2026 · {q4Action ? "annonsert" : "annonsert + 4Q-estimat"}</span>
+                <strong className="numeric">R$ {formatNumber(jcpFullYearGrossMbrl, 1)}m</strong>
+              </div>
+              <div>
+                <span>Otellos distribusjonsandel brukt i modellen</span>
+                <strong className="numeric">{pct(distributionSharePct, 2)}</strong>
+              </div>
             </div>
-            <div>
-              <span className="numeric">{q4Action ? "4Q26" : "4Q26E"} netto til Otello</span>
-              <strong className="numeric">{moneyM(jcp4Q.netOtecMnok)}</strong>
-            </div>
-            <div>
-              <span className="numeric">Renter på egenkapital 2026 · {q4Action ? "annonsert" : "annonsert + 4Q-estimat"}</span>
-              <strong className="numeric">R$ {formatNumber(jcpFullYearGrossMbrl, 1)}m</strong>
-            </div>
-            <div>
-              <span>Otellos distribusjonsandel brukt i modellen</span>
-              <strong className="numeric">{pct(distributionSharePct, 2)}</strong>
-            </div>
-          </div>
 
-          <p className="cashNote">
-            1Q26 og 2Q26 er annonserte renter på egenkapital. {jcp3QGrossMbrl == null
-              ? "Q3 er offentliggjort, men ikke verifisert i trackerens selskapsmeldingsdata. Verdien utelates fra summer til innhentingen er bekreftet."
-              : "Q3 er hentet fra verifisert selskapsmelding; beløpet inngår som annonsert, ikke som TJLP-estimat."}
-            {" "}{q4Action ? "Q4 erstatter prognosen. Netto til Otello er et anslag etter skatteavtalen. Faktisk skatt og bankoppgjør er ikke bekreftet." : "Q4 er fortsatt et usikkert scenario, ikke en kildeverifisert annonsert utdeling."} Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
-          </p>
-        </article>
+            <p className="cashNote">
+              1Q26 og 2Q26 er annonserte renter på egenkapital. {jcp3QGrossMbrl == null
+                ? "Q3 er offentliggjort, men ikke verifisert i trackerens selskapsmeldingsdata. Verdien utelates fra summer til innhentingen er bekreftet."
+                : "Q3 er hentet fra verifisert selskapsmelding; beløpet inngår som annonsert, ikke som TJLP-estimat."}
+              {" "}{q4Action ? "Q4 erstatter prognosen. Netto til Otello er et anslag etter skatteavtalen. Faktisk skatt og bankoppgjør er ikke bekreftet." : "Q4 er fortsatt et usikkert scenario, ikke en kildeverifisert annonsert utdeling."} Renter på egenkapital er en mulig utbetalingsform for samme samlede payout og skal ikke legges til utbyttemodellen en gang til.
+            </p>
+          </article>
 
-        <article className="card cardStandard cashEngineCard">
-          <div className="cardHeader">
-            <div>
-              <span className="label">RENTEINNTEKTER</span>
-              <h2>Hva kan Bemobis cash tjene i renter?</h2>
+          <article className="card cardStandard cashEngineCard">
+            <div className="cardHeader">
+              <div>
+                <span className="label">RENTEINNTEKTER</span>
+                <h2>Hva kan Bemobis cash tjene i renter?</h2>
+              </div>
+              <span className="pill">SENSITIVITET</span>
             </div>
-            <span className="pill">SENSITIVITET</span>
-          </div>
-          <div className="cashMetricGrid">
-            <div>
-              <span>Siste rapporterte cash</span>
-              <strong className="numeric">R$ {formatNumber(metrics.bemobiCashMbrl, 1)}m</strong>
-              <small className="numeric">{formatDate(bemobi.latest_result?.period_end)}</small>
+            <div className="cashMetricGrid">
+              <div>
+                <span>Siste rapporterte cash</span>
+                <strong className="numeric">R$ {formatNumber(metrics.bemobiCashMbrl, 1)}m</strong>
+                <small className="numeric">{formatDate(bemobi.latest_result?.period_end)}</small>
+              </div>
+              <div>
+                <span>Modellrente</span>
+                <strong className="numeric">{formatNumber(INTEREST_SENSITIVITY_RATE_PCT, 2)} %</strong>
+                <small>sensitivitetsforutsetning</small>
+              </div>
+              <div>
+                <span>Illustrativ årlig renteinntekt</span>
+                <strong className="numeric">R$ {formatNumber(interestProxyMbrl, 1)}m</strong>
+                <small>cash × modellrente</small>
+              </div>
+              <div>
+                <span>Otellos økonomiske look-through-andel</span>
+                <strong className="numeric">{moneyM(interestProxyOtecMnok)}</strong>
+                <small>basert på eierandel, ikke utdelingsandel</small>
+              </div>
             </div>
-            <div>
-              <span>Modellrente</span>
-              <strong className="numeric">{formatNumber(INTEREST_SENSITIVITY_RATE_PCT, 2)} %</strong>
-              <small>sensitivitetsforutsetning</small>
-            </div>
-            <div>
-              <span>Illustrativ årlig renteinntekt</span>
-              <strong className="numeric">R$ {formatNumber(interestProxyMbrl, 1)}m</strong>
-              <small>cash × modellrente</small>
-            </div>
-            <div>
-              <span>Otellos økonomiske look-through-andel</span>
-              <strong className="numeric">{moneyM(interestProxyOtecMnok)}</strong>
-              <small>basert på eierandel, ikke utdelingsandel</small>
-            </div>
-          </div>
-          <p className="cashNote">
-            Renteinntekten er kun en sensitivitet på siste rapporterte cashbalanse. Faktisk renteinntekt avhenger av gjennomsnittlig cash gjennom perioden, CDI/Selic og plasseringstype.
-          </p>
-        </article>
-      </section>
+            <p className="cashNote">
+              Renteinntekten er kun en sensitivitet på siste rapporterte cashbalanse. Faktisk renteinntekt avhenger av gjennomsnittlig cash gjennom perioden, CDI/Selic og plasseringstype.
+            </p>
+          </article>
+        </section>
+      </MobileDetails>
 
       {completedBuyback ? <section className="card cardStandard cashBuybackCard">
         <div className="cardHeader"><div><span className="label">TILBAKEKJØP</span><h2>Tilbakekjøpsprogrammet er fullført</h2></div><span className="pill">FULLFØRT</span></div>
@@ -945,17 +948,19 @@ export default function CashPage() {
         </p>
       </section>}
 
-      <section className="card cardStandard cashMethodCard">
-        <div className="cardHeader">
-          <div><span className="label">METODE</span><h2>Hva tallene betyr</h2></div>
-        </div>
-        <div className="cashMethodGrid">
-          <div><strong>Direkte cash</strong><span>Samme estimerte kontantbeholdning og cash per aksje som på Oversikt, hentet fra den økonomiske cash-bridgen.</span></div>
-          <div><strong>Look-through cash</strong><span>Otellos eierandel av Bemobis siste rapporterte cash, omregnet med siste BRL/NOK i tracker.</span></div>
-          <div><strong>Utbyttemodell</strong><span>TTM-resultat × gjeldende payout-policy × Otellos distribusjonsandel, der hovedscenarioet antar ordinært utbytte og 10 % brasiliansk kildeskatt.</span></div>
-          <div><strong>Estimat for renter på egenkapital</strong><span>Renter på egenkapital vises separat med 15 % kildeskatt som timing/form på deler av samme payout, og skal ikke dobbelttelles mot utbyttemodellen.</span></div>
-        </div>
-      </section>
+      <MobileDetails title="Beregninger og forutsetninger">
+        <section className="card cardStandard cashMethodCard">
+          <div className="cardHeader">
+            <div><span className="label">METODE</span><h2>Hva tallene betyr</h2></div>
+          </div>
+          <div className="cashMethodGrid">
+            <div><strong>Direkte cash</strong><span>Samme estimerte kontantbeholdning og cash per aksje som på Oversikt, hentet fra den økonomiske cash-bridgen.</span></div>
+            <div><strong>Look-through cash</strong><span>Otellos eierandel av Bemobis siste rapporterte cash, omregnet med siste BRL/NOK i tracker.</span></div>
+            <div><strong>Utbyttemodell</strong><span>TTM-resultat × gjeldende payout-policy × Otellos distribusjonsandel, der hovedscenarioet antar ordinært utbytte og 10 % brasiliansk kildeskatt.</span></div>
+            <div><strong>Estimat for renter på egenkapital</strong><span>Renter på egenkapital vises separat med 15 % kildeskatt som timing/form på deler av samme payout, og skal ikke dobbelttelles mot utbyttemodellen.</span></div>
+          </div>
+        </section>
+      </MobileDetails>
     </div>
   );
 }

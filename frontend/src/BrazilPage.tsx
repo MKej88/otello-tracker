@@ -463,7 +463,10 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   const [range, setRange] = useState<number>(90);
   const year = selectedYear === currentYear || selectedYear === nextYear ? selectedYear : nextYear;
   const selected = FOCUS_INDICATORS.find(item => item.key === indicator) ?? FOCUS_INDICATORS[0];
-  const all = focusSeries(data, year, selected.key);
+  const histories = useMemo(() => new Map(
+    FOCUS_INDICATORS.map(item => [item.key, focusSeries(data,year,item.key)] as const),
+  ), [data, year]);
+  const all = histories.get(selected.key) ?? [];
   const end = all[all.length - 1]?.date;
   const start = end ? focusCutoff(end, range) : "";
   const points = all.filter(point => point.date >= start);
@@ -505,7 +508,7 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
         <p className="brazilDataDate">Focus · Referansedato {dateLabel(data.focus?.focus_meta?.ref_date ?? data.focus_trend?.current_ref_date)}</p>
         <div className="brazilTableWrap" role="region" tabIndex={0} aria-label="Prognoserevisjoner – rullbar tabell"><table className="brazilTable brazilRevisionTable"><thead><tr><th>Indikator</th><th>Nå</th><th>7d</th><th>30d</th><th>90d</th></tr></thead><tbody>
           {FOCUS_INDICATORS.map(item => {
-            const series = focusSeries(data,year,item.key);
+            const series = histories.get(item.key) ?? [];
             const latestPoint = series.at(-1);
             return <tr key={item.key}><td>{item.label}</td><td className="numeric"><strong>{latestPoint ? number(latestPoint.value)+" "+item.unit : "–"}</strong><small className="brazilRevisionPrevious">{latestPoint ? dateLabel(latestPoint.date) : ""}</small></td>{[7,30,90].map(days => {
               const revision = focusComparison(series,days);
@@ -674,6 +677,7 @@ function BrazilTreasuryYieldCard() {
 }
 
 export default function BrazilPage() {
+  const [showMetrics, setShowMetrics] = useState(false);
   const { data, refreshFailed, lastUpdatedAt } = usePollingResource<BrazilPayload>(
     "/api/brazil/dashboard",
     REFRESH_MS,
@@ -848,15 +852,15 @@ export default function BrazilPage() {
           </div>
         </details>
 
-        <details className="card brazilDetailBlock">
+        <details className="card brazilDetailBlock" onToggle={event => { if (event.currentTarget.open) setShowMetrics(true); }}>
           <summary><span><span className="label">ALLE INDIKATORER</span><h2>Makrodetaljer og historikk</h2></span><span>Vis detaljer</span></summary>
-          <div className="brazilDetailMetricGrid">
+          {showMetrics && <div className="brazilDetailMetricGrid">
             <MetricCard metric={metrics.brl_nok} />
             <MetricCard metric={metrics.selic} />
             <MetricCard metric={metrics.ipca_12m} />
             <MetricCard metric={metrics.ibc_br} />
             <MetricCard metric={metrics.ibc_services} />
-          </div>
+          </div>}
         </details>
 
         <details className="card brazilDetailBlock">
