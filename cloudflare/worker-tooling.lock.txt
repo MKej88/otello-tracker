@@ -235,9 +235,9 @@ uv==0.13.13 \
     --hash=sha256:ee224b944845c4ce7cb87e89e46fd6df93f18535809166150ebf605a03ed1a1c \
     --hash=sha256:f277dce8e056d98dc9733acac201456456aaf048b439489ecaeb3d5d995adb36
     # via -r cloudflare/worker-tooling.in
-workers-py==1.17.9 \
-    --hash=sha256:546596d5573978f46b074aef9ee750baed7bf59b5a0dceb78ebb5fc62a8e4f34 \
-    --hash=sha256:7a28bfd12d28c1ceabc148aeccafe9a54f9be95ef13ebeb46de842f528167d40
+workers-py==1.17.10 \
+    --hash=sha256:6fde373f12bcdce89c5b9a5a0447ae9b8fb2e44bf137962bf6eacf7a535370a9 \
+    --hash=sha256:e198e4b4041b46099134f469f599f5327751edc7c02810b97137cb484c48afd1
     # via -r cloudflare/worker-tooling.in
 workers-runtime-sdk==1.9.7 \
     --hash=sha256:2bda7f2d640aef09cb7c3d2f3c07ad87e649340b313b80b08a06a85b2202bd1e \
