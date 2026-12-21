@@ -7,10 +7,10 @@
   .investorMainV2 .mobileDetails > summary {
     cursor: pointer;
     padding: 14px 16px;
-    background: #171d24;
-    border: 1px solid #354152;
+    background: var(--ot-surface-raised);
+    border: 1px solid var(--ot-border-strong);
     border-radius: 14px;
-    color: #f2f6fa;
+    color: var(--ot-text);
     font-size: 15px;
     font-weight: 600;
     line-height: 1.4;
@@ -19,8 +19,8 @@
 
   .mobileDetails[open] > summary { margin-bottom: 12px; }
   .mobileDetails > :not(summary) + * { margin-top: 12px; }
-  .mobileDetails > summary::marker { color: #70c8bd; }
-  .mobileDetails > summary:focus-visible { outline: 2px solid #70c8bd; }
+  .mobileDetails > summary::marker { color: var(--ot-accent); }
+  .mobileDetails > summary:focus-visible { outline: 2px solid var(--ot-accent); }
 
   .investorMainV2 :is(.periodButtons, .sensitivityModeButtons, .sensitivityRangeActions,
     .rangeEditorButtons, .exactScenarioFields, .selectedHeader, .bemobiHistoryControls,

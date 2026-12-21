@@ -464,7 +464,7 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   const year = selectedYear === currentYear || selectedYear === nextYear ? selectedYear : nextYear;
   const selected = FOCUS_INDICATORS.find(item => item.key === indicator) ?? FOCUS_INDICATORS[0];
   const histories = useMemo(() => new Map(
-    FOCUS_INDICATORS.map(item => [item.key, focusSeries(data, year, item.key)] as const),
+    FOCUS_INDICATORS.map(item => [item.key, focusSeries(data,year,item.key)] as const),
   ), [data, year]);
   const all = histories.get(selected.key) ?? [];
   const end = all[all.length - 1]?.date;
