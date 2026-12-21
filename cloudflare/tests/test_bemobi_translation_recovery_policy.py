@@ -1088,3 +1088,20 @@ def test_extra_tick_only_claims_pending_verified_fragment_work():
             assert repo.db.execute("SELECT id FROM source_documents WHERE translation_status='PROCESSING'").fetchone()[0] == 253
 
     asyncio.run(run())
+
+
+def test_only_exact_253_rejection_may_spend_remaining_attempt_early():
+    from bemobi_document_translation import _FRAGMENT_PENDING
+
+    repo = Repository()
+    stamp = "2026-12-21T17:53:33.873Z"
+    for doc in (252, 253, 296):
+        repo.add(doc, processed=stamp, attempts=2, error="value_validation:NumericOccurrenceError: test")
+    repo.db.execute("UPDATE source_documents SET metadata_json=json_set(metadata_json,"
+                    "'$.translation_fragment_resume_983',json('{}'))")
+    query = "SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="")
+    assert [row[0] for row in repo.db.execute(query)] == [253]
+    repo.db.execute("UPDATE source_documents SET translation_processed_at='newer'")
+    assert not list(repo.db.execute(query))
+    repo.db.execute("UPDATE source_documents SET translation_processed_at=?,translation_attempts=3", (stamp,))
+    assert not list(repo.db.execute(query))

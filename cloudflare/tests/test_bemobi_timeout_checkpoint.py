@@ -368,3 +368,17 @@ def test_fragment_time_budget_yields_only_with_readable_progress(monkeypatch):
         assert all(set(first.calls[0]).isdisjoint(batch) for batch in second.calls)
 
     asyncio.run(run())
+
+
+def test_fragment_batch_restores_only_source_wrappers():
+    class Wrapper(Model):
+        async def complete(self, instruction, payload):
+            result = json.loads(await super().complete(instruction, payload))
+            return json.dumps({key: "«" + text + "»." for key, text in result.items()})
+
+    trace = {"document_id": 253, "recovery_source_marker": "translation_fragment_resume_983"}
+    identity = _checkpoint_identity("a"*64, SOURCE, "fake-model")
+    model = Wrapper()
+    result = asyncio.run(_translate_document_parts(Bucket(), identity, [("chunk-0019", SOURCE)], model, trace))
+    assert len(model.calls[0]) == 8
+    assert result == SOURCE.replace("Receita", "Inntekt")

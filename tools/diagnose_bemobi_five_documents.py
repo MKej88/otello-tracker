@@ -1511,6 +1511,14 @@ def collect(folder):
     except Exception:
         progress = {"status": "unavailable"}
     print(json.dumps({"document_id": 253, "numeric_progress_probe": progress}, sort_keys=True))
+    for doc in (253, 296):
+        try:
+            records = query("SELECT value AS trace,updated_at AS started_at FROM runtime_state WHERE key=?",
+                            (f"bemobi_fragment_failure_{doc}",))["results"]
+            if len(records) == 1 and (safe := safe_failure_trace(records[0], doc)):
+                print(json.dumps({"fragment_failure": safe}, sort_keys=True))
+        except Exception:
+            print(json.dumps({"fragment_failure": "unavailable", "document_id": doc}))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
