@@ -57,3 +57,22 @@ test("håndterer feil i bakgrunnen og sender fortsatt feil til aktive NAV-visnin
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.ok(requests.includes(urls["3m"]));
 });
+
+test("Brasil kan vises ved montering uten å forlenge levetiden til forhåndslastede data", async () => {
+  const preload = await import("../src/navigationDataPreload.ts?initial-render");
+  const url = "/api/brazil/dashboard";
+  const originalNow = Date.now;
+  try {
+    let now = 1000;
+    Date.now = () => now;
+    assert.equal(preload.readPreloadedJson(url), null);
+    const payload = { ready: true };
+    preload.cachePreloadedJson(url, payload);
+    now += 29_999;
+    assert.equal(preload.readPreloadedJson(url), payload);
+    now++;
+    assert.equal(preload.readPreloadedJson(url), null);
+  } finally {
+    Date.now = originalNow;
+  }
+});

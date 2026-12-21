@@ -14,4 +14,4 @@ def test_case_calendar_is_independent_of_live_nav_rendering() -> None:
     assert 'import LoadingPlaceholder from "./LoadingPlaceholder";' in page
     assert "nav?.ready ? `${formatNumber(nav.nav_per_share, 2)} kr`" in page
     assert 'label="Laster estimert NAV"' in page
-    assert 'const events = upcomingEvents(overviewEvents);' in page
+    assert 'const events = useMemo(() => upcomingEvents(overviewEvents, today), [overviewEvents, today]);' in page

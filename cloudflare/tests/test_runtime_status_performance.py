@@ -16,15 +16,15 @@ def test_independent_runtime_status_reads_run_concurrently(monkeypatch) -> None:
 
     async def read(name: str, result):
         started.append(name)
-        if len(started) == 8:
+        if len(started) == 7:
             all_started.set()
         await asyncio.wait_for(all_started.wait(), timeout=0.5)
         return result
 
     monkeypatch.setattr(
         runtime_status,
-        "_latest_job",
-        lambda _repository, job: read(f"job:{job}", None),
+        "_latest_jobs",
+        lambda _repository: read("jobs", (None, None)),
     )
     monkeypatch.setattr(
         runtime_status,
@@ -63,7 +63,7 @@ def test_independent_runtime_status_reads_run_concurrently(monkeypatch) -> None:
         )
     )
 
-    assert len(started) == 8
+    assert len(started) == 7
     assert result["status"] == "DOWN"
 
 
@@ -71,7 +71,7 @@ def test_runtime_status_still_propagates_read_errors(monkeypatch) -> None:
     async def fail(*_args, **_kwargs):
         raise RuntimeError("simulert databasefeil")
 
-    monkeypatch.setattr(runtime_status, "_latest_job", fail)
+    monkeypatch.setattr(runtime_status, "_latest_jobs", fail)
 
     repository = SimpleNamespace(first=AsyncMock(return_value=None), all=AsyncMock(return_value=[]))
     with pytest.raises(RuntimeError, match="simulert databasefeil"):

@@ -133,6 +133,11 @@ function ActiveView({ view }: { view: View }) {
 }
 
 const initialView = viewFromHash(window.location.hash);
+// These direct routes need both summary and economic from the same snapshot.
+// Install before preloadJson so both share the HTML bootstrap request.
+if (initialView === "NAV-sensitivitet" || initialView === "Cash") {
+  installDashboardBootstrapFetch(false);
+}
 preload(initialView);
 
 export default function InvestorApp() {

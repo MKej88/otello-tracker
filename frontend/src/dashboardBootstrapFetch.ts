@@ -276,16 +276,16 @@ async function fetchComponentWithBootstrapFallback(
  * A bounded last-good browser copy makes repeat first paint independent of Worker cold start;
  * the network bootstrap is still started immediately and later polling uses dedicated endpoints.
  */
-export function installDashboardBootstrapFetch(): void {
+export function installDashboardBootstrapFetch(allowStoredResponse = true): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
 
   const originalFetch = window.fetch.bind(window);
-  const cached = loadStoredBootstrap();
   const startedAt = Date.now();
 
   // Start revalidation before React effects issue their first API request.
   bootstrapPromise = fetchBootstrap(originalFetch);
+  const cached = allowStoredResponse ? loadStoredBootstrap() : null;
   void bootstrapPromise.then(publishRevalidatedBootstrap);
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
