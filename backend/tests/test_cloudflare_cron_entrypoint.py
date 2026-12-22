@@ -85,8 +85,6 @@ def _run_handler(cron: str, *, fallback_env: bool = False, watchdog_due: bool = 
     controller = types.SimpleNamespace(cron=cron, scheduledTime=1790654400000)
     modules = {
         "after_oslo_fx": types.SimpleNamespace(run_fx_close_capture=AsyncMock()),
-        "performance_repository": types.SimpleNamespace(PerformanceD1WriteRepository=Mock()),
-        "bemobi_document_translation": types.SimpleNamespace(resume_fragment_tick=AsyncMock(return_value="fragment")),
 
         "nightly_diagnostic_watchdog": types.SimpleNamespace(
             watchdog_due=Mock(return_value=watchdog_due),
@@ -176,7 +174,7 @@ def test_cloudflare_close_schedules_use_named_weekdays_and_match_dispatch() -> N
         "37-43 14,15 * * mon-fri", "17-23 11,12 * * mon-fri",
         "47,55 14,15 * * mon-fri", "27,35 11,12 * * mon-fri",
     }
-    assert set(config["triggers"]["crons"]) == expected | {"*/30 * * * *", "35 3 * * *", "4-28/3,34-58/3 * 21-23 12 *"}
+    assert set(config["triggers"]["crons"]) == expected | {"*/30 * * * *", "35 3 * * *"}
     actual = set()
     for file, name in (("bemobi_after_oslo.py", "REFERENCE_CRONS"),
                        ("scheduled.py", "AFTER_OSLO_CLOSE_CRONS")):
@@ -186,10 +184,3 @@ def test_cloudflare_close_schedules_use_named_weekdays_and_match_dispatch() -> N
                                   for target in node.targets))
         actual.update(ast.literal_eval(assignment.value))
     assert actual == expected
-
-
-def test_fragment_cron_never_starts_regular_refresh():
-    result, events, nightly, _ = _run_handler("4-28/3,34-58/3 * 21-23 12 *")
-    assert result == "fragment"
-    assert events == []
-    nightly.assert_not_awaited()

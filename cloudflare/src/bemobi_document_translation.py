@@ -1283,78 +1283,20 @@ def recovery_source_digest(metadata: dict[str, Any]) -> tuple[str | None, str | 
     return key, digest
 
 
-# Only the observed 253 rejection and 296 interrupted scheduled invocation
-# can spend their last attempt early. Leave all newer timestamps untouched.
-_FRAGMENT_PENDING = """
-{prefix}id IN (252,253,296)
-AND source_id IN (SELECT id FROM sources WHERE code='CVM')
-AND ((translation_status='PENDING' AND translation_attempts BETWEEN 1 AND 2
-      AND translation_processed_at IS NULL AND translation_error IS NULL)
- OR ({prefix}id=253 AND translation_status='FAILED' AND translation_attempts=2
-     AND translation_processed_at='2026-12-21T17:53:33.873Z'
-     AND instr(translation_error,'value_validation:NumericOccurrenceError:')=1)
- OR ({prefix}id=296 AND translation_status='PROCESSING' AND translation_attempts=2
-     AND translation_processed_at='2026-12-21T18:46:47.334Z'
-     AND translation_processed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 minutes')
-     AND translation_error IS NULL AND substr(published_at,1,10)='2026-03-19'))
-
-AND CASE WHEN json_valid(metadata_json) THEN
- json_extract(metadata_json,'$.is_latest_version')=1
- AND json_type(metadata_json,'$.translation_fragment_resume_983')='object'
- ELSE 0 END
-"""
-
-
-async def resume_fragment_tick(repository, bindings):
-    ai = getattr(bindings, "AI", None)
-    bucket = getattr(bindings, "SOURCE_ARCHIVE", None)
-    model = str(getattr(bindings, "BEMOBI_TRANSLATION_MODEL", None) or DEFAULT_WORKERS_AI_MODEL)
-    if ai is None or bucket is None or model != DEFAULT_WORKERS_AI_MODEL:
-        return
-    provider = WorkersAIProvider(ai, model)
-    if not await repository.first("SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="") + " LIMIT 1", ()):
-        from bemobi_296_parts import finish_report, resume_private_parts
-        await finish_report(repository, bucket, provider)
-        return await resume_private_parts(repository, bucket, provider)
-    if (await probe_workers_ai(provider))["status"] == "ok":
-        diagnostics = []
-        result = await process_pending_translations(
-            repository, bucket, provider, limit=1, fragments_only=True, diagnostics=diagnostics)
-        for trace in diagnostics:
-            if trace.get("outcome") != "error":
-                continue
-            safe = {key: trace[key] for key in (
-                "document_id", "outcome", "stage", "numeric_recovery_rejection",
-                "numeric_recovery_batch_detail", "numeric_recovery_batch_phase",
-                "numeric_recovery_failed_chunk", "numeric_edge_first_class", "numeric_edge_last_class",
-                "ai_provider_calls", "ai_responses", "numeric_recovery_calls",
-            ) if key in trace}
-            await repository.run(
-                """INSERT INTO runtime_state(key,value,updated_at)
-                   VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at""",
-                ("bemobi_fragment_failure_" + str(trace["document_id"]), json.dumps(safe)))
-        return result
-
-
 async def process_pending_translations(
     repository: Any,
     bucket: Any,
     provider: TranslationProvider,
     *,
     limit: int = 3,
-    fragments_only: bool = False,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    predicate = _FRAGMENT_PENDING if fragments_only else _ELIGIBLE
-    selection = predicate.format(prefix="sd.")
-    claim = predicate.format(prefix="")
     rows = await repository.all(
         f"""SELECT sd.id, sd.url, sd.title, sd.published_at, sd.content_sha256,
                   sd.translation_attempts, sd.metadata_json, s.code AS source_code
            FROM source_documents sd JOIN sources s ON s.id=sd.source_id
-           WHERE s.code IN ('CVM','BEMOBI_IR') AND {selection}
+           WHERE s.code IN ('CVM','BEMOBI_IR') AND {_ELIGIBLE}
            ORDER BY CASE WHEN sd.translation_status IN ('FAILED','PROCESSING')
                              OR COALESCE(sd.translation_attempts,0)>0 THEN 0 ELSE 1 END,
                     sd.published_at DESC, sd.id DESC LIMIT ?""",
@@ -1373,7 +1315,7 @@ async def process_pending_translations(
                            json_set(metadata_json,'$.translation_attempt_policy','{TRANSLATION_ATTEMPT_POLICY}')
                        ELSE metadata_json END
                        ELSE metadata_json END
-               WHERE id=? AND {claim}""",
+               WHERE id=? AND {_ELIGIBLE}""",
             (document_id,),
         )
         if (

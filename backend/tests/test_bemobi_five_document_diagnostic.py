@@ -1311,3 +1311,11 @@ def test_interrupted_refresh_window_rejects_unexpected_metadata(capsys):
 
     collect_interrupted_refresh_window(lambda *_: {"results": [{"run_id": 6432, "job": "private"}]})
     assert json.loads(capsys.readouterr().out) == {"interrupted_refresh_window_296": "unavailable"}
+
+
+def test_summary_difference_types_do_not_override_numeric_checks():
+    from diagnose_bemobi_five_documents import summary_numeric_evidence
+    result = summary_numeric_evidence("Andel 49 %. Beløp 4,60. Dato 12.03.2025.", "49 4,6 12/03/2025")
+    assert result["summary_difference_kinds"] == ["date_separator", "decimal_padding", "percentage_marker"]
+    assert result["summary_unmatched_magnitudes"] == 3
+    assert not result["summary_values_subset"]

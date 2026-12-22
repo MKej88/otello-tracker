@@ -1303,6 +1303,26 @@ def _summary_magnitudes(values):
     return result
 
 
+def _summary_difference_kind(token, source, source_numbers):
+    """Triage only. Never log the number or treat an alternative match as approval."""
+    if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", token):
+        fields = re.split(r"[./-]", token)
+        return "date_separator" if re.search(r"\b" + r"[./-]".join(fields) + r"\b", source) else "date"
+    if re.fullmatch(r"20\d\d", token) and re.search(r"\b" + token + r"\b", source):
+        return "year_inside_date"
+    if token.rstrip("%") in source_numbers or token + "%" in source_numbers:
+        return "percentage_marker"
+    if re.fullmatch(r"\d+(,\d+)?%?", token):
+        def trim(number):
+            return re.sub(r",0+$", "", re.sub(r"(,\d*?[1-9])0+$", r"\1", number.rstrip("%"))) + (
+                "%" if number.endswith("%") else "")
+        if any(trim(other) == trim(token) for other in source_numbers):
+            return "decimal_padding"
+    if re.search(r"(?<!\w)" + re.escape(token) + r"(?!\w)", source):
+        return "literal_in_source"
+    return "percentage" if token.endswith("%") else "decimal" if "," in token else "integer"
+
+
 def summary_numeric_evidence(summary, source):
     """Strict lexical evidence only; no raw values, rounding guesses or semantic approval."""
     if not summary.strip():
@@ -1315,9 +1335,13 @@ def summary_numeric_evidence(summary, source):
     grouped = re.sub(r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\w)",
                      lambda m: re.sub(r"\s", "", m[0]), summary)
     numbers = _summary_magnitudes(_ordered_normalized_values(grouped))
+    source_numbers = _summary_magnitudes(_ordered_normalized_values(source))
+    unmatched = numbers - source_numbers
     return {"summary_values_subset": not missing,
+            "summary_difference_kinds": sorted({_summary_difference_kind(n, source, source_numbers)
+                                                 for n in sorted(unmatched)[:8]}),
             "summary_distinct_magnitudes": len(numbers),
-            "summary_unmatched_magnitudes": len(numbers - _summary_magnitudes(_ordered_normalized_values(source))),
+            "summary_unmatched_magnitudes": len(unmatched),
             "summary_numeric_status": ("no_numeric_values" if not values else
                                        "unmatched_lexical_values" if missing else "lexical_subset"),
             "summary_distinct_values": len(values),
@@ -1511,23 +1535,6 @@ def collect(folder):
     except Exception:
         progress = {"status": "unavailable"}
     print(json.dumps({"document_id": 253, "numeric_progress_probe": progress}, sort_keys=True))
-    for doc in (253, 296):
-        try:
-            records = query("SELECT value AS trace,updated_at AS started_at FROM runtime_state WHERE key=?",
-                            (f"bemobi_fragment_failure_{doc}",))["results"]
-            if len(records) == 1 and (safe := safe_failure_trace(records[0], doc)):
-                print(json.dumps({"fragment_failure": safe}, sort_keys=True))
-        except Exception:
-            print(json.dumps({"fragment_failure": "unavailable", "document_id": doc}))
-    try:
-        records = query("SELECT value FROM runtime_state WHERE key=?", ("bemobi_296_private_parts_v1",))["results"]
-        if len(records) == 1:
-            state = json.loads(records[0]["value"])
-            print(json.dumps({"private_parts_296": {k: int(state[k]) for k in ("parts", "busy", "runs", "stalls")
-                                                     if type(state.get(k)) in (int, float)
-                                                     and 0 <= state[k] <= 87 and int(state[k]) == state[k]}}))
-    except Exception:
-        print(json.dumps({"private_parts_296": "unavailable"}))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
