@@ -1175,3 +1175,48 @@ def test_296_counter_accepts_only_in_range_whole_numbers():
     assert saved_count({"parts": 65.0}) == 65
     for bad in (None, True, 67.5, "70", -5, 88):
         assert saved_count({"parts": bad}) == 44
+
+
+def test_final_296_summary_and_pdf_in_separate_ticks(monkeypatch):
+    import hashlib
+    import bemobi_296_parts as recovery
+    from bemobi_document_translation import _checkpoint_identity, _write_translation_checkpoint
+    from test_bemobi_timeout_checkpoint import Bucket
+
+    for name in ("FINAL_GUARD", "FINAL_CLAIM", "PUBLISH"):
+        monkeypatch.setattr(recovery, name, getattr(recovery, name).replace("'now'", "'2026-12-22T01:00:00Z'"))
+
+    async def run():
+        repo, bucket = Repository(), Bucket()
+        repo.add(296, status="PROCESSING", processed="2026-12-21T23:49:47.847Z", attempts=3, error=None)
+        for column in ("original_language", "norwegian_title", "norwegian_summary", "translator_model",
+                       "translator_version", "translation_character_count"):
+            repo.db.execute("ALTER TABLE source_documents ADD COLUMN " + column)
+        raw = b"verified PDF"
+        digest = hashlib.sha256(raw).hexdigest()
+        marker = json.dumps({"verified_pdf_sha256": digest, "queued_at": "2026-12-21T18:00:00.000Z"})
+        repo.db.execute("UPDATE source_documents SET published_at='2026-03-19',metadata_json=json_set("
+                        "metadata_json,'$.translation_fragment_resume_983',json(?))", (marker,))
+        repo.db.execute("INSERT INTO runtime_state VALUES(?,?,?)",
+                        (recovery.STATE, json.dumps({"busy":0,"parts":87}), "2026-12-21"))
+        source = ("Receita 100. " * 23000)[:290596]
+        provider = WorkersAIProvider(None, DEFAULT_WORKERS_AI_MODEL)
+        identity = _checkpoint_identity(digest, source, provider.model)
+        await _write_translation_checkpoint(bucket, identity, source.replace("Receita", "Inntekt"))
+        model = AsyncMock(return_value=json.dumps({"title":"Rapport","summary":"Kort fortalt: Rapport."}))
+        with patch("bemobi_296_parts.filing_identity", return_value=True), \
+             patch("bemobi_296_parts.read_translation_mirror", new=AsyncMock(return_value=raw)), \
+             patch("bemobi_296_parts.extract_pdf_text", return_value=source), \
+             patch("bemobi_document_translation.archive_verified_translation", new=AsyncMock()) as archive, \
+             patch.object(WorkersAIProvider, "complete", new=model):
+            for _ in range(10):
+                model.reset_mock()
+                await recovery.finish_report(repo, bucket, provider)
+                assert model.await_count <= 2
+                if archive.await_count:
+                    assert model.await_count == 0
+                    break
+            archive.assert_awaited_once()
+            assert repo.db.execute("SELECT translation_status FROM source_documents").fetchone()[0] == "READY"
+
+    asyncio.run(run())

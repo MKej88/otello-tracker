@@ -107,3 +107,103 @@ async def resume_private_parts(repository, bucket, provider):
         """UPDATE runtime_state SET value=json_set(value,'$.busy',0,'$.stalls',0,'$.parts',CAST(? AS INTEGER)),
            updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key=?""",
         (count, STATE))
+
+
+# The full translation was read back successfully, but its subsequent
+# publication invocation did not finish. No document attempts are reset.
+FINAL_GUARD = GUARD.replace("2026-12-21T19:43:47.885Z", "2026-12-21T23:49:47.847Z").replace(
+    "-30 minutes", "-16 minutes") + """
+ AND EXISTS (SELECT 1 FROM runtime_state WHERE key='bemobi_296_private_parts_v1'
+ AND json_extract(value,'$.parts')=87 AND json_extract(value,'$.busy')=0)
+"""
+FINAL_STATE = "bemobi_296_final_v1"
+FINAL_CLAIM = CLAIM.replace(GUARD, FINAL_GUARD).replace("<80", "<12")
+PUBLISH = """
+UPDATE source_documents SET content_sha256=?,original_language='pt',
+ extraction_status='READY',translation_status='READY',summary_status='READY',
+ norwegian_title=?,norwegian_summary=?,translated_pdf_key=?,
+ translation_processed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+ translator_model=?,translator_version=?,translation_character_count=?
+WHERE """ + FINAL_GUARD + """
+ AND url=? AND metadata_json=? AND content_sha256 IS ? AND translated_pdf_key IS ?
+"""
+
+
+class SummaryPause(Exception):
+    pass
+
+
+class SummaryBudget:
+    calls = 0
+
+    def __init__(self, provider):
+        self.provider = provider
+
+    async def complete(self, instruction, text):
+        if self.calls >= 2:
+            raise SummaryPause()
+        self.calls += 1
+        return await self.provider.complete(instruction, text)
+
+
+async def finish_report(repository, bucket, provider):
+    from bemobi_document_translation import (
+        TRANSLATOR_VERSION, _checkpoint_key, _summarize_document,
+        archive_verified_translation, render_norwegian_pdf, translated_object_key,
+    )
+    from bemobi_cvm_mirror import _read
+
+    row = await repository.first(
+        "SELECT url,metadata_json,published_at,content_sha256,translated_pdf_key,'CVM' AS source_code "
+        "FROM source_documents WHERE " + FINAL_GUARD, ())
+    if not row or not filing_identity(row["url"]):
+        return
+    metadata = json.loads(row["metadata_json"])
+    marker, digest = recovery_source_digest(metadata)
+    if marker != "translation_fragment_resume_983":
+        return
+    claim = await repository.run(FINAL_CLAIM, (FINAL_STATE,))
+    if claim.meta.changes != 1:
+        return
+    raw = await read_translation_mirror(bucket, row["url"], delivery="2026-03-19")
+    if hashlib.sha256(raw).hexdigest() != digest or not verified_pdf_hash(row, raw):
+        return
+    record = await repository.first("SELECT value FROM runtime_state WHERE key=?", (FINAL_STATE,))
+    state = json.loads(record["value"])
+    # Avoid parsing the 290k-character source PDF and the output PDF in
+    # the same invocation. Bind the cached extract to the verified original.
+    key = _checkpoint_key({"pdf_sha256": digest, "stage": FINAL_STATE})
+    if not state.get("source"):
+        source = extract_pdf_text(raw)
+        if len(source) != 290596:
+            return
+        identity = _checkpoint_identity(digest, source, provider.model)
+        if not await _read_translation_checkpoint(bucket, identity, source):
+            return
+        await bucket.put(key, source.encode(), http_metadata={"contentType": "text/plain"})
+        state["source"] = identity["source_text_sha256"]
+    else:
+        source = (await _read(bucket, key, 2_000_000)).decode()
+        identity = _checkpoint_identity(digest, source, provider.model)
+        if identity["source_text_sha256"] != state["source"]:
+            return
+        budget = SummaryBudget(provider)
+        try:
+            title, summary = await _summarize_document(budget, source, bucket=bucket, identity=identity)
+        except SummaryPause:
+            pass
+        else:
+            # Reserve an entire invocation for PDF generation and readback.
+            if not budget.calls:
+                body = await _read_translation_checkpoint(bucket, identity, source)
+                if not body or _ordered_normalized_values(source) != _ordered_normalized_values(body):
+                    return
+                pdf_key = translated_object_key(digest)
+                pdf = render_norwegian_pdf(title, row["published_at"], body)
+                await archive_verified_translation(bucket, pdf_key, source, row["published_at"], pdf)
+                stored = row["content_sha256"] if metadata.get("hash_scope") == "CVM_IPE_METADATA_ROW" else None
+                await repository.run(PUBLISH, (
+                    stored or digest, title, summary, pdf_key, provider.model, TRANSLATOR_VERSION,
+                    len(source), row["url"], row["metadata_json"], row["content_sha256"], row["translated_pdf_key"]))
+    state.update(busy=0, stalls=0)
+    await repository.run("UPDATE runtime_state SET value=? WHERE key=?", (json.dumps(state), FINAL_STATE))
