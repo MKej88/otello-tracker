@@ -1313,7 +1313,8 @@ async def resume_fragment_tick(repository, bindings):
         return
     provider = WorkersAIProvider(ai, model)
     if not await repository.first("SELECT id FROM source_documents WHERE " + _FRAGMENT_PENDING.format(prefix="") + " LIMIT 1", ()):
-        from bemobi_296_parts import resume_private_parts
+        from bemobi_296_parts import finish_report, resume_private_parts
+        await finish_report(repository, bucket, provider)
         return await resume_private_parts(repository, bucket, provider)
     if (await probe_workers_ai(provider))["status"] == "ok":
         diagnostics = []
