@@ -341,3 +341,27 @@ def test_bootstrap_is_only_used_without_live_or_d1() -> None:
 
     assert resolved["data_source"] == "PUBLISHED_FOCUS_BOOTSTRAP"
     assert status["fallback_source"] == "PUBLISHED_FOCUS_BOOTSTRAP"
+
+
+def test_missing_current_year_selic_allows_only_a_complete_next_year_on_one_date():
+    payload = {"value": (
+        rows("2026-12-21", 2026, missing=("gdp", 2027))
+        + rows("2026-12-18", 2026, missing=("selic", 2026))
+        + rows("2026-12-11", 2026, missing=("selic", 2026))
+        + rows("2026-12-09", 2026)
+    )}
+    snapshot = parse_focus_snapshot(payload, as_of_date="2026-12-23")
+    assert snapshot["ref_date"] == "2026-12-18"
+    assert snapshot["values"]["selic"]["2026"] == {
+        "median": None, "survey_date": "2026-12-18", "unavailable": True,
+    }
+    assert {point["survey_date"] for group in snapshot["values"].values() for point in group.values()} == {
+        "2026-12-18",
+    }
+    assert parse_focus_snapshot(payload, as_of_date="2026-12-14")["ref_date"] == "2026-12-11"
+    malformed = next(row for row in rows("2026-12-18", 2026)
+                     if row["Indicador"] == "Selic" and row["DataReferencia"] == "2026")
+    malformed["Mediana"] = "NaN"
+    payload["value"].append(malformed)
+    assert parse_focus_snapshot(payload, as_of_date="2026-12-23")["ref_date"] == "2026-12-11"
+    assert parse_focus_snapshot(payload, as_of_date="2026-12-23", allow_missing_selic=False)["ref_date"] == "2026-12-09"

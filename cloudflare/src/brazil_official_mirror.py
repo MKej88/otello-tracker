@@ -5,6 +5,8 @@ import json
 import math
 from datetime import UTC, date, datetime, timedelta
 
+from brazil_focus_snapshot import valid_focus_snapshot
+
 STATE_KEY = "brazil_official_bcb_mirror_v1"
 SOURCE = "BCB_GITHUB_MIRROR"
 MAX_AGE = timedelta(hours=36)
@@ -45,9 +47,7 @@ def valid_focus(payload, day, year):
         values = payload["values"]
         return (payload["ready"] is True and meta["current_year"] == year
                 and timedelta(0) <= day-ref <= timedelta(days=21)
-                and all(finite(values[key][str(y)]["median"])
-                        and values[key][str(y)]["survey_date"] == ref.isoformat()
-                        for key in FOCUS_KEYS for y in (year, year+1)))
+                and valid_focus_snapshot(values, year, ref.isoformat()))
     except (KeyError, TypeError, ValueError, AttributeError):
         return False
 

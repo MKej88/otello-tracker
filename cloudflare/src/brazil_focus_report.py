@@ -56,37 +56,48 @@ def parse_report_text(text: str, *, reference_date: str, as_of_date: str) -> dic
     today_columns = [match.end() for match in re.finditer(r"\bHoje\b", header)]
     if len(today_columns) != 4:
         raise ValueError("Focus PDF har ukjent kolonnestruktur")
-    rollover = years[0] != target.year
-    if rollover and any(right - left < 8 for left, right in zip(today_columns, today_columns[1:])):
+    first = target.year - years[0]
+    selected_columns = today_columns[first:first + 2]
+    lines = text.splitlines()
+    selic_line = next((line for line in lines if line.lstrip().startswith("Selic (")), "")
+    missing_selic = any(
+        abs(dash.end() - selected_columns[0]) <= 2
+        for dash in re.finditer(r"(?<!\S)[-–—](?!\S)", selic_line)
+    )
+    positioned = first != 0 or missing_selic
+    if positioned and any(right - left < 8 for left, right in zip(today_columns, today_columns[1:])):
         raise ValueError("Focus PDF mangler adskilte årskolonner")
     values: dict[str, Any] = {}
-    for line in text.splitlines():
+    for line in lines:
         for label, key in LABELS.items():
             if not line.strip().startswith(label):
                 continue
             # First two year groups: 4 decimal values each (4w, 1w, today,
             # 5-day sample). Later years: 3 each. Counts/trend markers are integers.
             numbers = list(re.finditer(r"-?\d+,\d{2}(?!\d)", line))
-            if key in values or (not rollover and len(numbers) != 14):
+            if key in values or (not positioned and len(numbers) != 14):
                 raise ValueError("Focus PDF har uventet eller duplisert indikatorrad")
-            if rollover:
-                # At year-end the preceding year's cells can be blank. Match
-                # the two relevant aggregate columns by their right edge in
-                # layout mode, without shifting to the short-window estimates.
+            if positioned:
+                # Use the aggregate column edges when missing cells change the
+                # number of tokens. Never shift to the short-window estimates.
                 selected = []
-                for column in today_columns[1:3]:
+                for index, column in enumerate(selected_columns):
                     matching = [m.group() for m in numbers if abs(m.end() - column) <= 2]
-                    if len(matching) != 1:
+                    if index == 0 and key == "selic" and missing_selic and not matching:
+                        selected.append(None)
+                    elif len(matching) != 1:
                         raise ValueError("Focus PDF mangler median i forventet årskolonne")
-                    selected.append(matching[0])
+                    else:
+                        selected.append(matching[0])
             else:
                 selected = [numbers[i].group() for i in (2, 6)]
             values[key] = {
                 str(year): {
-                    "median": float(value.replace(",", ".")),
+                    "median": float(value.replace(",", ".")) if value is not None else None,
                     "survey_date": reference_date,
                     "source_url": f"{REPORT_ROOT}R{reference:%Y%m%d}.pdf",
                     "data_source": "BCB_PUBLISHED_FOCUS_REPORT",
+                    **({"unavailable": True} if value is None else {}),
                 }
                 for year, value in zip((target.year, target.year + 1), selected, strict=True)
             }
@@ -159,12 +170,16 @@ async def load_published_focus(repository, *, as_of_date: str, fetcher=None) -> 
 
 async def supplement_focus(repository, live: Any, *, as_of_date: str, fetcher=None) -> dict[str, Any]:
     """Use the newest point from live API/report; the last-good cache follows later."""
-    from brazil_dashboard import FOCUS_REQUIRED_KEYS
+    from brazil_focus_snapshot import FOCUS_REQUIRED_KEYS, focus_selic_unavailable, valid_focus_snapshot
 
     live = dict(live) if isinstance(live, dict) else {}
     values = live.get("values") or {}
     newest_report = report_candidates(as_of_date)[0].isoformat()
     year = date.fromisoformat(as_of_date).year
+    live_ref = (live.get("focus_meta") or {}).get("ref_date") or ""
+    if (live_ref >= newest_report and live_ref <= as_of_date
+            and valid_focus_snapshot(values, year, live_ref)):
+        return live
     if all(
         (point := values.get(key, {}).get(str(y), {})).get("median") is not None
         and str(point.get("survey_date") or "") >= newest_report
@@ -181,6 +196,14 @@ async def supplement_focus(repository, live: Any, *, as_of_date: str, fetcher=No
     if not report.get("ready"):
         live["report_errors"] = report.get("report_errors", [])
         return live
+    report_ref = report["values"]["selic"][str(year + 1)]["survey_date"]
+    live_complete = valid_focus_snapshot(values, year, live_ref)
+    if live_complete or focus_selic_unavailable(report["values"], year) or focus_selic_unavailable(values, year):
+        if not valid_focus_snapshot(report["values"], year, report_ref) or not report_ref <= as_of_date:
+            return live
+        if live_ref >= report_ref and live_complete:
+            return live
+        return {**live, **report, "partial": False}
     merged = {key: {year: dict(point) for year, point in by_year.items()} for key, by_year in values.items()}
     replaced = False
     for key, by_year in report["values"].items():

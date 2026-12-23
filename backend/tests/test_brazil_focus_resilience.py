@@ -449,3 +449,67 @@ def test_failed_cache_read_does_not_discard_live_consensus(monkeypatch: pytest.M
     status = result["source_status"]["focus_event_expectations"]
     assert status["ready"] is True
     assert status["cache_restore_error"] == "RuntimeError: runtime_state unavailable"
+
+
+def test_missing_selic_snapshot_survives_reserve_and_cache_without_backfilling(monkeypatch):
+    import brazil_dashboard as base
+    import brazil_focus_report as report
+    from brazil_investor_insights import build_focus_trend, build_investor_summary
+
+    def focus_snapshot(day, medians, *, missing_selic=False):
+        values = {
+            key: {str(year): {"median": value, "survey_date": day} for year in (2026, 2027)}
+            for key, value in zip(base.FOCUS_REQUIRED_KEYS, medians, strict=True)
+        }
+        if missing_selic:
+            values["selic"]["2026"].update(median=None, unavailable=True)
+        return {"ready": True, "values": values, "focus_meta": {"ref_date": day, "current_year": 2026}}
+
+    first = focus_snapshot("2026-12-11", (13.00, 5.32, 0.70, 5.50), missing_selic=True)
+    newest = focus_snapshot("2026-12-18", (12.75, 5.38, 0.60, 5.55), missing_selic=True)
+    older = focus_snapshot("2026-11-18", (13.00, 5.32, 0.70, 5.50))
+    newest.update(fallback=True, data_source="BCB_PUBLISHED_FOCUS_REPORT",
+                  source_url="https://www.bcb.gov.br/content/focus/focus/R20261218.pdf")
+    repo = FakeRepository()
+
+    async def load_report(*args, **kwargs):
+        return newest
+
+    async def source_denied(*args, **kwargs):
+        raise RuntimeError("BCB HTTP 403")
+
+    monkeypatch.setattr(report, "load_published_focus", load_report)
+    monkeypatch.setattr(base, "_load_focus", source_denied)
+
+    async def scenario():
+        await resolve_annual_focus(repo, older, as_of_date="2026-12-23")
+        reserve = focus_snapshot("2026-12-09", (13.00, 5.32, 0.70, 5.50))
+        picked = await report.supplement_focus(repo, reserve, as_of_date="2026-12-23")
+        current, status = await resolve_annual_focus(repo, picked, as_of_date="2026-12-23")
+        cached, _ = await resolve_annual_focus(repo, None, as_of_date="2026-12-23")
+        assert current["focus_meta"]["missing_current_year_selic"]
+        assert current["focus_meta"]["ref_date"] == "2026-12-18"
+        assert current["focus_meta"].get("publication_date") is None
+        assert status["fallback_source"] == "BCB_PUBLISHED_FOCUS_REPORT"
+        assert cached["focus_meta"]["missing_current_year_selic"]
+        assert cached["values"]["selic"]["2027"]["data_source"] == "BCB_PUBLISHED_FOCUS_REPORT"
+        assert base.valid_focus_snapshot(cached["values"], 2026, "2026-12-18")
+
+        trend, _ = await build_focus_trend(
+            as_of_date="2026-12-23", current_focus=current,
+            mirror_history={"2026-12-11": first, "2026-11-18": older},
+        )
+        next_week = trend["comparisons"]["7d"]["points_by_year"]["2027"]["selic"]
+        assert next_week["current_survey_date"] == "2026-12-18"
+        assert next_week["previous_survey_date"] == "2026-12-11"
+        assert next_week["change_bp"] == -25
+        assert trend["comparisons"]["7d"]["points_by_year"]["2026"]["selic"]["change"] is None
+        assert {row["date"] for row in trend["history"]} == {"2026-11-18", "2026-12-11", "2026-12-18"}
+        summary = build_investor_summary({
+            "as_of_date": "2026-12-23", "focus": current, "metrics": {"selic": {"value": 13.75}},
+        }, trend)
+        assert summary["rate_path"]["current_year_estimate"] is None
+        assert summary["rate_path"]["next_year_estimate"] == 12.75
+        assert summary["rate_path"]["expected_change_to_next_year_bp"] == -100
+
+    asyncio.run(scenario())

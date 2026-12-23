@@ -32,6 +32,23 @@ class BrazilSnapshotTest(unittest.IsolatedAsyncioTestCase):
         self.repository = AsyncMock()
         self.repository.first.return_value = {"value": json.dumps(self.payload)}
 
+    async def test_documented_selic_gap_does_not_hold_back_new_focus_snapshot(self) -> None:
+        focus = self.payload["focus"]
+        focus["focus_meta"] = {
+            "missing_current_year_selic": True, "ref_date": "2026-10-09",
+        }
+        for group in focus["values"].values():
+            for point in group.values():
+                point["survey_date"] = "2026-10-09"
+        focus["values"]["selic"]["2026"].update(median=None, unavailable=True)
+        self.payload["focus_trend"]["comparisons"]["30d"]["points_by_year"]["2026"]["selic"]["change"] = None
+        self.assertTrue(snapshot.snapshot_complete(self.payload))
+        await snapshot.save_snapshot(self.repository, self.payload)
+        self.repository.first.assert_not_awaited()
+        self.repository.run.assert_awaited_once()
+        focus["values"]["selic"]["2027"]["survey_date"] = "2026-10-08"
+        self.assertFalse(snapshot.snapshot_complete(self.payload))
+
     async def test_first_visitor_uses_snapshot_without_external_requests(self) -> None:
         with patch.object(snapshot, "build_dashboard", AsyncMock()) as build:
             result = await snapshot.cached_brazil_dashboard(self.repository)
