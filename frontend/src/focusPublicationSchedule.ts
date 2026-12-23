@@ -57,28 +57,29 @@ function nextBusinessDay(value: Date): Date {
   return date;
 }
 
-export function focusPublicationDates(referenceDate?: string | null, asOfDate?: string | null): FocusPublicationDates {
+export function focusPublicationDates(
+  referenceDate?: string | null,
+  asOfDate?: string | null,
+  sourcePublicationDate?: string | null,
+): FocusPublicationDates {
   const reference = parseIsoDate(referenceDate);
   const asOf = parseIsoDate(asOfDate);
   if (!reference || !asOf) return { publishedDate: null, nextExpectedDate: null };
 
+  // A dated observation can differ from the weekly report's reference date.
+  const publication = parseIsoDate(sourcePublicationDate);
+  const publishedDate = publication && reference <= publication && publication <= asOf
+    ? isoDate(publication)
+    : null;
+  const nextExpectedOnOrAfter = publishedDate === asOfDate ? addDays(asOf, 1) : asOf;
+
   // Friday on or after the survey date, then the normally following Monday.
-  // Aligning non-Friday live survey dates forward avoids claiming premature publication.
   const daysToFriday = (5 - reference.getUTCDay() + 7) % 7;
-  const firstMonday = addDays(reference, daysToFriday + 3);
-  const release = nextBusinessDay(firstMonday);
-
-  // If the scheduled release is today, do not label it "published" before BCB
-  // has confirmed publication. The next expected date remains the same day.
-  if (release.getTime() >= asOf.getTime()) {
-    return { publishedDate: null, nextExpectedDate: isoDate(release) };
-  }
-
-  let nextMonday = addDays(firstMonday, 7);
+  let nextMonday = addDays(reference, daysToFriday + 3);
   let nextRelease = nextBusinessDay(nextMonday);
-  while (nextRelease.getTime() < asOf.getTime()) {
+  while (nextRelease < nextExpectedOnOrAfter) {
     nextMonday = addDays(nextMonday, 7);
     nextRelease = nextBusinessDay(nextMonday);
   }
-  return { publishedDate: isoDate(release), nextExpectedDate: isoDate(nextRelease) };
+  return { publishedDate, nextExpectedDate: isoDate(nextRelease) };
 }
