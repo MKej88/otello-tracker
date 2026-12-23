@@ -707,7 +707,7 @@ export default function BrazilPage() {
   const currentYear = data.focus?.focus_meta?.current_year ?? Number(data.as_of_date.slice(0, 4));
   const nextYear = data.focus?.focus_meta?.next_year ?? currentYear + 1;
   const currentFocusDate = data.focus?.focus_meta?.ref_date;
-  const focusDates = focusPublicationDates(currentFocusDate, data.as_of_date);
+  const focusDates = focusPublicationDates(currentFocusDate, data.as_of_date, data.focus?.focus_meta?.publication_date);
   const bemobiNavComponent = economicNav?.composition?.find((item) => item.key === "bemobi");
   const bemobiPerShare = bemobiNavComponent?.per_share_nok ?? null;
   const brlNavImpact10 = bemobiPerShare != null && Number.isFinite(bemobiPerShare) ? bemobiPerShare * 0.10 : null;
@@ -841,7 +841,7 @@ export default function BrazilPage() {
             {currentFocusDate ? <p><small className="numeric">Focus {dateLabel(currentFocusDate)}{focusDates.publishedDate ? ` · Publisert ${dateLabel(focusDates.publishedDate)}` : ""}{focusDates.nextExpectedDate ? ` · Neste forventede publisering ${dateLabel(focusDates.nextExpectedDate)}` : ""}</small></p> : null}
             {data.focus?.focus_meta?.stale ? <p className="sourceWarn"><small>Obs: Ett eller flere tall er eldre enn tre uker. Se måledato for hver indikator.</small></p> : null}
             <FocusTable focus={data.focus?.values} year={currentYear} />
-            <p><small>Kilde: {data.focus?.source_url ? <a href={data.focus.source_url} target="_blank" rel="noreferrer">Banco Central do Brasil – Focus-undersøkelsen</a> : "Banco Central do Brasil – Focus-undersøkelsen"}. Publiseringsdatoene er beregnet etter sentralbankens normale ukeplan; endringer kan forekomme.</small></p>
+            <p><small>Kilde: {data.focus?.source_url ? <a href={data.focus.source_url} target="_blank" rel="noreferrer">Banco Central do Brasil – Focus-undersøkelsen</a> : "Banco Central do Brasil – Focus-undersøkelsen"}. Neste forventede publisering følger sentralbankens normale ukeplan.</small></p>
           </div>
         </details>
 
