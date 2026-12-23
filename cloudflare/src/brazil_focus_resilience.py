@@ -4,6 +4,8 @@ import json
 from datetime import UTC, date, datetime
 from typing import Any
 
+from brazil_focus_snapshot import focus_selic_unavailable, valid_focus_snapshot
+
 ANNUAL_STATE_KEY = "brazil_focus_annual_v1"
 EVENT_STATE_KEY = "brazil_focus_event_expectations_v1"
 BOOTSTRAP_REFERENCE_DATE = "2026-08-21"
@@ -85,6 +87,8 @@ def _focus_meta(
     }
     if publication_date is not None:
         result["publication_date"] = publication_date
+    if focus_selic_unavailable(values, current_year):
+        result["missing_current_year_selic"] = True
     return result
 
 
@@ -245,6 +249,15 @@ async def persist_annual_focus(
         batches.append(
             (_BOOTSTRAP_VALUES, "Banco Central do Brasil / Focus", BOOTSTRAP_SOURCE_URL)
         )
+    year = date.fromisoformat(as_of_date).year
+    if focus_selic_unavailable(values, year) and focus_payload.get("data_source"):
+        values = {
+            indicator: {
+                y: {"data_source": focus_payload["data_source"], **point}
+                for y, point in group.items()
+            }
+            for indicator, group in values.items()
+        }
     batches.append(
         (
             values,
@@ -272,13 +285,17 @@ def _annual_point_statements(
         if not isinstance(by_year, dict):
             continue
         for year, point in by_year.items():
-            if not isinstance(point, dict) or point.get("median") is None:
+            if not isinstance(point, dict) or (point.get("median") is None and point.get("unavailable") is not True):
                 continue
+            point = dict(point)
+            if indicator == "selic":
+                # SQLite json_patch retains omitted fields from the previous point.
+                point["unavailable"] = point.get("unavailable") is True
             statements.append(
                 _annual_point_statement(
                     str(indicator),
                     str(year),
-                    dict(point),
+                    point,
                     source=source,
                     source_url=source_url,
                 )
@@ -292,6 +309,7 @@ async def resolve_annual_focus(
     *,
     as_of_date: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    year = date.fromisoformat(as_of_date).year
     if (
         isinstance(live_focus, dict)
         and live_focus.get("ready")
@@ -311,16 +329,26 @@ async def resolve_annual_focus(
         ):  # noqa: BLE001 - cache completion must not hide valid live data
             cached = None
         completion_values = cached.get("values") if cached else None
-        if completion_values is None and as_of_date >= BOOTSTRAP_PUBLICATION_DATE:
-            completion_values = _BOOTSTRAP_VALUES
-        result["values"] = _merge_missing_annual_values(
-            live_focus["values"],
-            completion_values,
-            as_of_date=as_of_date,
-        )
+        keep_snapshot = focus_selic_unavailable(result["values"], year)
+        cached_ref = _latest_survey_date(completion_values) or ""
+        cached_missing_selic = focus_selic_unavailable(completion_values, year)
+        if keep_snapshot or cached_missing_selic:
+            if (survey_date or "") < cached_ref <= as_of_date and valid_focus_snapshot(completion_values, year, cached_ref):
+                result = {**result, "values": completion_values, "source": cached.get("source"),
+                          "source_url": cached.get("source_url"), "fallback": True,
+                          "data_source": "LAST_GOOD_D1_CACHE", "history": []}
+                survey_date = cached_ref
+                keep_snapshot = True
+            completion_values = None
+        if not keep_snapshot:
+            if completion_values is None and as_of_date >= BOOTSTRAP_PUBLICATION_DATE:
+                completion_values = _BOOTSTRAP_VALUES
+            result["values"] = _merge_missing_annual_values(
+                result["values"], completion_values, as_of_date=as_of_date,
+            )
         result["focus_meta"] = _focus_meta(result["values"], as_of_date=as_of_date)
-        result["fallback"] = bool(live_focus.get("fallback"))
-        result["data_source"] = live_focus.get("data_source") or "BCB_OLINDA_LIVE"
+        result["fallback"] = bool(result.get("fallback"))
+        result["data_source"] = result.get("data_source") or "BCB_OLINDA_LIVE"
         status = {
             "ready": True,
             "fallback": result["fallback"],
@@ -340,9 +368,11 @@ async def resolve_annual_focus(
         cache_error = f"{type(exc).__name__}: {exc}"
     if cached and _valid_values(cached.get("values")):
         survey_date = _latest_survey_date(cached.get("values"))
-        if not survey_date or survey_date <= as_of_date:
+        missing_selic = focus_selic_unavailable(cached["values"], year)
+        if ((not survey_date or survey_date <= as_of_date)
+                and (not missing_selic or valid_focus_snapshot(cached["values"], year, survey_date))):
             cached_values = cached["values"]
-            if as_of_date >= BOOTSTRAP_PUBLICATION_DATE:
+            if not missing_selic and as_of_date >= BOOTSTRAP_PUBLICATION_DATE:
                 # A sequence of per-point writes can be interrupted after only
                 # part of the bootstrap or live response has reached D1. Complete
                 # that partial snapshot for this response while keeping every

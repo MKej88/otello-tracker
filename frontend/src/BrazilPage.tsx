@@ -140,6 +140,7 @@ type BrazilPayload = {
       latest_available_ref_date?: string;
       age_days?: number;
       stale?: boolean;
+      missing_current_year_selic?: boolean;
     };
   };
   focus_trend?: FocusTrend;
@@ -169,6 +170,7 @@ function hasMissingBrazilData(data: BrazilPayload) {
     || ["selic", "ipca_12m", "ibc_br", "ibc_services", "brl_nok"].some((key) => data.metrics?.[key]?.value == null)
     || !data.focus?.ready
     || [year, year + 1].some((y) => ["selic", "ipca", "gdp"].some((key) => (
+      !(y === year && key === "selic" && data.focus?.focus_meta?.missing_current_year_selic) &&
       data.focus_trend?.comparisons?.["30d"]?.points_by_year?.[String(y)]?.[key]?.change == null
     )));
 }
@@ -382,8 +384,8 @@ function FocusTable({ focus, year }: { focus?: FocusValues; year: number }) {
             return (
               <tr key={row.key}>
                 <td><strong>{FOCUS_ROW_LABELS[row.key]}</strong></td>
-                <td className="numeric">{number(current?.median, 2)} {row.unit}</td>
-                <td className="numeric">{number(next?.median, 2)} {row.unit}</td>
+                <td className="numeric">{current?.median == null ? "–" : `${number(current.median, 2)} ${row.unit}`}</td>
+                <td className="numeric">{next?.median == null ? "–" : `${number(next.median, 2)} ${row.unit}`}</td>
                 <td className="numeric">{dateLabel(current?.survey_date ?? next?.survey_date)}{current?.survey_date && next?.survey_date && current.survey_date !== next.survey_date ? ` / ${dateLabel(next.survey_date)}` : ""}</td>
               </tr>
             );
@@ -464,6 +466,7 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   const start = end ? focusCutoff(end, range) : "";
   const points = all.filter(point => point.date >= start);
   const latest = all[all.length-1];
+  const missingSelic = year === currentYear && selected.key === "selic" && data.focus?.focus_meta?.missing_current_year_selic;
   const changes = [
     {label:"Siste uke", value:focusChange(all,7)},
     {label:"Siste måned", value:focusChange(all,30)},
@@ -483,8 +486,8 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
           <label>Periode <select value={range} onChange={e => setRange(Number(e.target.value))}>{FOCUS_RANGES.map((days, index) => <option key={days} value={days}>{[1, 3, 6, 12, 24][index]} mnd.</option>)}</select></label>
         </div>
         <div className="brazilFocusKpis">
-          <div><span>Siste forventning</span><strong className="brazilFocusCurrent numeric">{latest ? number(latest.value)+" "+selected.unit : "–"}</strong><small>Målt {dateLabel(latest?.date)}</small></div>
-          {changes.map(item=><div key={item.label}><span>{item.label}</span><strong className={"numeric "+(item.value?deltaTone(item.value.delta):"")}>{item.value?deltaLabel(item.value.delta):"–"}</strong><small>{item.value?"Fra "+dateLabel(item.value.date):"Mangler måling"}</small></div>)}
+          <div><span>Siste forventning</span><strong className="brazilFocusCurrent numeric">{!missingSelic && latest ? number(latest.value)+" "+selected.unit : "–"}</strong><small>{missingSelic ? "Mangler i nyeste Focus-sett" : `Målt ${dateLabel(latest?.date)}`}</small></div>
+          {changes.map(item=><div key={item.label}><span>{item.label}</span><strong className={"numeric "+(!missingSelic&&item.value?deltaTone(item.value.delta):"")}>{!missingSelic&&item.value?deltaLabel(item.value.delta):"–"}</strong><small>{!missingSelic&&item.value?"Fra "+dateLabel(item.value.date):"Mangler måling"}</small></div>)}
         </div>
         {points.length >= 2 ? <>
           <FocusHistoryChart key={selected.key+"-"+year+"-"+range} points={points} unit={selected.unit} label={selected.label} year={year}/>
@@ -502,6 +505,9 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
         <div className="brazilTableWrap" role="region" tabIndex={0} aria-label="Prognoserevisjoner – rullbar tabell"><table className="brazilTable brazilRevisionTable"><thead><tr><th>Indikator</th><th>Nå</th><th>7d</th><th>30d</th><th>90d</th></tr></thead><tbody>
           {FOCUS_INDICATORS.map(item => {
             const series = histories.get(item.key) ?? [];
+            if (year === currentYear && item.key === "selic" && data.focus?.focus_meta?.missing_current_year_selic) {
+              return <tr key={item.key}><td>{item.label}</td><td className="numeric">–<small className="brazilRevisionPrevious">Mangler i nyeste sett</small></td>{[7,30,90].map(days => <td key={days} className="numeric">–</td>)}</tr>;
+            }
             const latestPoint = series.at(-1);
             return <tr key={item.key}><td>{item.label}</td><td className="numeric"><strong>{latestPoint ? number(latestPoint.value)+" "+item.unit : "–"}</strong><small className="brazilRevisionPrevious">{latestPoint ? dateLabel(latestPoint.date) : ""}</small></td>{[7,30,90].map(days => {
               const revision = focusComparison(series,days);
@@ -727,7 +733,7 @@ export default function BrazilPage() {
           </div>
           <p>Tre kanaler betyr mest for Otello: rentebanen påvirker Bemobi-verdsettelsen, aktiviteten påvirker driften og BRL/NOK slår direkte inn i NAV.</p>
           {data.snapshot_stale ? <p className="sourceWarn" role="status"><small>Viser sist lagrede Brasil-data, beregnet {snapshotUpdated}. Planlagte oppdateringer forsøker å hente nye tall. Hver indikator beholder sin opprinnelige måledato.</small></p> : null}
-          {fallback.mirrored.length > 0 ? <p className="brazilSourceNote"><small>Offisielle BCB-data hentet via reservekanal: {fallback.mirrored.join(", ")}. Direkte innhenting fra Cloudflare er fortsatt utilgjengelig for disse kildene.</small></p> : null}
+          {fallback.mirrored.length > 0 ? <p className="brazilSourceNote"><small>Offisielle BCB-data hentet via reservekanal: {fallback.mirrored.join(", ")}.</small></p> : null}
           {fallback.core.length > 0 ? <p className="sourceWarn" role="status"><small>Midlertidig kildeproblem for {fallback.core.join(", ")}. Siste vellykkede verdier brukes med opprinnelig måledato.</small></p> : null}
           {fallback.optional.length > 0 ? <p className="brazilSourceNote"><small>Supplerende kilder bruker sist lagrede data: {fallback.optional.join(", ")}. Dette påvirker ikke de øvrige makrotallene.</small></p> : null}
           {hasMissingBrazilData(data) ? <p className="sourceWarn" role="status"><small>Noen makrotall eller Focus-sammenligninger mangler fortsatt. Planlagte oppdateringer forsøker å hente disse.</small></p> : null}
@@ -748,7 +754,7 @@ export default function BrazilPage() {
           <div className="brazilRatePath brazilRatePathThree">
             <div><strong className="numeric">{number(ratePath?.current, 2)} %</strong><small>I dag</small></div>
             <span>→</span>
-            <div><strong className="numeric">{number(ratePath?.current_year_estimate, 2)} %</strong><small className="numeric">{currentYear}E</small></div>
+            <div><strong className="numeric">{ratePath?.current_year_estimate == null ? "–" : `${number(ratePath.current_year_estimate, 2)} %`}</strong><small className="numeric">{currentYear}E</small></div>
             <span>→</span>
             <div><strong className="numeric">{number(ratePath?.next_year_estimate, 2)} %</strong><small className="numeric">{nextYear}E</small></div>
           </div>
@@ -758,6 +764,7 @@ export default function BrazilPage() {
           </div>
           <Sparkline points={metrics.selic?.series} />
           <small className="brazilDataDate">{dateLabel(metrics.selic?.date)} · {metrics.selic?.source || "Kilde ikke oppgitt"}</small>
+          {data.focus?.focus_meta?.missing_current_year_selic ? <p>Focus {dateLabel(currentFocusDate)} mangler renteprognosen for {currentYear}.</p> : null}
           <p>{rateExpectationText(ratePath?.next_year_estimate, ratePath?.expected_change_to_next_year_bp, nextYear)}</p>
         </article>
 
@@ -840,6 +847,7 @@ export default function BrazilPage() {
             <p>Medianforventningen blant banker, forvaltere og andre markedsaktører i Brasils sentralbanks ukentlige forventningsundersøkelse.</p>
             {currentFocusDate ? <p><small className="numeric">Focus {dateLabel(currentFocusDate)}{focusDates.publishedDate ? ` · Publisert ${dateLabel(focusDates.publishedDate)}` : ""}{focusDates.nextExpectedDate ? ` · Neste forventede publisering ${dateLabel(focusDates.nextExpectedDate)}` : ""}</small></p> : null}
             {data.focus?.focus_meta?.stale ? <p className="sourceWarn"><small>Obs: Ett eller flere tall er eldre enn tre uker. Se måledato for hver indikator.</small></p> : null}
+            {data.focus?.focus_meta?.missing_current_year_selic ? <p><small>Focus-settet mangler renteprognosen for {currentYear}. Prognosene for {nextYear} har samme måledato.</small></p> : null}
             <FocusTable focus={data.focus?.values} year={currentYear} />
             <p><small>Kilde: {data.focus?.source_url ? <a href={data.focus.source_url} target="_blank" rel="noreferrer">Banco Central do Brasil – Focus-undersøkelsen</a> : "Banco Central do Brasil – Focus-undersøkelsen"}. Neste forventede publisering følger sentralbankens normale ukeplan.</small></p>
           </div>
