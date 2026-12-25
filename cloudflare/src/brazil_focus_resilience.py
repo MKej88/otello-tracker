@@ -186,7 +186,11 @@ def _annual_point_statement(
         INSERT INTO runtime_state(key, value, updated_at)
         VALUES (?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
-            value = json_patch(runtime_state.value, excluded.value),
+            -- Replace this observation so omitted statistics cannot leak from an older survey.
+            value = json_patch(
+                json_remove(runtime_state.value, '$.values.' || json_quote(?) || '.' || json_quote(?)),
+                excluded.value
+            ),
             updated_at = excluded.updated_at
         WHERE COALESCE(
                   json_extract(runtime_state.value, '$.values.' || json_quote(?) || '.'
@@ -194,7 +198,7 @@ def _annual_point_statement(
                   ''
               ) <= ?
         """,
-        (ANNUAL_STATE_KEY, encoded, updated_at, indicator, year, survey_date),
+        (ANNUAL_STATE_KEY, encoded, updated_at, indicator, year, indicator, year, survey_date),
     )
 
 
@@ -289,7 +293,6 @@ def _annual_point_statements(
                 continue
             point = dict(point)
             if indicator == "selic":
-                # SQLite json_patch retains omitted fields from the previous point.
                 point["unavailable"] = point.get("unavailable") is True
             statements.append(
                 _annual_point_statement(

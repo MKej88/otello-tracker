@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import brazil_dashboard as base  # noqa: E402
+from brazil_focus_resilience import resolve_annual_focus  # noqa: E402
 import brazil_macro_resilience as macro  # noqa: E402
 from brazil_investor_insights import TREND_STATE_KEY, build_focus_trend, build_investor_summary  # noqa: E402
 from brazil_snapshot import STATE_KEY, save_snapshot  # noqa: E402
@@ -33,6 +34,11 @@ class Repository:
     async def run(self, sql, params=()):
         self.db.execute(sql, params)
 
+    async def run_batch(self, statements):
+        with self.db:
+            for sql, params in statements:
+                self.db.execute(sql, params)
+
 
 def focus(ref_date: str, median: float = 12) -> dict:
     return {
@@ -51,6 +57,20 @@ class BrazilSourceCacheTest(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self) -> None:
         self.repo.db.close()
+
+    async def test_focus_report_replaces_previous_survey_statistics_in_cache(self):
+        live = dict(focus("2026-09-11"), ready=True)
+        live["values"]["ipca"]["2026"].update(median=4.90, mean=4.91, respondents=130)
+        report = dict(focus("2026-09-18"), ready=True, data_source="BCB_PUBLISHED_FOCUS_REPORT")
+        point = report["values"]["ipca"]["2026"]
+        point.update(median=4.92, data_source=report["data_source"])
+
+        for source in (live, report):
+            _, status = await resolve_annual_focus(self.repo, source, as_of_date="2026-09-25")
+            self.assertNotIn("cache_error", status)
+
+        cached, _ = await resolve_annual_focus(self.repo, None, as_of_date="2026-09-25")
+        self.assertEqual(cached["values"]["ipca"]["2026"], point)
 
     def result(self, *, metrics=None, now=None):
         return {
