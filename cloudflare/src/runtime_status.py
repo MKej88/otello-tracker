@@ -8,7 +8,12 @@ from typing import Any
 try:
     from .fast_refresh_diagnostic import public_fast_refresh_warning
     from .nav_quality_policy import _dashboard_quality_reasons, _expected_between_reports
-    from .nightly_trigger import nightly_is_overdue
+    from .nightly_trigger import (
+        NIGHTLY_GRACE,
+        nightly_due_at,
+        nightly_is_overdue,
+        nightly_target_date,
+    )
     from .dashboard_hot_snapshot import dashboard_hot_snapshot_status
     from .fx_freshness import expected_norges_bank_date, norges_bank_fx_coverage
     from .after_oslo_fx import fx_close_movement
@@ -16,7 +21,12 @@ try:
 except ImportError:
     from fast_refresh_diagnostic import public_fast_refresh_warning
     from nav_quality_policy import _dashboard_quality_reasons, _expected_between_reports
-    from nightly_trigger import nightly_is_overdue
+    from nightly_trigger import (
+        NIGHTLY_GRACE,
+        nightly_due_at,
+        nightly_is_overdue,
+        nightly_target_date,
+    )
     from dashboard_hot_snapshot import dashboard_hot_snapshot_status
     from fx_freshness import expected_norges_bank_date, norges_bank_fx_coverage
     from after_oslo_fx import fx_close_movement
@@ -356,6 +366,32 @@ async def _writer_lock(repository) -> dict[str, Any] | None:
     )
 
 
+async def _missed_nightly_run(
+    repository, full: dict[str, Any], *, now: datetime,
+) -> bool:
+    if now < nightly_due_at(now) + NIGHTLY_GRACE:
+        return nightly_is_overdue(full.get("started_at"), now=now)
+
+    target_date = nightly_target_date(now)
+    if full.get("target_date") == target_date:
+        # A current attempt has its own status and freshness, including failures.
+        return False
+    if not full["available"]:
+        return True
+
+    # The latest job can be a backfill even when the nightly date already succeeded.
+    # Job start times are UTC and the data date cannot be later than the run date.
+    completed = await repository.first(
+        """SELECT id FROM job_runs INDEXED BY idx_job_runs_name_time
+           WHERE job_name=? AND started_at>=? AND status='SUCCESS'
+             AND CASE WHEN json_valid(metadata_json)
+                      THEN json_extract(metadata_json, '$.target_date') END=?
+           LIMIT 1""",
+        (FULL_JOB, target_date, target_date),
+    )
+    return completed is None
+
+
 async def _current_dashboard_quality(repository) -> dict[str, Any]:
     """Read the latest NAV quality cheaply, without rebuilding the full dashboard summary."""
     full = await repository.first(
@@ -530,7 +566,7 @@ async def runtime_status_summary(
         running_max_age=FULL_RUNNING_MAX_AGE,
     )
     full = _guard_orphaned_full_job(full, full_row, writer_lock, now=current)
-    if nightly_is_overdue(full.get("started_at"), now=current):
+    if await _missed_nightly_run(repository, full, now=current):
         full.update(stale=True, reason="missed_daily_run")
     fast = _job_payload(
         fast_row,

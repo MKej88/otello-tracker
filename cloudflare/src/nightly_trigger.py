@@ -5,6 +5,7 @@ from typing import Any
 
 FULL_REFRESH_CRON = "35 3 * * *"
 FAST_REFRESH_CRON = "*/30 * * * *"
+NIGHTLY_GRACE = timedelta(minutes=55)
 
 
 def nightly_due_at(now: datetime) -> datetime:
@@ -13,9 +14,13 @@ def nightly_due_at(now: datetime) -> datetime:
     return current.replace(hour=3, minute=35, second=0, microsecond=0)
 
 
+def nightly_target_date(now: datetime) -> str:
+    return (nightly_due_at(now).date() - timedelta(days=1)).isoformat()
+
+
 def nightly_is_overdue(started_at: str | None, *, now: datetime) -> bool:
     due = nightly_due_at(now)
-    if now < due + timedelta(minutes=55):
+    if now < due + NIGHTLY_GRACE:
         due -= timedelta(days=1)
     if not started_at:
         return True
@@ -34,7 +39,7 @@ async def ensure_nightly_refresh(
     due = nightly_due_at(now)
     if now < due:
         return {"status": "SKIPPED", "reason": "not_due"}
-    target_date = (due.date() - timedelta(days=1)).isoformat()
+    target_date = nightly_target_date(now)
     # Avoid repeating a successful native/manual run during migration. A failed
     # or partial run must not suppress the one deterministic recovery instance.
     existing = await repository.first(

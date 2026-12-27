@@ -105,7 +105,7 @@ def test_runtime_status_indexes_preserve_payload_and_bound_history_reads():
         )
         db.executemany(
             "INSERT INTO job_runs(job_name,started_at,status) VALUES(?,?,'SUCCESS')",
-            [(name, start.isoformat()) for _ in range(900)
+            [(name, (start - timedelta(days=day)).isoformat()) for day in reversed(range(900))
              for name in (runtime_status.FULL_JOB, runtime_status.FAST_JOB, "other")],
         )
         db.executemany(
@@ -160,3 +160,4 @@ def test_runtime_status_indexes_preserve_payload_and_bound_history_reads():
         for index in ("idx_runtime_job_name_id", "idx_runtime_source_health_source_id",
                       "idx_runtime_fx_observed_jd"):
             assert index in plans
+        assert "idx_job_runs_name_time (job_name=? AND started_at>?)" in plans
