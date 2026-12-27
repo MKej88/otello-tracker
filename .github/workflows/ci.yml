@@ -216,6 +216,7 @@ jobs:
           tests/test_runtime_status_nightly.py
           tests/test_runtime_status_performance.py
           tests/test_investor_snapshots.py
+          tests/test_dashboard_nav_pair.py
           tests/test_worker_timing.py
           tests/test_request_d1_timing.py
       - name: Install pinned Wrangler

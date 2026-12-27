@@ -421,6 +421,78 @@ async function checkOverviewNavInitialFailure(session) {
   }
 }
 
+async function checkDirectNavPair(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    localStorage.removeItem("otello.dashboard.bootstrap.v3");
+    const fixture = (price) => ({
+      summary: {
+        ready: true, otec_price: price, bmob3_price: 20, brl_nok: 2,
+        bemobi_shares: 10e6, shares_outstanding: 50e6, nav_per_share: 24.5,
+      },
+      economic: {
+        ready: true, otec_price: price, nav_per_share: 24.5, shares_outstanding: 50e6,
+        option: {option_count: 0, strike_nok: 0, nav_before_option_per_share_nok: 24.5},
+        cash_bridge: {estimated_cash_mnok: 100, cash_per_share_nok: 2},
+      },
+    });
+    const fresh = fixture(18);
+    const older = fixture(16);
+    const useReserve = location.search === "?startup_fixture=reserve";
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (url === "/api/dashboard/bootstrap") {
+        await new Promise(resolve => setTimeout(resolve, 1050));
+        return useReserve
+          ? new Response(null, {status: 503})
+          : Response.json({...fresh, quotes: {}, buyback: {}, events: {}});
+      }
+      if (url === "/api/dashboard/nav-pair") {
+        return useReserve ? Response.json(older) : new Response(null, {status: 503});
+      }
+      if (url === "/api/dashboard/summary") return Response.json(older.summary);
+      if (url === "/api/dashboard/economic") {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return Response.json(older.economic);
+      }
+      if (url === "/api/bemobi/dashboard") return Response.json({ready: true});
+      if (url === "/api/buybacks/dashboard") {
+        return Response.json({ready: true, program: {remaining_shares: 10000, max_price_nok: 25}});
+      }
+      return originalFetch(url, init);
+    };
+  `});
+  try {
+    for (const [mode, price, upside] of [["bootstrap", 18, "+36,1 %"], ["reserve", 16, "+53,1 %"]]) {
+      for (const route of ["nav-sensitivitet", "cash"]) {
+        const path = `/?startup_fixture=${mode}#${route}`;
+        await session.evaluate(`history.replaceState(null, '', ${JSON.stringify(path)})`);
+        await session.send("Page.reload", {ignoreCache: true});
+        const displayed = await waitFor(session, route === "cash" ? `
+          (() => {
+            const quote = document.querySelector('.cashAssumptionRows strong');
+            const input = document.querySelectorAll('.cashControls input')[1];
+            return quote && input ? [quote.textContent, input.value] : null;
+          })()
+        ` : `
+          (() => {
+            const values = [...document.querySelectorAll('.sensitivityKpi strong')];
+            return values.length ? values.slice(-3).map(value => value.textContent) : null;
+          })()
+        `, `snapshot for ${route} (${mode})`);
+        const expected = route === "cash"
+          ? [`${price},00 kr`, String(price)]
+          : ["24,50 kr", `${price},00 kr`, upside];
+        if (JSON.stringify(displayed) !== JSON.stringify(expected)) {
+          throw new Error(`Snapshot for ${route} (${mode}): ${JSON.stringify(displayed)}; forventet ${JSON.stringify(expected)}`);
+        }
+      }
+    }
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier: script.identifier});
+    await session.evaluate("history.replaceState(null, '', '/' + location.hash)");
+  }
+}
+
 async function checkNavPeriodFailure(session) {
   const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
     const originalFetch = window.fetch.bind(window);
@@ -732,6 +804,7 @@ async function main() {
   await checkRichMobileViews(session);
   await checkNavPeriodFailure(session);
   await checkNewsInitialFailure(session);
+  await checkDirectNavPair(session);
   await checkCashWithoutMandate(session);
   await checkOverviewNavInitialFailure(session);
   await checkNavAfterResume(session);

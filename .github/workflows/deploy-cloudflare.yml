@@ -389,6 +389,8 @@ jobs:
           curl "${curl_retry[@]}" \
             "$base/api/dashboard/bootstrap?${q}" -o /tmp/otello-bootstrap.json
           curl "${curl_retry[@]}" \
+            "$base/api/dashboard/nav-pair?${q}" -o /tmp/otello-nav-pair.json
+          curl "${curl_retry[@]}" \
             "$base/api/dashboard/summary?${q}" -o /tmp/otello-summary.json
           curl "${curl_retry[@]}" \
             "$base/api/dashboard/history?days=365&max_points=300&${q}" -o /tmp/otello-history.json
@@ -431,6 +433,7 @@ jobs:
           index_headers = Path('/tmp/otello-index.headers').read_text().lower()
           health = json.loads(Path('/tmp/otello-health.json').read_text())
           bootstrap = json.loads(Path('/tmp/otello-bootstrap.json').read_text())
+          nav_pair = json.loads(Path('/tmp/otello-nav-pair.json').read_text())
           summary = json.loads(Path('/tmp/otello-summary.json').read_text())
           history = json.loads(Path('/tmp/otello-history.json').read_text())
           discount_history = json.loads(Path('/tmp/otello-discount-history.json').read_text())
@@ -466,6 +469,11 @@ jobs:
           assert bootstrap_quotes.get('ready') is True, bootstrap
           snapshot_version = bootstrap_meta.get('snapshot_version')
           assert isinstance(snapshot_version, int) and snapshot_version > 0, bootstrap
+
+          assert set(nav_pair) == {'summary', 'economic'}, nav_pair
+          assert nav_pair['summary'].get('ready') is True, nav_pair
+          assert nav_pair['economic'].get('ready') is True, nav_pair
+          assert nav_pair['summary']['otec_price'] == nav_pair['economic']['otec_price'], nav_pair
 
           assert summary.get('ready') is True, summary
           assert bootstrap_summary.get('as_of_date') == summary.get('as_of_date'), {
