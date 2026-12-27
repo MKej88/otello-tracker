@@ -9,6 +9,7 @@ from dashboard_hot_snapshot import (
     dashboard_bootstrap_payload,
     dashboard_hot_component,
     dashboard_hot_components,
+    dashboard_nav_pair_payload,
     sync_otec_price,
 )
 from performance_repository import PerformanceD1Repository, PerformanceD1WriteRepository
@@ -25,6 +26,7 @@ SECURITY_HEADERS = {
 CACHE_POLICIES = {
     "/api/health": ("no-store", "no-store"),
     "/api/dashboard/bootstrap": ("public, max-age=15", "public, max-age=60, stale-while-revalidate=120"),
+    "/api/dashboard/nav-pair": ("public, max-age=15", "public, max-age=60, stale-while-revalidate=120"),
     "/api/dashboard/summary": ("public, max-age=15", "public, max-age=60, stale-while-revalidate=120"),
     "/api/dashboard/report-status": ("public, max-age=30", "public, max-age=120, stale-while-revalidate=300"),
     "/api/dashboard/runtime-status": ("public, max-age=15", "public, max-age=30, stale-while-revalidate=60"),
@@ -197,6 +199,11 @@ async def health(request: Request, response: Response) -> dict[str, str]:
 @app.get("/api/dashboard/bootstrap")
 async def get_dashboard_bootstrap(request: Request) -> dict:
     return await dashboard_bootstrap_payload(_repository(request))
+
+
+@app.get("/api/dashboard/nav-pair")
+async def get_dashboard_nav_pair(request: Request) -> dict:
+    return await dashboard_nav_pair_payload(_repository(request))
 
 
 @app.get("/api/dashboard/summary")
