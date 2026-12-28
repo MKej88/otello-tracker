@@ -10,6 +10,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "workers-py==1.17.9",
+  "workers-py==1.17.10",
   "workers-runtime-sdk==1.9.7",
 ]
