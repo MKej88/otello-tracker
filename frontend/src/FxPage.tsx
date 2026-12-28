@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 
 import {
@@ -12,6 +12,9 @@ import { displayedFxMovement, fxStatusLabel, waitingForOsloClose, type BemobiAft
 import { fxDistribution, fxExposurePerRate, fxScenario, fxHistoricalInsight } from "./fxInvestorModel";
 import FxMacroCard from "./FxMacroCard";
 import BemobiOperationalFxCard from "./BemobiOperationalFxCard";
+import { DataChart } from "./DataChart";
+import { ChartPeriodPicker } from "./ChartPeriodPicker";
+import { chartSegments, CHART_DAY } from "./chartScale";
 import "./fx-page.css";
 
 const REFRESH_MS = 10 * 60 * 1000;
@@ -159,125 +162,42 @@ function rangeStats(points: FxPoint[]) {
   return { low, high, average, percentile };
 }
 
-function chartPath(
-  points: LinePoint[],
-  domainDates: string[],
-  min: number,
-  max: number,
-  width: number,
-  height: number,
-  padX: number,
-  padY: number,
-) {
-  if (points.length < 2 || domainDates.length < 2) return "";
-  const span = Math.max(max - min, 0.000001);
-  const datePositions = new Map(domainDates.map((day, index) => [day, index]));
-  return points.flatMap((point, index) => {
-    const domainIndex = datePositions.get(point.date);
-    if (domainIndex == null) return [];
-    const x = padX + domainIndex / (domainDates.length - 1) * (width - padX * 2);
-    const y = padY + (max - point.value) / span * (height - padY * 2);
-    return [`${index === 0 ? "M" : "L"}${x.toFixed(2)},${y.toFixed(2)}`];
-  }).join(" ");
-}
-
-function nearestLineByDate(series: LinePoint[], dates: string[]) {
-  const lookup = new Map(series.map((point) => [point.date, point.value]));
-  return dates.flatMap((date) => {
-    const value = lookup.get(date);
-    return finite(value) ? [{ date, value }] : [];
-  });
-}
-
 function FxChart({ ma50All, ma200All, series, range, mode, exposure, showReferences, median }: {
   ma50All: LinePoint[]; ma200All: LinePoint[];
   series: FxPoint[]; range: RangeKey; mode: "rate" | "nav"; exposure: number | null; showReferences: boolean; median: number | null;
 }) {
-  const endDate = series[series.length - 1]?.date;
-  const filtered = useMemo(
-    () => endDate ? periodSeries(series, range, endDate) : [],
-    [series, range, endDate],
-  );
-  const chartContainer = useRef<HTMLDivElement>(null);
-  const [chartWidth, setChartWidth] = useState(1000);
-  const hasHistory = filtered.length >= 2 && (mode === "rate" || exposure != null);
+  const endDate = series.at(-1)?.date;
+  const filtered = useMemo(() => endDate ? periodSeries(series, range, endDate) : [], [series, range, endDate]);
+  if (filtered.length < 2 || (mode === "nav" && exposure == null)) {
+    return <div className="fxChartEmpty">{mode === "nav" && exposure == null ? "Bemobi-eksponering mangler" : "Ikke nok historikk i valgt periode"}</div>;
+  }
 
-  // Match SVG coordinates to the available width so chart labels remain
-  // readable on mobile rather than shrinking a 1000px viewBox.
-  useLayoutEffect(() => {
-    if (!hasHistory || !chartContainer.current) return;
-    const container = chartContainer.current;
-    const measure = () => {
-      const next = Math.max(240, Math.round(container.getBoundingClientRect().width));
-      setChartWidth((previous) => previous === next ? previous : next);
-    };
-    measure();
-    if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(measure);
-      observer.observe(container);
-      return () => observer.disconnect();
-    }
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [hasHistory]);
-
-  if (!hasHistory) return <div className="fxChartEmpty">{mode === "nav" && exposure == null ? "Bemobi-eksponering mangler" : "Ikke nok historikk i valgt periode"}</div>;
-
-  const dates = filtered.map((point) => point.date);
   const base = filtered[0].brl_nok;
-  const transform = (value: number) => mode === "rate" ? value : (value - base) * (exposure ?? 0);
-  const spotLine = filtered.map((point) => ({ date: point.date, value: transform(point.brl_nok) }));
-  const ma50 = showReferences && mode === "rate" ? nearestLineByDate(ma50All, dates) : [];
-  const ma200 = showReferences && mode === "rate" ? nearestLineByDate(ma200All, dates) : [];
-  const reference = showReferences && mode === "rate" ? median : mode === "nav" ? 0 : null;
-  const allValues = [
-    ...spotLine.map((point) => point.value),
-    ...ma50.map((point) => point.value),
-    ...ma200.map((point) => point.value),
-    ...(reference == null ? [] : [reference]),
-  ];
-  const minRaw = Math.min(...allValues);
-  const maxRaw = Math.max(...allValues);
-  const padding = Math.max((maxRaw - minRaw) * 0.12, 0.015);
-  const min = minRaw - padding;
-  const max = maxRaw + padding;
-  const width = chartWidth;
-  const height = width < 620 ? 270 : 330;
-  const padX = width < 620 ? 54 : 62;
-  const padY = 24;
-  const grid = Array.from({ length: 5 }, (_, index) => max - index / 4 * (max - min));
-  const labelIndices = [...new Set([0, Math.round((filtered.length - 1) / 2), filtered.length - 1])];
-
-  return (
-    <div className="fxChartWrap" ref={chartContainer}>
-      <svg className="fxChart" role="img" viewBox={`0 0 ${width} ${height}`} aria-label={`${mode === "rate" ? "BRL/NOK" : "Isolert valutaeffekt per OTEC-aksje"} ${range}`}>
-        {grid.map((value) => {
-          const y = padY + (max - value) / (max - min) * (height - padY * 2);
-          return (
-            <g key={value}>
-              <line className="fxGridLine" x1={padX} x2={width - padX} y1={y} y2={y} />
-              <text className="fxAxisLabel" x={padX - 10} y={y + 4} textAnchor="end">{number(value, 2)}{mode === "nav" ? " kr" : ""}</text>
-            </g>
-          );
-        })}
-        {reference != null && <line className="fxChartReference" x1={padX} x2={width - padX} y1={padY + (max - reference) / (max - min) * (height - padY * 2)} y2={padY + (max - reference) / (max - min) * (height - padY * 2)} />}
-        <path className="fxLine fxLineSpot" d={chartPath(spotLine, dates, min, max, width, height, padX, padY)} />
-        {ma50.length > 1 ? <path className="fxLine fxLineMa50" d={chartPath(ma50, dates, min, max, width, height, padX, padY)} /> : null}
-        {ma200.length > 1 ? <path className="fxLine fxLineMa200" d={chartPath(ma200, dates, min, max, width, height, padX, padY)} /> : null}
-        {labelIndices.map((index) => {
-          const point = filtered[index];
-          const x = padX + index / (filtered.length - 1) * (width - padX * 2);
-          return <text className="fxAxisLabel" key={`${point.date}-${index}`} x={x} y={height - 4} textAnchor={index === 0 ? "start" : index === filtered.length - 1 ? "end" : "middle"}>{dateLabel(point.date).slice(0, 5)}</text>;
-        })}
-      </svg>
-      <div className="fxLegend" aria-hidden="true">
-        <span><i className="spot" />{mode === "rate" ? "BRL/NOK" : "Valutaeffekt / OTEC"}</span>
-        {ma50.length > 1 && <span><i className="ma50" />50 dager</span>}
-        {ma200.length > 1 && <span><i className="ma200" />200 dager</span>}
+  const spot = filtered.map(point => ({
+    x: Date.parse(point.date), value: mode === "rate" ? point.brl_nok : (point.brl_nok - base) * (exposure ?? 0),
+  }));
+  const maSeries = showReferences && mode === "rate" ? [
+    { label: "50 dager", tone: "secondary" as const, points: ma50All, legend: "ma50" },
+    { label: "200 dager", tone: "warning" as const, points: ma200All, legend: "ma200" },
+  ].flatMap(item => {
+    const values = new Map(item.points.map(point => [point.date, point.value]));
+    const samples = filtered.map(point => ({ x: Date.parse(point.date), value: values.get(point.date) }));
+    return samples.filter(point => finite(point.value)).length > 1
+      ? [{ ...item, segments: chartSegments(samples, 7 * CHART_DAY), markLatest: false, style: "reference" as const }] : [];
+  }) : [];
+  const reference = mode === "nav" ? 0 : showReferences ? median : null;
+  const label = mode === "rate" ? "BRL/NOK" : "Valutaeffekt / OTEC";
+  return <div className="fxChartWrap">
+    <DataChart key={range + mode} className="fxChart" label={mode === "rate" ? label : "Isolert valutaeffekt per OTEC-aksje"}
+      series={[{ label, segments: chartSegments(spot, 7 * CHART_DAY) }, ...maSeries]}
+      unit={mode === "rate" ? "NOK" : "kr"} precision={mode === "rate" ? 4 : 2}
+      references={reference == null ? undefined : [{ value: reference, solid: mode === "nav" }]}
+      legend={<div className="fxLegend">
+        <span><i className="spot" />{label}</span>
+        {maSeries.map(item => <span key={item.label}><i className={item.legend} />{item.label}</span>)}
         {reference != null && <span><i className="reference" />{mode === "rate" ? "1-årsmedian ved siste dagskurs" : "Periodestart"}</span>}
-      </div>
-    </div>
-  );
+      </div>} />
+  </div>;
 }
 
 function DriverRow({ label, value, explanation, scale }: { label: string; value: number; explanation: string; scale: number }) {
@@ -460,9 +380,8 @@ export default function FxPage() {
       <section className="card fxHistoryCard">
         <div className="fxSectionHead">
           <div><span className="label">HISTORIKK</span><h2>Valutautvikling</h2></div>
-          <div className="periodButtons fxRangeButtons" role="group" aria-label="Velg periode">
-            {ranges.map((item) => <button className={range === item ? "active" : ""} aria-pressed={range === item} key={item} onClick={() => setRange(item)} type="button">{item === "1W" ? "1U" : item === "1Y" ? "1Å" : item === "3Y" ? "3Å" : item === "5Y" ? "5Å" : item}</button>)}
-          </div>
+          <ChartPeriodPicker className="fxRangeButtons" selected={range} onChange={setRange}
+            options={ranges.map(key => ({ key, label: ({ "1W": "1 u", "1M": "1 mnd", "3M": "3 mnd", "6M": "6 mnd", YTD: "YTD", "1Y": "1 år", "3Y": "3 år", "5Y": "5 år" })[key] }))} />
         </div>
         <div className="fxChartControls">
           <div className="periodButtons" role="group" aria-label="Grafvisning">
@@ -522,9 +441,11 @@ export default function FxPage() {
         <article className="card fxDriverCard">
           <div className="fxSectionHead compact">
             <div><span className="label">VALUTAEFFEKT PÅ BEMOBI</span><h2>Hva driver BRL/NOK?</h2></div>
-            <div className="periodButtons fxDriverButtons">
-              {(["d1", "m1", "ytd", "y1"] as const).map(key => <button key={key} className={driverPeriod === key ? "active" : ""} aria-pressed={driverPeriod === key} onClick={() => setDriverPeriod(key)} type="button">{{d1:"1D",m1:"1M",ytd:"YTD",y1:"1Å"}[key]}</button>)}
-            </div>
+            <ChartPeriodPicker className="fxDriverButtons" label="Velg periode for valutadrivere"
+              selected={driverPeriod} onChange={setDriverPeriod} options={[
+                { key: "d1", label: "1 d" }, { key: "m1", label: "1 mnd" },
+                { key: "ytd", label: "YTD" }, { key: "y1", label: "1 år" },
+              ]} />
           </div>
           <div className={`fxDriverHeadline ${investorTone}`}>
             <strong className="numeric">BRL/NOK {finite(displayedTotal) && displayedTotal < 0 ? "↓" : finite(displayedTotal) && displayedTotal > 0 ? "↑" : "→"} {signedPct(displayedTotal).replace(/[+-]/, "")}</strong>
