@@ -1,5 +1,7 @@
+import { DataChart } from "./DataChart";
+import { chartSegments } from "./chartScale";
 import MobileDetails from "./MobileDetails";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import BemobiResultSurprise, { type ResultSurprise } from "./BemobiResultSurprise";
 import BemobiCapitalAllocation, { type CapitalAllocation } from "./BemobiCapitalAllocation";
 import BemobiValuationHistory, { type ValuationHistory } from "./BemobiValuationHistory";
@@ -149,58 +151,23 @@ function metricTone(input: number | null | undefined) {
 }
 
 function QuarterChart({ title, unit, points }: { title: string; unit: string; points: { period: string; amount: number | null }[] }) {
-  const panel = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(360);
-  useEffect(() => {
-    const node = panel.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(entries => {
-      const measured = entries[0]?.contentRect.width;
-      if (measured && measured > 0) setWidth(Math.max(240, Math.floor(measured)));
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const amounts = points.flatMap(p => p.amount == null || !Number.isFinite(p.amount) ? [] : [p.amount]);
-  const isMargin = unit === "%";
-  const rawLow = Math.min(0, ...amounts), rawHigh = Math.max(0, ...amounts);
-  const rough = Math.max(1, (rawHigh - rawLow) / 3);
-  const power = 10 ** Math.floor(Math.log10(rough));
-  const increment = ([1, 2, 5, 10].find(n => n * power >= rough) ?? 10) * power;
-  const low = Math.floor(rawLow / increment) * increment;
-  const high = Math.max(low + increment, Math.ceil((rawHigh + increment * .12) / increment) * increment);
-  const top = 14, bottom = 121, left = 35, right = width - 10;
-  const y = (amount: number) => bottom - (amount - low) / (high - low) * (bottom - top);
-  const step = (right - left) / Math.max(1, points.length);
-  const x = (index: number) => left + (index + .5) * step;
-  const ticks = Array.from({length: Math.round((high - low) / increment) + 1}, (_, n) => low + n * increment);
-  const segments = points.flatMap((p, index) => {
-    const previous = points[index - 1];
-    return index && previous?.amount != null && Number.isFinite(previous.amount) && p.amount != null && Number.isFinite(p.amount)
-      ? [{ x1: x(index - 1), y1: y(previous.amount), x2: x(index), y2: y(p.amount) }] : [];
+  const samples = points.map((point, x) => ({ x, value: point.amount }));
+  const segments = chartSegments(samples);
+  const categories = points.map(({ period }, x) => {
+    const label = /^([1-4])Q(\d{2})$/.exec(period);
+    return { x, label: label ? `Q${label[1]} ${label[2]}` : period };
   });
-  return <div className="bemobiTrendPanel" ref={panel}>
+  return <div className="bemobiTrendPanel">
     <h3>{title} <small>{unit}</small></h3>
-    {amounts.length === 0 ? <p className="bemobiCleanNote">Ingen sammenlignbare kvartalstall tilgjengelig.</p> :
-    <svg viewBox={`0 0 ${width} 158`} role="img" aria-label={`${title}, ${unit}. ${points.map(p => `${p.period}: ${value(p.amount)}`).join(", ")}`}>
-      {ticks.map(tick => <g key={tick}><line className="bemobiChartGrid" x1={left} y1={y(tick)} x2={right} y2={y(tick)} /><text className="bemobiChartAxis" x={left - 5} y={y(tick) + 3} textAnchor="end">{value(tick, 0)}</text></g>)}
-      {isMargin && segments.map((line, index) => <line key={index} className="bemobiTrendLine" {...line} />)}
-      {points.map((point, index) => {
-        const px = x(index), amount = point.amount;
-        const valid = amount != null && Number.isFinite(amount);
-        const label = /^([1-4])Q(\d{2})$/.exec(point.period);
-        const barWidth = Math.min(38, step * .58);
-        return <g key={point.period}>
-          {!valid ? <text className="bemobiChartAxis" x={px} y={bottom - 5} textAnchor="middle">–</text> : <>
-            {isMargin ? <circle className="bemobiChartBar" cx={px} cy={y(amount)} r={3}><title>{`${point.period}: ${value(amount)} ${unit}`}</title></circle> :
-              <rect className="bemobiChartBar" x={px - barWidth / 2} y={Math.min(y(amount), y(0))} width={barWidth} height={Math.abs(y(amount) - y(0))} rx={2}><title>{`${point.period}: ${value(amount)} ${unit}`}</title></rect>}
-            {step >= 32 && <text className="bemobiChartValue" x={px} y={amount >= 0 ? y(amount) - 5 : Math.min(bottom - 2, y(amount) + 11)} textAnchor="middle">{value(amount, isMargin ? 1 : 0)}</text>}
-          </>}
-          <text className="bemobiChartAxis" x={px} y={136} textAnchor="middle">{label ? "Q" + label[1] : point.period}</text>
-          {label && <text className="bemobiChartYear" x={px} y={150} textAnchor="middle">{label[2]}</text>}
-        </g>;
-      })}
-    </svg>}
+    {segments.length === 0 ? <p className="bemobiCleanNote">Ingen sammenlignbare kvartalstall tilgjengelig.</p> :
+      <DataChart label={title} unit={unit} size="compact" includeZero={unit !== "%"}
+        categories={categories} xDomain={[-.5, points.length - .5]} formatX={x => points[x].period}
+        series={[{ label: title, segments, shape: unit === "%" ? "line" : "bar" }]}
+        backdrop={({ x, y, left, right, bottom }) => (right - left) / points.length >= 38 &&
+          segments.flat().map(point => <text key={point.x} className="dataChartValue" x={x(point.x)} textAnchor="middle"
+            y={point.value >= 0 ? y(point.value) - 6 : Math.min(bottom - 2, y(point.value) + 13)}>
+            {value(point.value, unit === "%" ? 1 : 0)}
+          </text>)} />}
   </div>;
 }
 

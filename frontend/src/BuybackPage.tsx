@@ -7,6 +7,8 @@ import { usePollingResource } from "./usePollingResource";
 import type { MarketQuotePayload } from "./marketQuoteModel";
 import { simulateBuyback, priceGate, verifiedProgress, completionTempos, type BuybackProgressPoint } from "./buybackAnalysisModel";
 import { BuybackProgressChart } from "./BuybackProgressChart";
+import { DataChart } from "./DataChart";
+import { chartSegments, CHART_DAY } from "./chartScale";
 import { BuybackProgramHistory, type ProgramHistoryPayload } from "./BuybackHistoryCards";
 import { BuybackForecastArchive } from "./BuybackForecastArchive";
 import "./buyback-page.css";
@@ -39,6 +41,7 @@ type LatestWeek = {
   cumulative_program_amount_nok?: string | number | null;
   treasury_shares_after?: number | null;
   market_volume_shares?: number | null;
+  daily_market_volume?: { date: string; shares: number }[];
   volume_share_pct?: number | null;
   safe_harbour_capacity_shares?: number | null;
   safe_harbour_utilization_pct?: number | null;
@@ -262,6 +265,11 @@ export default function BuybackPage() {
   const program = data?.program;
   const latest = data?.latest_week;
   const shares = data?.shares;
+  const marketVolume = chartSegments((latest?.daily_market_volume ?? []).map(point => ({
+    x: Date.parse(point.date), value: point.shares,
+  })));
+  const firstVolumeDay = Date.parse(latest?.period_start ?? "");
+  const lastVolumeDay = Date.parse(latest?.trade_date ?? "");
   const forecast = data?.forecast;
   const estimate = forecast?.estimate;
   const volume = forecast?.volume_model;
@@ -396,7 +404,7 @@ export default function BuybackPage() {
           <div className="cardHeader"><div><span className="label">Fremdrift</span><h2>Akkumulerte tilbakekjøp</h2></div></div>
           <BuybackProgressChart points={actualPoints} maximum={maximum} tempos={completed?[]:tempos} deadline={completed?null:program?.end_date}/>
           {!completed&&<><div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:remaining===0?"Kjøpsgrense nådd":projectionBlock??t.reason??"Venter på prognose"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
-          <p className="accuracyNote">Faktisk serie bruker rapporterte akkumulerte aksjer fra samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
+          <p className="accuracyNote">Trinnene viser rapportert akkumulert kjøp på datoene i samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
           {!canProject&&<p className="accuracyNote">Ingen fremskrivning: krever tilgjengelig kurs under/ved gjeldende pristak, fersk prognose og avstemt kjøpshistorikk.</p>}</>}
         </article>
         {!completed&&<article className="card cardStandard buybackDetail">
@@ -456,6 +464,19 @@ export default function BuybackPage() {
             <div><span>Safe Harbour-kapasitet</span><strong className="numeric">{count(latest?.safe_harbour_capacity_shares)}</strong></div>
             <div><span>Utnyttet av estimert kapasitet</span><strong className="numeric">{value(latest?.safe_harbour_utilization_pct, 1)} %</strong></div>
           </div>
+          {marketVolume.length > 0 && <>
+            <p className="buybackVolumeHeading"><strong>Daglig handelsvolum · OTEC</strong></p>
+            <DataChart label="Daglig handelsvolum i rapportert kjøpsperiode" size="compact" unit="aksjer"
+              precision={0} includeZero
+              categories={marketVolume.flat().map(point => ({
+                x: point.x, label: dateLabel(new Date(point.x).toISOString().slice(0, 10)).slice(0, 5),
+              }))}
+              xDomain={Number.isFinite(firstVolumeDay) && Number.isFinite(lastVolumeDay)
+                ? [firstVolumeDay - CHART_DAY / 2, lastVolumeDay + CHART_DAY / 2] : undefined}
+              series={[{ label: "Euronext", segments: marketVolume, shape: "bar", tone: "secondary" }]}
+              formatAxis={(amount, step) => step >= 1000 ? value(amount / 1000, 0) + " tusen" : count(amount)} />
+            <p className="accuracyNote">Observerte dagsvolumer fra Euronext i den rapporterte kjøpsperioden.</p>
+          </>}
         </article>
 
         {!completed&&<article className="card cardStandard buybackDetail forecastCard">

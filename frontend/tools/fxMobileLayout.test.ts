@@ -6,12 +6,12 @@ const page = readFileSync(new URL("../src/FxPage.tsx", import.meta.url), "utf8")
 const css = readFileSync(new URL("../src/fx-page.css", import.meta.url), "utf8");
 
 test("BRL/NOK chart sizes its viewBox to the available width", () => {
-  assert.match(page, /useLayoutEffect\(/);
-  assert.match(page, /ResizeObserver\(measure\)/);
-  assert.match(page, /const width = chartWidth;/);
-  assert.match(page, /const height = width < 620 \? 270 : 330;/);
-  assert.match(page, /viewBox={`0 0 \$\{width\} \$\{height\}`}/);
-  assert.match(css, /\.fxChart\s*\{\s*height: auto;\s*min-height: 0;/);
+  const chart = readFileSync(new URL("../src/DataChart.tsx", import.meta.url), "utf8");
+  const chartCss = readFileSync(new URL("../src/chart.css", import.meta.url), "utf8");
+  assert.match(page, /<DataChart key={range \+ mode}/);
+  assert.match(chart, /ResizeObserver\(measure\)/);
+  assert.match(chart, /viewBox={/);
+  assert.match(chartCss, /\.dataChartSvg\s*\{[^}]*height: auto;[^}]*width: 100%;/s);
 });
 
 test("sensitivity cells keep the five original financial columns as mobile labels", () => {

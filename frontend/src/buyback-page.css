@@ -197,17 +197,8 @@
 .buybackHeroFacts strong,.buybackTempoGrid strong { display:block; margin-top:5px; font-size:16px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .buybackHeroFacts small,.buybackTempoGrid small { display:block; margin-top:5px; color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
 .buybackTempoGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr)); gap:8px; margin-top:10px; }
-.buybackProgressChart { container-type:inline-size; min-width:0; }
-.buybackProgressChart svg { width:100%; display:block; margin-top:12px; }
-.buybackProgressChart svg text { font-size:14px; fill:var(--ot-text-secondary); }
-.buybackGraphGrid { stroke:var(--ot-border-soft); }
-.buybackGraphLimit { stroke:var(--ot-warning); stroke-dasharray:5 4; vector-effect:non-scaling-stroke; }
-.buybackGraphDeadline { stroke:var(--ot-text-muted); stroke-dasharray:3 4; }
-.buybackGraphActual,.buybackGraphForecast { fill:none; stroke-width:2.5; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
-.buybackGraphActual { stroke:var(--ot-positive); }
-.buybackGraphActualDot { fill:var(--ot-positive); }
-.buybackGraphForecast { stroke:var(--ot-accent-strong); stroke-dasharray:5 4; }
-.buybackGraphBand { fill:var(--ot-chart-band); }
+.buybackProgressChart { margin-top: 12px; }
+.buybackVolumeHeading { margin: 16px 0 0; font-size: var(--ot-type-body); }
 .buybackGraphLegend { display:flex; flex-wrap:wrap; gap:8px 12px; color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
 .buybackGraphLegend span::before { content:""; display:inline-block; width:12px; height:3px; vertical-align:middle; margin-right:5px; background:var(--ot-positive); }
 .buybackGraphLegend .limit::before { background:var(--ot-warning); }
@@ -225,11 +216,6 @@
 .buybackReset { color:var(--ot-accent-strong); background:transparent; border:1px solid var(--ot-border-soft); border-radius:7px; padding:7px 10px; cursor:pointer; }
 .buybackScenarioResults strong.positive,.buybackRows strong.positive { color:var(--ot-positive); }
 .buybackScenarioResults strong.negative,.buybackRows strong.negative { color:var(--ot-negative); }
-@container (max-width:440px) {
-  .buybackProgressChart svg text { font-size:19px; }
-  .buybackProgressChart .buybackMinorTick { display:none; }
-}
-
 .buybackProgramTable { min-width:1050px; }
 .buybackHistoryLinks { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
 .buybackHistoryLinks a { color:var(--ot-accent-strong); }

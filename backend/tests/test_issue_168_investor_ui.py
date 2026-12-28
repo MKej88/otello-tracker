@@ -38,7 +38,8 @@ def test_issue_168_has_all_requested_periods_and_nav_views() -> None:
     assert "Siste kjente aksjeantall" in nav
     assert "shareBasisTooltip" in nav
     assert "Rabatt til NAV" in history
-    assert "axisLabel" in history
+    assert "<DataChart" in history
+    assert "dataChartAxis" in (FRONTEND / "DataChart.tsx").read_text(encoding="utf-8")
     assert "Rabatt / premie" in history
     assert 'NAV: "NAV"' in views
     assert "BRL/NOK" in overview

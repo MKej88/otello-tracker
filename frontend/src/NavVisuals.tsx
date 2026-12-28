@@ -1,3 +1,4 @@
+import { DataChart } from "./DataChart";
 import { buildNavBridge, finite, visualDomain, waterfallDomain, type DiscountStatistics, type VisualItem } from "./navVisualModel";
 import { percentileAssessment } from "./percentileAssessment";
 import { formatNumber, formatDate } from "./uiFormat";
@@ -50,43 +51,29 @@ export function NavWaterfallChart({ start, end, drivers }: { start?: number | nu
   const bars = buildNavBridge(start, end, drivers);
   if (!bars) return <p className="dataNotice">Fossediagrammet krever komplett NAV og tilgjengelige verdidrivere.</p>;
   const { low, high, ticks, baseline } = waterfallDomain(bars);
-  const width = Math.max(640, bars.length * 76 + 64);
-  const height = 320, left = 52, right = 16, top = 25, bottom = 74;
-  const plotBottom = height - bottom;
-  const slot = (width - left - right) / bars.length;
-  const barWidth = Math.min(43, slot * 0.58);
-  const center = (i: number) => left + (i + 0.5) * slot;
-  const y = (n: number) => top + (high - n) / (high - low) * (plotBottom - top);
+  const categories = bars.map((bar, x) => ({ x, label: waterfallLabel(bar.label) }));
   return <div className="navVisualBlock navWaterfallCard">
     <p className="navVisualCaption">Fossediagram · kr per aksje · hver endring bygger på forrige nivå</p>
     <div className="navWaterfallScroll" tabIndex={0} role="region" aria-label="Fossediagram, kan rulles sidelengs">
-      <svg className="navWaterfallSvg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img"
-        aria-label={`NAV fra ${kr(start)} til ${kr(end)}. ${bars.filter(b => !b.total).map(b => b.label + ": " + signedKr(b.amount)).join("; ")}`}>
-        {ticks.map(tick => <g key={tick}>
-          <line className="navWaterfallGrid" x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} />
-          <text className="navWaterfallAxis" x={left - 8} y={y(tick) + 4} textAnchor="end">{fmt(tick, high - low >= 10 ? 1 : 2)}</text>
-        </g>)}
-        {bars.map((bar, i) => {
-          const from = bar.total ? baseline : bar.from;
-          const to = bar.to;
-          const yTop = Math.min(y(from), y(to));
-          const barHeight = Math.abs(y(from) - y(to));
-          const tone = bar.total ? "asset" : bar.amount < 0 ? "loss" : "gain";
-          const cx = center(i);
-          const label = waterfallLabel(bar.label);
-          return <g key={bar.key}>
-            <title>{bar.label}: {bar.total ? kr(bar.amount) : signedKr(bar.amount)}</title>
-            {i > 0 && <line className="navWaterfallConnector"
-              x1={center(i - 1) + barWidth / 2} x2={cx - barWidth / 2}
-              y1={y(bars[i - 1].to)} y2={y(bars[i - 1].to)} />}
-            {barHeight >= 1 ? <rect className={`navVisualFill ${tone}`} x={cx - barWidth / 2} y={yTop} width={barWidth} height={barHeight} rx="2" />
-              : <line className={`navWaterfallTiny ${tone}`} x1={cx - barWidth / 2} x2={cx + barWidth / 2} y1={y(to)} y2={y(to)} />}
-            <text className={`navWaterfallValue ${tone}`} x={cx} y={yTop - 7} textAnchor="middle">{bar.total ? fmt(bar.amount) : signedKr(bar.amount).replace(" kr", "")}</text>
-            <text className="navWaterfallLabel" x={cx + 4} y={plotBottom + 13}
-              transform={`rotate(-32 ${cx + 4} ${plotBottom + 13})`} textAnchor="end">{label.length > 20 ? label.slice(0, 18) + "…" : label}</text>
-          </g>;
-        })}
-      </svg>
+      <DataChart className="navWaterfallPlot" label={`NAV fra ${kr(start)} til ${kr(end)}`} unit="kr"
+        categories={categories} xDomain={[-.5, bars.length - .5]}
+        formatX={index => bars[index].label}
+        yAxis={{ min: low, max: high, ticks, step: (high - low) / (ticks.length - 1) }}
+        series={bars.map((bar, x) => ({
+          label: bar.total ? "NAV per aksje" : "Bidrag per aksje",
+          segments: [[{ x, value: bar.to, from: bar.total ? baseline : bar.from, displayValue: bar.total ? kr(bar.amount) : signedKr(bar.amount) }]],
+          shape: "bar", tone: bar.total ? "primary" : bar.amount < 0 ? "negative" : "positive", markLatest: false,
+        }))}
+        backdrop={({ x, y, top, barWidth }) => <>
+          {bars.slice(1).map((bar, index) =>
+            <line key={bar.key} className="dataChartReference" x1={x(index) + barWidth / 2} x2={x(index + 1) - barWidth / 2}
+              y1={y(bars[index].to)} y2={y(bars[index].to)} />)}
+          {bars.map((bar, index) => <text key={bar.key} className="dataChartValue" x={x(index)} textAnchor="middle"
+            y={Math.max(top - 5, Math.min(y(bar.total ? baseline : bar.from), y(bar.to)) - 6)}>
+            {bar.total ? fmt(bar.amount) : signedKr(bar.amount).replace(" kr", "")}
+          </text>)}
+        </>}
+      />
     </div>
     <p className="navVisualCaption">{baseline !== 0 ? "Avkortet Y-akse. " : ""}Blå: total NAV · grønn: positivt bidrag · rød: negativt bidrag. Fullstendige verdier og forklaringer i tabellen nedenfor.</p>
   </div>;
