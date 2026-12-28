@@ -41,12 +41,6 @@ function signedPp(value?: number | null) {
   return `${sign}${formatNumber(Math.abs(value), 1)} pp`;
 }
 
-function PeriodButtons({ selected, onChange }: { selected: InvestorPeriod; onChange: (period: InvestorPeriod) => void }) {
-  const periods = investorPeriods();
-  return <ChartPeriodPicker options={periods} selected={selected.key}
-    onChange={key => onChange(periods.find(period => period.key === key)!)} label="Velg historikkperiode" />;
-}
-
 function HistoryChart({ points, stats, mode, fullDaily, median90 = [], median365 = [], eventGroups = [], onEventSelect }: {
   points: Point[]; stats: Statistics; mode: "value" | "discount"; fullDaily: boolean;
   median90?: RollingPoint[]; median365?: RollingPoint[]; eventGroups?: HistoryEventGroup[]; onEventSelect?: (group: HistoryEventGroup) => void;
@@ -257,7 +251,11 @@ export default function EstimatedHistoryPage() {
           <h2>NAV, aksjekurs og historisk verdsettelse</h2>
           <p>Basert på historiske NAV-beregninger, markedsdata og valutakurser. Kun datoer med godt nok datagrunnlag brukes.</p>
         </div>
-        <PeriodButtons selected={period} onChange={next=>{setPeriod(next);setSelectedGroup(null);}} />
+        <ChartPeriodPicker label="Velg historikkperiode" options={periods} selected={period.key}
+          onChange={key => {
+            setPeriod(periods.find(option => option.key === key)!);
+            setSelectedGroup(null);
+          }} />
       </section>
 
       {failed && !data && <ResourceNotice kind="error">Kunne ikke hente NAV-historikk.</ResourceNotice>}

@@ -19,7 +19,7 @@ export function chartSegments(samples: readonly ChartSample[], maxGap = Infinity
   return segments;
 }
 
-export function chartYAxis(values: readonly number[], divisions: number, includeZero = false) {
+export function chartYAxis(values: readonly number[], divisions: number, includeZero = false, minimumStep = 0) {
   let min = Infinity, max = -Infinity;
   for (const value of values) {
     if (!Number.isFinite(value)) continue;
@@ -32,7 +32,7 @@ export function chartYAxis(values: readonly number[], divisions: number, include
   const padding = span > 0 ? span * .05 : Math.max(Math.abs(max) * .025, .01);
   const low = includeZero && min === 0 ? 0 : min - padding;
   const high = includeZero && max === 0 && span > 0 ? 0 : max + padding;
-  const rough = (high - low) / divisions;
+  const rough = Math.max(minimumStep, (high - low) / divisions);
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step = ([1, 2, 2.5, 5, 10].find(n => n * magnitude >= rough) ?? 10) * magnitude;
   const first = Math.floor(low / step), last = Math.ceil(high / step);

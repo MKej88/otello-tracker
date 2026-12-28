@@ -441,9 +441,11 @@ export default function FxPage() {
         <article className="card fxDriverCard">
           <div className="fxSectionHead compact">
             <div><span className="label">VALUTAEFFEKT PÅ BEMOBI</span><h2>Hva driver BRL/NOK?</h2></div>
-            <div className="periodButtons fxDriverButtons">
-              {(["d1", "m1", "ytd", "y1"] as const).map(key => <button key={key} className={driverPeriod === key ? "active" : ""} aria-pressed={driverPeriod === key} onClick={() => setDriverPeriod(key)} type="button">{{d1:"1D",m1:"1M",ytd:"YTD",y1:"1Å"}[key]}</button>)}
-            </div>
+            <ChartPeriodPicker className="fxDriverButtons" label="Velg periode for valutadrivere"
+              selected={driverPeriod} onChange={setDriverPeriod} options={[
+                { key: "d1", label: "1 d" }, { key: "m1", label: "1 mnd" },
+                { key: "ytd", label: "YTD" }, { key: "y1", label: "1 år" },
+              ]} />
           </div>
           <div className={`fxDriverHeadline ${investorTone}`}>
             <strong className="numeric">BRL/NOK {finite(displayedTotal) && displayedTotal < 0 ? "↓" : finite(displayedTotal) && displayedTotal > 0 ? "↑" : "→"} {signedPct(displayedTotal).replace(/[+-]/, "")}</strong>

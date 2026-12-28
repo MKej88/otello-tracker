@@ -135,7 +135,7 @@ export function DataChart({
 
   const drawing = useMemo(() => {
     const axis = yAxis ?? chartYAxis([...prepared.values, ...(references?.map(r => r.value) ?? []), ...(band ?? [])],
-      size === "spark" ? 2 : size === "regular" && width >= 520 ? 5 : 4, includeZero);
+      size === "spark" ? 2 : size === "regular" && width >= 520 ? 5 : 4, includeZero, precision === 0 ? 1 : 0);
     const yTicks = axis.ticks.map(value => ({
       value,
       text: formatAxis?.(value, axis.step) ?? unitValue(formatNumber(value, chartAxisDigits(axis.step)), unit),
@@ -178,7 +178,7 @@ export function DataChart({
       </g>)}
     </>;
     return { plot, content, controls: foreground?.(plot) };
-  }, [prepared, positions, references, band, categories, formatAxis, includeZero, yAxis, unit, size, width, height, first, last, span, intraday, extraTop, backdrop, foreground]);
+  }, [prepared, positions, references, band, categories, formatAxis, includeZero, yAxis, unit, precision, size, width, height, first, last, span, intraday, extraTop, backdrop, foreground]);
 
   const { x, y, left, right, top, bottom } = drawing.plot;
   const activeX = pointerX ?? keyboardX;

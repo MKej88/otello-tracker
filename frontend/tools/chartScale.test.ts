@@ -26,6 +26,7 @@ test("axis ticks use round steps without clipping and keep zero as the origin on
   assert.equal(chartYAxis([100, 5000], 4, true).min, 0);
   assert.equal(chartYAxis([-100, -5000], 4, true).max, 0);
   assert.deepEqual(chartYAxis([0], 4, true).ticks, [0, .0025, .005, .0075, .01]);
+  assert.deepEqual(chartYAxis([0], 4, true, 1).ticks, [0, 1]);
 });
 
 test("calendar ticks depend on the period and available space", () => {
