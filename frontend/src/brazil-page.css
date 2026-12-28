@@ -484,13 +484,7 @@
   color: var(--ot-text-muted);
 }
 
-.brazilSpark {
-  height: 38px;
-  width: 100%;
-  margin: 12px 0 8px;
-  color: var(--ot-chart-secondary);
-  opacity: .9;
-}
+.brazilSpark { margin: 5px 0; }
 
 .brazilSparkEmpty {
   height: 38px;
@@ -739,7 +733,7 @@
 .brazilResearchGrid > *, .brazilDriverCard { min-width: 0; }
 .brazilDriverCard { min-height: 0; }
 .brazilDriverCard:last-child { grid-column: auto; }
-.brazilDriverCard .brazilSpark, .brazilDriverCard .brazilSparkEmpty { margin: 8px 0 3px; height: 32px; }
+.brazilDriverCard .brazilSparkEmpty { margin: 8px 0 3px; height: 32px; }
 .brazilDriverCard p { padding-top: 8px; }
 .brazilDriverMainValue, .brazilRatePath, .brazilActivityPair { margin-top: 10px; }
 .brazilFocusHistory h2, .brazilRevisionCard h2 { margin: 4px 0 12px; font-size: 1.04rem; }
@@ -760,9 +754,7 @@
 @media (max-width: 760px) { .brazilDriverGrid { grid-template-columns: minmax(0,1fr); } }
 
 .brazilMarketCard { min-width: 0; }
-.brazilMarketPeriods { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.brazilMarketPeriods button { font: inherit; font-size: .76rem; padding: 5px 9px; border: 1px solid var(--ot-border-strong); border-radius: 6px; background: var(--ot-surface-raised); color: var(--ot-text); cursor: pointer; }
-.brazilMarketPeriods button[aria-pressed="true"] { font-weight: 700; border-color: var(--ot-text); }
+.brazilMarketCard .chartPeriodPicker { margin-bottom: 10px; }
 .brazilMarketRows { display: grid; gap: 8px; margin: 12px 0; }
 .brazilMarketRow { display: grid; grid-template-columns: minmax(95px,1fr) minmax(40px,2fr) minmax(60px,auto); align-items: center; gap: 8px; font-size: .8rem; }
 .brazilMarketRow strong { text-align: right; white-space: nowrap; }
@@ -788,9 +780,8 @@
 .brazilYieldHeadline { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
 .brazilYieldChanges { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
 .brazilYieldChanges div { display:flex; flex-direction:column; gap:3px; border:1px solid var(--ot-border-strong); border-radius:8px; padding:8px; }
-.brazilYieldChart { display:block; width:100%; height:auto; max-height:260px; }
+.brazilYieldChart { margin-top: 8px; }
 
-/* Focus: sized to its actual plot width, with unit-aware axes and a stable readout. */
 .brazilFocusKpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:8px 0 12px; }
 .brazilFocusKpis > div { min-width:0; display:flex; flex-direction:column; gap:4px; padding:9px; border:1px solid var(--ot-border-soft); border-radius:8px; background:var(--ot-surface-raised); overflow-wrap:anywhere; }
 .brazilFocusKpis span,.brazilFocusKpis small { font-size:.73rem; color:var(--ot-text-muted); }
@@ -798,18 +789,6 @@
 .brazilFocusKpis .brazilFocusCurrent { font-size:1.35rem; }
 .brazilFocusKpis .positive { color:var(--ot-positive); }
 .brazilFocusKpis .negative { color:var(--ot-negative); }
-.brazilFocusPlot { min-width:0; width:100%; }
-.brazilFocusReadout { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:7px 9px; margin:4px 0; border:1px solid var(--ot-border-soft); border-radius:6px; font-size:.78rem; color:var(--ot-text-muted); }
-.brazilFocusReadout strong { color:var(--ot-text); }
-.brazilFocusChart { display:block; width:100%; height:auto; color:var(--ot-chart-secondary); touch-action:pan-y; }
-.brazilFocusChart:focus-visible { outline:2px solid var(--ot-accent-strong); outline-offset:2px; }
-.brazilFocusTick,.brazilFocusAxisLabel { fill:var(--ot-text-muted); font-size:11px; font-variant-numeric:tabular-nums; }
-.brazilFocusGridLine { stroke:var(--ot-border-soft); stroke-dasharray:3 3; }
-.brazilFocusAxisLine { stroke:var(--ot-border-strong); }
-.brazilFocusLine { stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
-.brazilFocusLatestDot { fill:currentColor; stroke:var(--ot-surface-raised); stroke-width:1; }
-.brazilFocusCrosshair line { stroke:var(--ot-text-muted); stroke-dasharray:4 3; }
-.brazilFocusCrosshair circle { fill:currentColor; stroke:var(--ot-surface-raised); stroke-width:1.5; }
 @media (min-width:1200px) { .brazilFocusKpis { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 
 .brazilRevisionYears { display:flex; gap:6px; margin:0 0 8px; }

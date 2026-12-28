@@ -13,7 +13,7 @@ test("Missing, stale and failed refreshes never display a percentage", () => {
   assert.match(statusLabel("missing_reference"), /Mangler kurs/);
 });
 
-test("Chart uses elapsed time and includes zero in positive and negative domains", () => {
+test("Chart preserves source observations on an elapsed-time axis", () => {
   for (const delta of [2, -2, 0]) {
     const chart = movementChart([
       { at: "2026-10-05T14:25:00Z", change_pct: 0 },
@@ -21,9 +21,8 @@ test("Chart uses elapsed time and includes zero in positive and negative domains
       { at: "2026-10-05T15:25:00Z", change_pct: delta },
     ]);
     assert.ok(chart);
-    assert.ok(chart.zeroY >= 8 && chart.zeroY <= 92);
-    assert.equal(Number(chart.line.split(" ")[1].split(",")[0]), 124);
-    assert.doesNotMatch(chart.line, /NaN|Infinity/);
+    assert.equal((chart.points[1].x - chart.start) / (chart.end - chart.start), .25);
+    assert.deepEqual(chart.points.map(point => point.value), [0, delta / 2, delta]);
   }
   assert.equal(movementChart([]), null);
   assert.equal(movementChart([{ at: "invalid", change_pct: 0 }]), null);
@@ -126,14 +125,12 @@ test("Completed overnight FX and OTEC estimates keep the same frozen calculation
   assert.equal(displayedFxEffect(data)?.combined_per_share_nok, 0.20);
   const chart = movementChart(displayedFxEffect(data)?.points);
   assert.ok(chart);
-  assert.equal(chart.end, "2026-11-04T07:45:00Z");
-  assert.doesNotMatch(chart.line, /NaN|Infinity/);
+  assert.equal(chart.points.at(-1)?.x, Date.parse("2026-11-04T07:45:00Z"));
 });
 
 test("Bemobi and FX reuse the same percentage, price and chart layout", () => {
   const component = requireFixture("BemobiAfterOsloCard.tsx");
   const css = requireFixture("bemobi-after-oslo.css");
-  const overviewCss = requireFixture("overview-page.css");
   const bemobiAt = component.indexOf('aria-label="Bemobi siden Oslo Børs stengte"');
   const otecAt = component.indexOf('aria-label="Teoretisk OTEC-effekt fra Bemobi"');
   const fxAt = component.indexOf('aria-label="BRL/NOK over perioden da Oslo Børs var stengt"');
@@ -146,8 +143,7 @@ test("Bemobi and FX reuse the same percentage, price and chart layout", () => {
   assert.match(component, /className="bemobiAfterOsloPrices"/);
   assert.match(css, /\.bemobiAfterOsloMarket\s*\{[^}]*grid-template-rows:/s);
   assert.match(css, /\.bemobiAfterOsloPrices\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/s);
-  assert.match(overviewCss, /\.overviewV3 \.bemobiAfterOsloMarketChartPanel \.bemobiAfterOsloChart/);
-  assert.match(overviewCss, /\.bemobiAfterOsloChartPlaceholder \{ height:72px; \}/);
+  assert.match(component, /<IntradayChart[\s\S]+includeZero/);
 });
 
 test("Oslo opening deadline is displayed once, on BRL/NOK rather than Bemobi", () => {

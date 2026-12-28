@@ -97,19 +97,9 @@
 .historyPercentileAssessment { display:grid; gap:3px; line-height:1.35; }
 .historyPercentileAssessment b { color:var(--ot-text); font-size:13px; }
 .historyDetailGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
-.axisChart { width:100%; overflow:hidden; margin-top:14px; position:relative; }
-.axisChart svg { width:100%; height:auto; min-height:260px; overflow:visible; }
-.axisGrid { stroke:var(--ot-border-soft); stroke-width:1; }
-.axisZero { stroke:var(--ot-text-muted); stroke-width:1.5; stroke-dasharray:6 5; }
-.axisTick { stroke:var(--ot-text-muted); }
-.axisLabel { fill:var(--ot-text-secondary); font-size:var(--ot-type-meta); }
-.axisTitle { fill:var(--ot-text-muted); font-size:var(--ot-type-meta); font-weight:700; }
-.estimatedPriceLine { fill:none; stroke:var(--ot-chart-secondary); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
-.axisPriceLabel, .axisPriceTitle { fill:var(--ot-chart-secondary); }
 .axisChartLegend { display:flex; justify-content:center; gap:22px; margin-top:-2px; color:var(--ot-text-secondary); font-size:12px; }
 .axisChartLegend span::before { content:""; display:inline-block; width:18px; height:2px; margin:0 7px 3px 0; background:var(--ot-chart-point); }
 .axisChartLegend .priceLegendItem::before { background:var(--ot-chart-secondary); }
-.estimatedDiscountLine { fill:none; stroke:currentColor; stroke-width:3.2; vector-effect:non-scaling-stroke; }
 
 .qualityIntro { display:flex; justify-content:space-between; align-items:center; gap:24px; }
 .qualityIntro h2 { margin:5px 0 8px; }
@@ -275,7 +265,6 @@
   .historyV2 .historyKpi,
   .historyV2 .historyDetailGrid > *,
   .historyV2 .historyAxisCard .cardHeader > *,
-  .historyV2 .axisChart,
   .historyV2 .axisChartLegend > * {
     min-width: 0;
     max-width: 100%;
