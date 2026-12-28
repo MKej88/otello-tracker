@@ -253,6 +253,9 @@ def test_buyback_dashboard_is_shareholder_focused_and_volume_backed(
     assert result["program"]["vwap_nok"] == "17"
     assert result["latest_week"]["shares"] == 59_512
     assert result["latest_week"]["market_volume_shares"] > 59_512
+    daily = result["latest_week"]["daily_market_volume"]
+    assert [row["date"] for row in daily] == [f"2026-08-{day}" for day in range(10, 15)]
+    assert sum(row["shares"] for row in daily) == result["latest_week"]["market_volume_shares"]
     assert 0 < result["latest_week"]["volume_share_pct"] < 100
     assert result["latest_week"]["safe_harbour_capacity_shares"] > 0
     assert result["latest_week"]["safe_harbour_utilization_pct"] > 0
@@ -288,6 +291,9 @@ def test_latest_week_metrics_require_all_trading_days(tmp_path: Path) -> None:
         latest = dashboard["latest_week"]
         assert latest["shares"] == 59_512
         assert latest["market_volume_shares"] is None
+        assert [row["date"] for row in latest["daily_market_volume"]] == [
+            "2026-08-10", "2026-08-11", "2026-08-13", "2026-08-14",
+        ]
         assert latest["volume_share_pct"] is None
         assert latest["safe_harbour_capacity_shares"] is None
         assert latest["safe_harbour_utilization_pct"] is None

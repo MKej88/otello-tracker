@@ -102,18 +102,7 @@ export function movementChart(points: BemobiAfterOslo["points"]) {
   const start = Date.parse(valid[0].at);
   const end = Date.parse(valid[valid.length - 1].at);
   if (end <= start) return null;
-  const low = Math.min(0, ...valid.map(point => point.change_pct));
-  const high = Math.max(0, ...valid.map(point => point.change_pct));
-  const span = high - low || 1;
-  const min = low - span * .15;
-  const max = high + span * .15;
-  const y = (value: number) => 92 - ((value - min) / (max - min)) * 84;
-  return {
-    line: valid.map(point => `${8 + ((Date.parse(point.at) - start) / (end - start)) * 464},${y(point.change_pct)}`).join(" "),
-    zeroY: y(0),
-    start: valid[0].at,
-    end: valid[valid.length - 1].at,
-  };
+  return { points: valid.map(point => ({ x: Date.parse(point.at), value: point.change_pct })), start, end };
 }
 
 export function displayedOtecEffect(data: BemobiAfterOslo | null, refreshFailed = false) {

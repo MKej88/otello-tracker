@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./investorPeriods";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { percentileAssessment } from "./percentileAssessment";
@@ -6,7 +6,10 @@ import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatNumber } from "./uiFormat";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { closestHistoryIndex, historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, type HistoryPoint as Point, type HistoryMetric, type HistoryEvent, type HistoryEventGroup, type RollingPoint, rollingHistoryBasis, rollingDiscountMedian, keyHistoryEvents, groupHistoryEvents } from "./historyAnalysisModel";
+import { historyPerformance, historicalScenario, historySegments, historyTime, orderedHistory, type HistoryPoint as Point, type HistoryMetric, type HistoryEvent, type HistoryEventGroup, type RollingPoint, rollingHistoryBasis, rollingDiscountMedian, keyHistoryEvents, groupHistoryEvents } from "./historyAnalysisModel";
+
+import { DataChart } from "./DataChart";
+import { ChartPeriodPicker } from "./ChartPeriodPicker";
 
 type Statistics = {
   count: number;
@@ -32,13 +35,6 @@ function finiteNumber(value?: number | null): value is number {
   return value != null && Number.isFinite(value);
 }
 
-function chartDate(input?: string | null) {
-  if (!input) return "–";
-  const [year, month, day] = input.slice(0, 10).split("-");
-  if (!year || !month || !day) return input;
-  return `${day}.${month}.${year}`;
-}
-
 function signedPp(value?: number | null) {
   if (!finiteNumber(value)) return "–";
   const sign = value > 0 ? "+" : value < 0 ? "−" : "";
@@ -46,107 +42,75 @@ function signedPp(value?: number | null) {
 }
 
 function PeriodButtons({ selected, onChange }: { selected: InvestorPeriod; onChange: (period: InvestorPeriod) => void }) {
-  return (
-    <div className="periodButtons" aria-label="Velg historikkperiode">
-      {investorPeriods().map((period) => (
-        <button type="button" key={period.key} className={period.key === selected.key ? "active" : ""} onClick={() => onChange(period)}>{period.label}</button>
-      ))}
-    </div>
-  );
+  const periods = investorPeriods();
+  return <ChartPeriodPicker options={periods} selected={selected.key}
+    onChange={key => onChange(periods.find(period => period.key === key)!)} label="Velg historikkperiode" />;
 }
 
 function HistoryChart({ points, stats, mode, fullDaily, median90 = [], median365 = [], eventGroups = [], onEventSelect }: {
   points: Point[]; stats: Statistics; mode: "value" | "discount"; fullDaily: boolean;
   median90?: RollingPoint[]; median365?: RollingPoint[]; eventGroups?: HistoryEventGroup[]; onEventSelect?: (group: HistoryEventGroup) => void;
 }) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
-  const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
-  const instructionsId = useId(), selectionId = useId();
   const usable = useMemo(() => orderedHistory(points), [points]);
   const isValue = mode === "value";
-  const metrics: { key: HistoryMetric; className: string }[] = isValue
-    ? [{ key: "nav_per_share", className: "estimatedNavLine" }, { key: "otec_price", className: "estimatedPriceLine" }]
-    : [{ key: "discount_pct", className: "estimatedDiscountLine" }];
-  const rollingSeries = isValue ? [] : [
-    {points:median90,className:"historyRolling90",label:"90 dagers median"},
-    {points:median365,className:"historyRolling365",label:"365 dagers median"},
-  ].filter(series=>series.points.some(p=>finiteNumber(p.median)));
-  const referenceValues = isValue ? [] : [stats.p10_discount_pct, stats.median_discount_pct, stats.p90_discount_pct,...rollingSeries.flatMap(s=>s.points.map(p=>p.median))].filter(finiteNumber);
-  const values = [...usable.flatMap(p => metrics.map(m => p[m.key]).filter(finiteNumber)), ...referenceValues];
-  if (usable.length < 2 || !values.length) return <div className="dataNotice">Venter på nok NAV-observasjoner til grafen.</div>;
+  const metrics = isValue
+    ? [{ key: "nav_per_share", label: "NAV per aksje", tone: "primary" }, { key: "otec_price", label: "OTEC-kurs", tone: "secondary" }] as const
+    : [{ key: "discount_pct", label: "Rabatt / premie", tone: "primary" }] as const;
+  const seriesFor = (rows: Point[], metric: HistoryMetric, daily: boolean) =>
+    historySegments(rows, metric, daily).map(segment => segment.map(p => ({ x: historyTime(p.date), value: p[metric]! })));
+  const actual = metrics.map(metric => ({ ...metric, segments: seriesFor(usable, metric.key, fullDaily) }));
+  if (usable.length < 2 || !actual.some(item => item.segments.length > 0)) {
+    return <div className="dataNotice">Venter på nok NAV-observasjoner til grafen.</div>;
+  }
 
-  const firstTime = historyTime(usable[0].date), lastTime = historyTime(usable.at(-1)!.date);
-  const rawMin = Math.min(...values), rawMax = Math.max(...values);
-  const padding = Math.max(isValue ? 0.5 : 1, (rawMax - rawMin) * 0.12);
-  const rough = (rawMax - rawMin + 2 * padding) / 5;
-  const mag = 10 ** Math.floor(Math.log10(rough));
-  const step = ([1, 2, 2.5, 5, 10].find(n => n * mag >= rough) ?? 10) * mag;
-  const min = Math.floor((rawMin - padding) / step) * step, max = Math.ceil((rawMax + padding) / step) * step;
-  const width = 800, left = 58, right = 756, top = eventGroups.length ? 35 : 19, bottom = 238;
-  const x = (date: string) => left + (historyTime(date) - firstTime) / (lastTime - firstTime) * (right - left);
-  const y = (n: number) => bottom - (n - min) / (max - min) * (bottom - top);
-  const ticks = Array.from({length: Math.round((max-min)/step)+1}, (_,i) => min+i*step);
-  const xTickIndexes = Array.from(new Set([0,0.25,0.5,0.75,1].map(r => closestHistoryIndex(usable,firstTime+(lastTime-firstTime)*r))));
-  const hasPercentileBand = !isValue && finiteNumber(stats.p10_discount_pct) && finiteNumber(stats.p90_discount_pct);
-  const keyboardIndex = selectedIndex == null ? null : Math.min(selectedIndex, usable.length - 1);
-  const index = hoverIndex == null ? (hasKeyboardFocus ? keyboardIndex : null) : Math.min(hoverIndex,usable.length-1);
-  const hovered = index == null ? null : usable[index];
-  const activeX = hovered == null ? null : x(hovered.date);
-  const label = isValue ? "Historisk NAV og aksjekurs" : "Historisk rabatt til NAV";
-  const gapCount = fullDaily ? usable.filter((p,i) => i > 0 && historyTime(p.date)-historyTime(usable[i-1].date)>7*86_400_000).length : 0;
-
-  const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    if (bounds.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, ((event.clientX - bounds.left) / bounds.width * width - left) / (right - left)));
-    setHoverIndex(closestHistoryIndex(usable, firstTime + ratio * (lastTime-firstTime)));
-  };
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    setSelectedIndex(current => Math.max(0,Math.min(usable.length-1,(current ?? usable.length-1)+(event.key==="ArrowLeft"?-1:1))));
-  };
-  const keyboardSelection = keyboardIndex == null ? null : usable[keyboardIndex];
-  return <div className="axisChart historyChartInteraction historyAnalysisChart" tabIndex={0} role="group" aria-label={label}
-    aria-describedby={`${instructionsId} ${selectionId}`}
-    onFocus={() => {setHasKeyboardFocus(true);setSelectedIndex(current=>current??usable.length-1);}}
-    onBlur={()=>setHasKeyboardFocus(false)} onKeyDown={handleKeyDown}>
-    <span id={instructionsId} className="visuallyHidden">Bruk venstre og høyre piltast for å velge et punkt i tidsserien.</span>
-    <span id={selectionId} className="visuallyHidden" aria-live="polite">{keyboardSelection && hasKeyboardFocus
-      ? `${formatDate(keyboardSelection.date)}. NAV ${formatNumber(keyboardSelection.nav_per_share,2)} kroner. Aksjekurs ${formatNumber(keyboardSelection.otec_price,2)} kroner. Rabatt ${formatNumber(keyboardSelection.discount_pct,1)} prosent.` : ""}</span>
-    <svg viewBox="0 0 800 280" role={eventGroups.length ? "group" : "img"} aria-label={label} onPointerMove={handlePointerMove} onPointerLeave={()=>setHoverIndex(null)}>
-      {hasPercentileBand && <rect className="historyPercentileBand" x={left} y={Math.min(y(stats.p10_discount_pct!),y(stats.p90_discount_pct!))}
-        width={right-left} height={Math.abs(y(stats.p10_discount_pct!)-y(stats.p90_discount_pct!))}/>}
-      {ticks.map(tick=><g key={tick}><line className="axisGrid" x1={left} x2={right} y1={y(tick)} y2={y(tick)}/><text className="axisLabel" x={left-8} y={y(tick)+4} textAnchor="end">{formatNumber(tick,step<1?2:step%1?1:0)} {isValue?"kr":"%"}</text></g>)}
-      {!isValue && min<=0 && max>=0 && <line className="axisZero" x1={left} x2={right} y1={y(0)} y2={y(0)}/>}
-      {!isValue && finiteNumber(stats.median_discount_pct) && <line className="historyMedianLine" x1={left} x2={right} y1={y(stats.median_discount_pct)} y2={y(stats.median_discount_pct)}/>}
-      {metrics.flatMap(metric=>historySegments(usable,metric.key,fullDaily).map(segment=>segment.length===1
-        ? <circle key={metric.key+segment[0].date} className={metric.className+" historySinglePoint"} cx={x(segment[0].date)} cy={y(segment[0][metric.key]!)} r="2.5"/>
-        : <polyline key={metric.key+segment[0].date} className={metric.className} points={segment.map(p=>`${x(p.date).toFixed(1)},${y(p[metric.key]!).toFixed(1)}`).join(" ")}/>))}
-      {rollingSeries.flatMap(series=>historySegments(series.points.map(p=>({date:p.date,discount_pct:p.median})),"discount_pct",true).map(segment=>segment.length===1
-        ? <circle key={series.className+segment[0].date} className={series.className+" historyRollingPoint"} cx={x(segment[0].date)} cy={y(segment[0].discount_pct!)} r="2.5"/>
-        : <polyline key={series.className+segment[0].date} className={series.className} points={segment.map(p=>`${x(p.date).toFixed(1)},${y(p.discount_pct!).toFixed(1)}`).join(" ")}/>))}
-      {eventGroups.map(group=><g key={group.date} className="historyEventMarker" role="button" tabIndex={0}
-        aria-label={`${group.items.length} hendelser fra ${formatDate(group.date)}. Vis hendelser.`}
-        onClick={()=>onEventSelect?.(group)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();event.stopPropagation();onEventSelect?.(group);}}}>
-        <title>{group.items.map(item=>`${formatDate(item.date)}: ${item.company} – ${item.title}`).join("\n")}</title>
-        <line x1={x(group.date)} x2={x(group.date)} y1={top} y2={bottom} className="historyEventGuide"/>
-        <rect className="historyEventHit" x={x(group.date)-10} y="1" width="20" height="32" rx="3"/>
-        <circle className="historyEventDot" cx={x(group.date)} cy="16" r="8"/>
-        <text x={x(group.date)} y="19.5" textAnchor="middle" className="historyEventCount">{group.items.length}</text>
-      </g>)}
-      {xTickIndexes.map((i,j)=><g key={i} className={j>0&&j<xTickIndexes.length-1&&j%2===1?"historyExtraTick":undefined}><line className="axisTick" x1={x(usable[i].date)} x2={x(usable[i].date)} y1={bottom} y2={bottom+6}/><text className="axisLabel" x={x(usable[i].date)} y={bottom+24} textAnchor="middle">{chartDate(usable[i].date)}</text></g>)}
-      {hovered && activeX != null && <g aria-hidden="true"><line className="historyHoverGuide" x1={activeX} x2={activeX} y1={top} y2={bottom}/>{metrics.map(metric=>finiteNumber(hovered[metric.key])?<circle key={metric.key} className={metric.key==="otec_price"?"historyHoverPricePoint":"historyHoverPoint"} cx={activeX} cy={y(hovered[metric.key]!)} r="4"/>:null)}</g>}
-    </svg>
-    {hovered && activeX != null && <div className="historyChartTooltip" data-tooltip-side={activeX >= width / 2 ? "left" : "right"} style={{"--history-tooltip-left":`${activeX / width * 100}%`} as CSSProperties} aria-hidden="true">
-      <strong>{formatDate(hovered.date)}</strong><span><em>NAV</em><b>{formatNumber(hovered.nav_per_share,2)} kr</b></span>
-      <span><em>OTEC</em><b>{formatNumber(hovered.otec_price,2)} kr</b></span><span><em>Rabatt</em><b>{formatNumber(hovered.discount_pct,1)} %</b></span>
-      {rollingSeries.map(series=>{const value=series.points.find(p=>p.date===hovered.date)?.median;return finiteNumber(value)?<span key={series.className}><em>{series.label}</em><b>{formatNumber(value,1)} %</b></span>:null;})}
-    </div>}
-    <div className="axisChartLegend" aria-hidden="true">{isValue?<><span className="navLegendItem">NAV per aksje</span><span className="priceLegendItem">OTEC-kurs</span></>:<><span className="discountLegendItem">Rabatt / premie</span>{hasPercentileBand&&<span className="percentileBandLegendItem">10.–90. persentil</span>}{finiteNumber(stats.median_discount_pct)&&<span className="medianLegendItem">Periodens median</span>}{rollingSeries.map(series=><span key={series.className} className={series.className+"Legend"}>{series.label}</span>)}</>}</div>
-    <p className="chartSummary">Siste historiske observasjon {formatDate(usable.at(-1)?.date)} · NAV {formatNumber(usable.at(-1)?.nav_per_share,2)} kr · OTEC {formatNumber(usable.at(-1)?.otec_price,2)} kr · rabatt {formatNumber(usable.at(-1)?.discount_pct,1)} %.</p>
-    {gapCount>0&&<p className="methodNote">{gapCount} opphold på mer enn 7 kalenderdager vises som brudd i linjene; ikke interpolert.</p>}
+  const rolling = (isValue ? [] : [
+    { points: median90, tone: "secondary" as const, label: "90 dagers median", className: "historyRolling90Legend" },
+    { points: median365, tone: "warning" as const, label: "365 dagers median", className: "historyRolling365Legend" },
+  ]).filter(item => item.points.some(p => finiteNumber(p.median)));
+  const rollingSeries = rolling.map(item => ({
+    label: item.label, tone: item.tone, markLatest: false, style: "reference" as const,
+    segments: seriesFor(item.points.map(p => ({ date: p.date, discount_pct: p.median })), "discount_pct", true),
+  }));
+  const band = !isValue && finiteNumber(stats.p10_discount_pct) && finiteNumber(stats.p90_discount_pct)
+    ? [stats.p10_discount_pct, stats.p90_discount_pct] as const : undefined;
+  const median = isValue ? null : stats.median_discount_pct;
+  const observations = new Map(usable.map(point => [historyTime(point.date), point]));
+  const spansZero = !isValue && (usable.some(p => finiteNumber(p.discount_pct) && p.discount_pct <= 0) || (band?.[0] ?? 1) <= 0)
+    && (usable.some(p => finiteNumber(p.discount_pct) && p.discount_pct >= 0) || (band?.[1] ?? -1) >= 0);
+  const gapCount = fullDaily ? usable.filter((p, i) => i > 0 && historyTime(p.date) - historyTime(usable[i - 1].date) > 7 * 86_400_000).length : 0;
+  const latest = usable.at(-1)!;
+  return <div className="historyAnalysisChart">
+    <DataChart label={isValue ? "Historisk NAV og aksjekurs" : "Historisk rabatt til NAV"} series={[...actual, ...rollingSeries]}
+      unit={isValue ? "kr" : "%"}
+      xDomain={[historyTime(usable[0].date), historyTime(latest.date)]} band={band}
+      references={[...(spansZero ? [{ value: 0, solid: true }] : []), ...(finiteNumber(median) ? [{ value: median, tone: "light" as const }] : [])]}
+      extraValues={x => {
+        const p = observations.get(x);
+        return isValue ? [{ label: "Rabatt", value: finiteNumber(p?.discount_pct) ? formatNumber(p.discount_pct, 2) + " %" : "–" }]
+          : [{ label: "NAV", value: finiteNumber(p?.nav_per_share) ? formatNumber(p.nav_per_share, 2) + " kr" : "–" },
+            { label: "OTEC", value: finiteNumber(p?.otec_price) ? formatNumber(p.otec_price, 2) + " kr" : "–" }];
+      }}
+      extraTop={eventGroups.length > 0} foreground={eventGroups.length ? ({ x, top, bottom }) => eventGroups.map(group => {
+        const px = x(historyTime(group.date));
+        return <g key={group.date} className="historyEventMarker" role="button" tabIndex={0}
+          aria-label={`${group.items.length} hendelser fra ${formatDate(group.date)}. Vis hendelser.`}
+          onClick={() => onEventSelect?.(group)} onKeyDown={event => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onEventSelect?.(group); }
+          }}>
+          <title>{group.items.map(item => `${formatDate(item.date)}: ${item.company} – ${item.title}`).join("\n")}</title>
+          <line x1={px} x2={px} y1={top} y2={bottom} className="historyEventGuide" />
+          <rect className="historyEventHit" x={px - 10} y="1" width="20" height="32" rx="3" />
+          <circle className="historyEventDot" cx={px} cy="16" r="8" />
+          <text x={px} y="19.5" textAnchor="middle" className="historyEventCount">{group.items.length}</text>
+        </g>;
+      }) : undefined}
+      legend={<div className="axisChartLegend">{isValue ? <><span className="navLegendItem">NAV per aksje</span><span className="priceLegendItem">OTEC-kurs</span></>
+        : <><span className="discountLegendItem">Rabatt / premie</span>
+          {band && <span className="percentileBandLegendItem">10.–90. persentil</span>}
+          {finiteNumber(median) && <span className="medianLegendItem">Periodens median</span>}
+          {rolling.map(item => <span key={item.label} className={item.className}>{item.label}</span>)}</>}</div>} />
+    <p className="chartSummary">Siste historiske observasjon {formatDate(latest.date)} · NAV {formatNumber(latest.nav_per_share,2)} kr · OTEC {formatNumber(latest.otec_price,2)} kr · rabatt {formatNumber(latest.discount_pct,1)} %.</p>
+    {gapCount > 0 && <p className="methodNote">{gapCount} opphold på mer enn 7 kalenderdager vises som brudd i linjene; ikke interpolert.</p>}
   </div>;
 }
 

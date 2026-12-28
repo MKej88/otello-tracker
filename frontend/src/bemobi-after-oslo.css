@@ -5,15 +5,11 @@
 .bemobiAfterOslo .negative { color:var(--ot-negative); }
 .bemobiAfterOslo .neutral { color:var(--ot-text-secondary); }
 .bemobiAfterOsloStatus { margin:6px 0; color:var(--ot-text-secondary); font-size:var(--ot-type-body); }
-.bemobiAfterOslo small,.bemobiAfterOsloTimes { color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
+.bemobiAfterOslo small { color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
 .bemobiAfterOsloPrices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; color:var(--ot-text-muted); font-size:var(--ot-type-meta); }
 .bemobiAfterOsloPrices>span { min-width:0; }
 .bemobiAfterOsloPrices>span:last-child { text-align:right; }
 .bemobiAfterOsloPrices strong { display:block; color:var(--ot-text); font-size:var(--ot-type-body); margin-top:5px; overflow-wrap:anywhere; }
-.bemobiAfterOsloChart { display:block; width:100%; height:90px; overflow:visible; }
-.bemobiAfterOsloChart polyline { fill:none; stroke:currentColor; stroke-width:2; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
-.bemobiAfterOsloChart .bemobiAfterOsloZero { stroke:var(--ot-border-soft); stroke-width:1; }
-.bemobiAfterOsloTimes { display:flex; justify-content:space-between; margin:4px 0 0; }
 .bemobiAfterOsloDetails { margin-top:16px; border-top:1px solid var(--ot-border-soft); color:var(--ot-text-secondary); font-size:var(--ot-type-meta); }
 .bemobiAfterOsloDetails summary { padding:12px 0 0; cursor:pointer; min-height:44px; }
 .bemobiAfterOsloDetails p { line-height:1.5; margin:8px 0; }
@@ -46,7 +42,7 @@
 .bemobiAfterOsloChartPlaceholder {
   display:flex;
   align-items:center;
-  height:90px;
+  height:136px;
   color:var(--ot-text-muted);
   font-size:var(--ot-type-meta);
 }

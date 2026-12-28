@@ -276,7 +276,8 @@ async function checkRichMobileViews(session) {
             document.querySelectorAll('.buybackScenarioResults > div').length === 4 &&
             Boolean(document.querySelector('.buybackScenarioLabel input[type="number"]')) &&
             Boolean(document.querySelector('.buybackScenarioRange')) &&
-            Boolean(document.querySelector('.buybackProgressChart svg .buybackGraphActualDot')) &&
+            Boolean(document.querySelector('.buybackProgressChart svg .dataChartLatestDot')) &&
+            document.querySelectorAll('.buybackDetail .dataChartBar').length > 0 &&
             document.querySelectorAll('.buybackForecastArchive').length === 1 &&
             document.querySelectorAll('.buybackForecastArchive tbody tr').length === 2 &&
             document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Rekonstruert') &&
@@ -289,11 +290,11 @@ async function checkRichMobileViews(session) {
         }
         if (slug === "brasil") {
           await waitFor(session, `Boolean(document.querySelector('.brazilFocusChart')) &&
-            document.querySelectorAll('.brazilFocusControls select').length === 3 &&
-            document.querySelectorAll('.brazilFocusYTick').length >= 3 &&
-            document.querySelectorAll('.brazilFocusXTick').length >= 2 &&
+            document.querySelectorAll('.brazilFocusControls select').length === 2 &&
+            document.querySelectorAll('.brazilFocusPeriods button').length === 5 &&
+            document.querySelectorAll('.brazilFocusChart .dataChartAxis').length >= 5 &&
             document.querySelectorAll('.brazilFocusKpis > div').length === 4 &&
-            document.querySelector('.brazilFocusChart')?.getBoundingClientRect().width >= document.querySelector('.brazilFocusPlot')?.getBoundingClientRect().width - 2 &&
+            Math.abs(document.querySelector('.brazilFocusChart svg').viewBox.baseVal.width - document.querySelector('.brazilFocusChart').getBoundingClientRect().width) < 2 &&
             document.querySelectorAll('.brazilRevisionTable tbody tr').length === 4 &&
             document.querySelectorAll('.brazilRevisionTable thead th').length === 5 &&
             document.querySelectorAll('.brazilRevisionCard').length === 1 &&
@@ -307,14 +308,14 @@ async function checkRichMobileViews(session) {
           await session.evaluate(`(() => { const select = document.querySelectorAll('.brazilFocusControls select')[1]; select.value='2027'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
           await waitFor(session, "document.querySelector('.brazilRevisionYears button:last-child').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilRevisionCard h2').textContent.includes('2027') && document.querySelector('.brazilRevisionTable tbody tr td:nth-child(2)').textContent.includes('12,00')", "prognoseår synkroniseres fra grafen");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))");
-          await waitFor(session, "Boolean(document.querySelector('.brazilFocusCrosshair')) && document.querySelector('.brazilFocusReadout')?.textContent?.includes('Valgt måling')", "Focus-kryss og valgt måleverdi");
+          await waitFor(session, "Boolean(document.querySelector('.brazilFocusChart .dataChartCrosshair')) && document.querySelector('.brazilFocusChart .dataChartTooltip')?.textContent?.includes('13.07.2026')", "Focus-kryss og valgt måleverdi");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");
           await session.evaluate("document.querySelectorAll('.brazilDetailBlock').forEach(el => el.open = true)");
           await waitFor(session, "document.querySelectorAll('.brazilDetailMetric').length === 5", "fem utfylte Brasil-indikatorer");
           await waitFor(session, `document.querySelectorAll('.brazilMarketRow').length === 5 &&
             document.querySelectorAll('.brazilFiscalMetric').length === 2 &&
             document.querySelector('.brazilFiscalCard')?.textContent.includes('Primæroverskudd') &&
-            document.querySelectorAll('.brazilYieldChart circle').length === 4 &&
+            document.querySelector('.brazilYieldChart')?.dataset.observationCount === '4' &&
             ['/api/brazil/market','/api/brazil/fiscal','/api/brazil/treasury-yield'].every(path => window.__otelloTestFixtureHits[path]>0)`,
             "tre supplerende Brasil-kort med utfylte syntetiske data");
           await waitFor(session, `Boolean(document.querySelector('.brazilDriverGrid + .brazilResearchGrid .brazilFocusHistory')) &&
@@ -325,7 +326,15 @@ async function checkRichMobileViews(session) {
           await session.evaluate("document.querySelector('.brazilMarketCard button').click()");
           await waitFor(session, "document.querySelector('.brazilMarketCard button').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilMarketRow strong').textContent.includes('5,00')", "markedskort bytter periode");
           await session.evaluate("document.querySelector('.brazilYieldCard button').click()");
-          await waitFor(session, "document.querySelectorAll('.brazilYieldChart circle').length === 3", "rentegraf bytter periode");
+          await waitFor(session, "document.querySelector('.brazilYieldChart')?.dataset.observationCount === '3' && document.querySelector('.brazilYieldCard button').getAttribute('aria-pressed') === 'true'", "rentegraf bytter periode");
+          await session.evaluate(`(() => {
+            const svg = document.querySelector('.brazilYieldChart svg');
+            const bounds = svg.getBoundingClientRect();
+            svg.dispatchEvent(new PointerEvent('pointerdown', {
+              clientX: bounds.right - 11, clientY: bounds.top + 50, pointerType: 'touch', bubbles: true,
+            }));
+          })()`);
+          await waitFor(session, "document.querySelector('.brazilYieldChart .dataChartTooltip')?.textContent?.includes('13.08.2026') && document.querySelector('.brazilYieldChart .dataChartTooltip')?.textContent?.includes('14,60 %')", "berøring viser siste faktiske renteobservasjon");
         }
         await session.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
         const dimensions = await session.evaluate(`(() => ({

@@ -1,16 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { usePollingResource } from "./usePollingResource";
 import { formatDateTime, formatNumber } from "./uiFormat";
 import { displayedChange, displayedOtecEffect, displayedTheoreticalOtecPrice, displayedFxMovement, displayedFxEffect, fxStatusLabel, displayedCombinedTheoreticalPrice, movementChart, statusLabel, waitingForOsloClose, type BemobiAfterOslo } from "./bemobiAfterOsloModel";
 import "./bemobi-after-oslo.css";
 
-function timeLabel(at?: string) {
-  if (!at || !Number.isFinite(Date.parse(at))) return "—";
-  return new Date(at).toLocaleTimeString("nb-NO", {
-    timeZone: "Europe/Oslo", hour: "2-digit", minute: "2-digit",
-  });
-}
-
+const IntradayChart = lazy(() => import("./DataChart").then(module => ({ default: module.DataChart })));
 
 type MarketMovementProps = {
   title: string;
@@ -49,18 +43,11 @@ function MarketMovement({
       </div>
       <div className="bemobiAfterOsloMarketChartPanel">
         {chart ? (
-          <>
-            <svg viewBox="0 0 480 100" preserveAspectRatio="none"
-              className={["bemobiAfterOsloChart", tone].join(" ")}
-              role="img" aria-label={chartLabel}>
-              <line x1="8" x2="472" y1={chart.zeroY} y2={chart.zeroY} className="bemobiAfterOsloZero" />
-              <polyline points={chart.line} />
-            </svg>
-            <div className="bemobiAfterOsloTimes numeric">
-              <span>{timeLabel(chart.start)}</span><span>{timeLabel(chart.end)}</span>
-            </div>
-          </>
-        ) : <><div className="bemobiAfterOsloChartPlaceholder">Kurshistorikk ikke tilgjengelig ennå</div><div className="bemobiAfterOsloTimes numeric"><span>—</span><span>—</span></div></>}
+          <Suspense fallback={<div className="bemobiAfterOsloChartPlaceholder" />}><IntradayChart className="bemobiAfterOsloChart" label={chartLabel} unit="%" size="intraday"
+            includeZero references={[{ value: 0, solid: true }]} series={[{
+              label: "Endring", segments: [chart.points], tone: tone === "positive" || tone === "negative" ? tone : "primary",
+            }]} /></Suspense>
+        ) : <div className="bemobiAfterOsloChartPlaceholder">Kurshistorikk ikke tilgjengelig ennå</div>}
       </div>
       <div className="bemobiAfterOsloMarketSource">{sourceNote}</div>
     </div>
