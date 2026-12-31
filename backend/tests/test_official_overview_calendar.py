@@ -91,7 +91,20 @@ def test_copom_only_final_session_and_no_midnight_placeholder():
     )
     rows = parse("meet", feed, TODAY)
     assert [x["date"] for x in rows] == ["2027-01-27", "2027-03-17"]
-    assert all(not x["starts_at_utc"] for x in rows)
+    assert [x["starts_at_utc"] for x in rows] == [
+        "2027-01-27T21:30:00+00:00",
+        "2027-03-17T21:30:00+00:00",
+    ]
+    assert all(x["time_status"] == "ESTIMATED" for x in rows)
+    # An approximate time must not hide the decision while it may still be pending.
+    assert _upcoming(rows[:1], datetime(2027, 1, 27, 21, 35, tzinfo=UTC))
+    cmn = parse(
+        "cmn",
+        ics(("Reunião do CMN", ";TZID=America/Sao_Paulo:20270121T000000")),
+        TODAY,
+    )
+    assert cmn[0]["starts_at_utc"] is None
+    assert cmn[0]["time_status"] == "NOT_PUBLISHED"
     minutes = parse(
         "copom",
         ics(("Ata da Reunião do Copom", ";TZID=America/Sao_Paulo:20270202T080000")),
@@ -209,11 +222,24 @@ def test_fed_status_and_minutes_across_year_end():
             f'<div class="fomc-meeting__date">{dates}</div>'
         )
 
-    feed = meeting(2026, "December", "8-9*") + meeting(2027, "January", "26-27")
+    feed = (
+        meeting(2026, "December", "8-9*")
+        + meeting(2027, "January", "26-27")
+        + meeting(2027, "March", "16-17")
+    )
     rows = parse("fed", feed, TODAY)
     assert {
         (r["date"], r["date_status"]) for r in rows if r["date"] > TODAY.isoformat()
-    } == {("2027-01-27", "confirmed"), ("2027-02-17", "estimated")}
+    } == {
+        ("2027-01-27", "confirmed"),
+        ("2027-02-17", "estimated"),
+        ("2027-03-17", "estimated"),
+        ("2027-04-07", "estimated"),
+    }
+    clocks = {r["date"]: r["starts_at_utc"][11:16] for r in rows}
+    assert clocks["2027-01-27"] == "19:00"
+    assert clocks["2027-03-17"] == "18:00"
+    assert all(r["time_status"] == "ESTIMATED" for r in rows)
     assert all("expectation" not in row for row in rows)
 
 
@@ -285,3 +311,19 @@ def test_market_consensus_requires_matching_series_and_release_date():
     event["country_id"] = 60
     with pytest.raises(ValueError, match="Unexpected economic series"):
         parse_expectations(series, html(), TODAY)
+
+
+def test_ibge_noon_and_unverified_clock():
+    items = [
+        {"produto_id": 9256, "data_divulgacao": "12/01/2027 12:00:00"},
+        {"produto_id": 9260, "data_divulgacao": "27/01/2027 12:00:00"},
+        {"produto_id": 9171, "data_divulgacao": "29/01/2027 11:00:00"},
+    ]
+    rows = parse(
+        "ibge",
+        json.dumps({"totalPages": 1, "count": len(items), "items": items}),
+        TODAY,
+    )
+    assert rows[0]["starts_at_utc"] == "2027-01-12T12:00:00+00:00"
+    assert rows[1]["starts_at_utc"] == "2027-01-27T12:00:00+00:00"
+    assert rows[2]["starts_at_utc"] is None

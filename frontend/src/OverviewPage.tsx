@@ -128,6 +128,7 @@ type CalendarEvent = {
   scope?: "Norge" | "Brasil" | "USA";
   starts_at_utc?: string | null;
   date_status?: string;
+  time_status?: string;
   source?: string;
   source_url?: string;
   date: string;
@@ -295,7 +296,7 @@ function eventMetaLabel(event: OverviewEvent, includeTime = true) {
   const time = norwayReleaseTime(event.startsAtUtc);
   return [
     event.confirmed ? "Bekreftet" : "Estimert",
-    includeTime && time ? `Norsk tid kl. ${time}` : null,
+    time ? (includeTime ? `Norsk tid ${event.timeStatus === "ESTIMATED" ? "ca. " : "kl. "}${time}` : null) : "Tidspunkt ikke publisert",
     expectationLabel(event.macroExpectation),
     event.macroExpectation?.previous != null ? `Forrige ${event.macroExpectation.previous}` : null,
   ].filter(Boolean).join(" · ");
@@ -385,6 +386,7 @@ function upcomingEvents(payload: OverviewEventsPayload | null, today: string | n
       scopeBadge: event.scope ?? "Brasil",
       scopeClass: event.scope === "Norge" ? "norway" : event.scope === "USA" ? "usa" : "brazil",
       startsAtUtc: event.starts_at_utc ?? event.expectation?.release_at_utc,
+      timeStatus: event.time_status,
       source: event.source,
       url: event.source_url,
       eventKind: "macro",
@@ -397,7 +399,7 @@ function upcomingEvents(payload: OverviewEventsPayload | null, today: string | n
 
   const unique = new Map<string, OverviewEvent>();
   for (const event of events) {
-    if (event.startsAtUtc && Date.parse(event.startsAtUtc) <= now) continue;
+    if (event.startsAtUtc && event.timeStatus !== "ESTIMATED" && Date.parse(event.startsAtUtc) <= now) continue;
     const key = [event.date, event.scopeBadge, event.title].join("|");
     if (!unique.has(key) || event.confirmed) unique.set(key, event);
   }
@@ -453,7 +455,7 @@ function CalendarRow({ event, details = false, hidden = false }: { event: Overvi
   const time = norwayReleaseTime(event.startsAtUtc);
   return <div className={hidden ? "overviewMeasureRow" : undefined}>
     <time dateTime={event.startsAtUtc ?? event.date} className="numeric">
-      {eventDateLabel(event.date)} {details && event.date.slice(0, 4)} {time && <span>{time}</span>}
+      {eventDateLabel(event.date)} {details && event.date.slice(0, 4)} {time && <span>{event.timeStatus === "ESTIMATED" && "ca. "}{time}</span>}
     </time>
     <div>
       <EventLink event={event} />

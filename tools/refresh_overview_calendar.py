@@ -8,13 +8,15 @@ import re
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from overview_market_expectations import SERIES, parse_expectations
 
 OSLO = ZoneInfo("Europe/Oslo")
+BRASILIA = ZoneInfo("America/Sao_Paulo")
+US_EASTERN = ZoneInfo("America/New_York")
 BCB = "https://www.bcb.gov.br/api/exportarics/sitebcb/agendaics?lista="
 BCB_PAGE = "https://www.bcb.gov.br/acessoinformacao/calendariobc_ics"
 FEEDS = {
@@ -129,7 +131,7 @@ def releases(key, body, today):
                 True,
             )
     elif key == "ssb":
-        time = re.search(r"publiserer mandag-fredag kl\. (\d\d)[.:](\d\d)", body)
+        schedule = re.search(r"publiserer mandag-fredag kl\. (\d\d)[.:](\d\d)", body)
         for part in body.split('class="calendar-day ')[1:]:
             day = date.fromisoformat(re.search(r'dateTime="([\d-]+)T', part)[1])
             start = (
@@ -137,11 +139,11 @@ def releases(key, body, today):
                     day.year,
                     day.month,
                     day.day,
-                    int(time[1]),
-                    int(time[2]),
+                    int(schedule[1]),
+                    int(schedule[2]),
                     tzinfo=OSLO,
                 )
-                if time
+                if schedule
                 else day
             )
             for title in re.findall(r'<h2 class="link-text">([^<]+)', part):
@@ -159,14 +161,18 @@ def releases(key, body, today):
             raise ValueError("Incomplete IBGE calendar")
         for item in data["items"]:
             if item["produto_id"] in IBGE:
-                # API supplies an offset-free timestamp. Do not assume a zone.
-                yield (
-                    *IBGE[item["produto_id"]],
-                    datetime.strptime(
-                        item["data_divulgacao"], "%d/%m/%Y %H:%M:%S"
-                    ).date(),
-                    True,
+                published = datetime.strptime(
+                    item["data_divulgacao"], "%d/%m/%Y %H:%M:%S"
                 )
+                # For these indicators, the calendar's noon matches 09:00
+                # Brasília in IBGE's press releases and noon UTC in Investing.
+                # Leave other offset-free times unresolved until corroborated.
+                start = (
+                    published.replace(tzinfo=UTC)
+                    if published.time() == time(12)
+                    else published.date()
+                )
+                yield *IBGE[item["produto_id"]], start, True
     elif key == "ot":
         for day, raw in re.findall(
             r'"date":\{"type":"Date","value":"([\d-]+)"\},"name":\{"type":"Text","value":("(?:[^"\\]|\\.)*")',
@@ -210,8 +216,18 @@ def releases(key, body, today):
         # weeks later. Never mark this calculated date as confirmed.
         ordered = sorted(meetings)
         for i, day in enumerate(ordered):
-            yield "rate", "Rentebeslutning (Fed)", day, i > 0 and ordered[i - 1] < today
-            yield "minutes", "Rentemøtereferat (FOMC)", day + timedelta(weeks=3), False
+            yield (
+                "rate",
+                "Rentebeslutning (Fed)",
+                datetime.combine(day, time(14), US_EASTERN),
+                i > 0 and ordered[i - 1] < today,
+            )
+            yield (
+                "minutes",
+                "Rentemøtereferat (FOMC)",
+                datetime.combine(day + timedelta(weeks=3), time(14), US_EASTERN),
+                False,
+            )
 
 
 def ical(key, body):
@@ -220,7 +236,7 @@ def ical(key, body):
         "END:VEVENT"
     ):
         raise ValueError("Incomplete iCalendar")
-    days = set()
+    meetings = set()
     for block in body.split("BEGIN:VEVENT")[1:]:
         if "STATUS:CANCELLED" in block:
             continue
@@ -246,7 +262,7 @@ def ical(key, body):
             tzinfo=tz
         )
         if key == "meet":
-            days.add(instant.date())
+            meetings.add(instant.date())
         else:
             yield (
                 *ICS[key][title],
@@ -254,9 +270,19 @@ def ical(key, body):
                 True,
             )
     # BCB publishes one all-day entry per session. Only the second is a decision.
-    for day in sorted(days):
-        if day - timedelta(days=1) in days and day + timedelta(days=1) not in days:
-            yield "copom", "Copom rentebeslutning", day, True
+    for day in sorted(meetings):
+        if (
+            day - timedelta(days=1) in meetings
+            and day + timedelta(days=1) not in meetings
+        ):
+            # Meeting times are not release times. The BCB publishes the
+            # decision after the meeting, usually from 18:30 Brasília time.
+            yield (
+                "copom",
+                "Copom rentebeslutning",
+                datetime.combine(day, time(18, 30), BRASILIA),
+                True,
+            )
 
 
 def parse(key, body, today):
@@ -281,6 +307,9 @@ def parse(key, body, today):
             name=title,
             kind=kind,
             starts_at_utc=start.astimezone(UTC).isoformat() if timed else None,
+            time_status=("ESTIMATED" if key in {"meet", "fed"} else "CONFIRMED")
+            if timed
+            else "NOT_PUBLISHED",
             scope=scope,
             source=source,
             source_url=url,

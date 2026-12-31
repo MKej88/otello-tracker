@@ -325,17 +325,21 @@ def _upcoming(rows, now):
     for row in rows:
         if row.get("company") == "Bemobi":
             row["country"] = "Brasil"
-        start = row.get("starts_at_utc") or (row.get("expectation") or {}).get(
-            "release_at_utc"
-        )
+        matched_time = (row.get("expectation") or {}).get("release_at_utc")
+        start = row.get("starts_at_utc") or matched_time
+        if matched_time and row.get("time_status") == "ESTIMATED":
+            start = matched_time
+            row["time_status"] = "CONFIRMED"
         if start:
             try:
                 instant = datetime.fromisoformat(start)
                 if instant.tzinfo:
-                    if instant <= now:
+                    if instant <= now and row.get("time_status") != "ESTIMATED":
                         continue
                     row["date"] = instant.astimezone(OSLO_TZ).date().isoformat()
                     row["starts_at_utc"] = instant.astimezone(UTC).isoformat()
+                    if row.get("time_status") == "NOT_PUBLISHED":
+                        row["time_status"] = "CONFIRMED"
             except (TypeError, ValueError):
                 row["starts_at_utc"] = None
         key = (
