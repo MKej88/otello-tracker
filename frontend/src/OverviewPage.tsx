@@ -444,7 +444,7 @@ function CalendarRow({ event, details = false, hidden = false }: { event: Overvi
     </div>
     <span className="overviewEventBadges">
       <span className="overviewEventBadge type">{event.typeBadge}</span>
-      <span className={`overviewEventBadge ${event.scopeClass}`}>{event.scopeBadge}</span>
+      <span className="overviewEventBadge" data-event-scope={event.scopeClass}>{event.scopeBadge}</span>
     </span>
     <ReportEventPreview event={event} />
   </div>;
@@ -647,7 +647,7 @@ export default function OverviewPage() {
                     <EventLink event={nextEvent} />
                     <span className="overviewEventBadges">
                       <span className="overviewEventBadge type">{nextEvent.typeBadge}</span>
-                      <span className={`overviewEventBadge ${nextEvent.scopeClass}`}>{nextEvent.scopeBadge}</span>
+                      <span className="overviewEventBadge" data-event-scope={nextEvent.scopeClass}>{nextEvent.scopeBadge}</span>
                     </span>
                   </div>
                   {nextEventMeta ? <small>{nextEventMeta}{nextEvent.source && ` · ${nextEvent.source}`}</small> : null}

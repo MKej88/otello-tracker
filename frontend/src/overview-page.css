@@ -361,29 +361,11 @@
   letter-spacing:.06em;
   padding:3px 6px;
   border-radius:999px;
-  background:var(--ot-accent-soft);
-  color:var(--ot-accent-strong);
 }
 
 .overviewEventBadge.type {
   background:var(--ot-control-soft);
   color:var(--ot-text-secondary);
-}
-
-.overviewEventBadge.bemobi {
-  border:1px solid var(--ot-accent-border);
-  background:var(--ot-accent-soft);
-  color:var(--ot-accent-strong);
-}
-
-.overviewEventBadge.otello {
-  background:var(--ot-control-soft);
-  color:var(--ot-text-secondary);
-}
-
-.overviewEventBadge.brazil {
-  background:var(--ot-accent-soft);
-  color:var(--ot-accent-strong);
 }
 
 .overviewUpcomingEmpty {
