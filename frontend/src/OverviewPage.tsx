@@ -115,6 +115,8 @@ type OverviewEventsPayload = {
 };
 
 type CalendarExpectation = {
+  label?: string;
+  source_url?: string;
   value?: number | null;
   unit?: string;
   event_consensus?: boolean;
@@ -133,6 +135,7 @@ type CalendarEvent = {
   kind: string;
   importance: string;
   expectation?: CalendarExpectation | null;
+  market_expectations?: CalendarExpectation[];
 };
 
 type OverviewEvent = {
@@ -150,6 +153,7 @@ type OverviewEvent = {
   url?: string | null;
   importance: number;
   macroExpectation?: CalendarExpectation | null;
+  marketExpectations?: CalendarExpectation[];
   quarterPreview?: QuarterPreview | null;
 };
 
@@ -297,6 +301,19 @@ function eventMetaLabel(event: OverviewEvent, includeTime = true) {
   ].filter(Boolean).join(" · ");
 }
 
+function MarketExpectations({ event, details = false }: { event: OverviewEvent; details?: boolean }) {
+  return event.marketExpectations?.map((item) => {
+    const consensus = expectationLabel(item);
+    if (!details && !consensus) return null;
+    const previous = details && item.previous ? `Forrige ${item.previous}` : null;
+    const values = [consensus, previous].filter(Boolean).join(" · ");
+    return <small key={item.label}>
+      {item.label} · {values}{details && item.source_url?.startsWith("https://") &&
+        <> · <a href={item.source_url} target="_blank" rel="noopener noreferrer">Investing.com</a></>}
+    </small>;
+  });
+}
+
 function EventLink({ event }: { event: OverviewEvent }) {
   if (!event.url?.startsWith("https://")) return <strong>{event.title}</strong>;
   return <strong><a href={event.url} target="_blank" rel="noopener noreferrer"
@@ -374,6 +391,7 @@ function upcomingEvents(payload: OverviewEventsPayload | null, today: string | n
       confirmed: event.date_status !== "estimated",
       importance: event.importance.startsWith("Høy") ? 0 : 1,
       macroExpectation: event.expectation,
+      marketExpectations: event.market_expectations,
     });
   }
 
@@ -441,6 +459,7 @@ function CalendarRow({ event, details = false, hidden = false }: { event: Overvi
       <EventLink event={event} />
       {details ? <small>{eventMetaLabel(event, false)}{event.source && ` · ${event.source}`}</small> :
         !event.confirmed && <small>Estimert</small>}
+      <MarketExpectations event={event} details={details} />
     </div>
     <span className="overviewEventBadges">
       <span className="overviewEventBadge type">{event.typeBadge}</span>
@@ -651,6 +670,7 @@ export default function OverviewPage() {
                     </span>
                   </div>
                   {nextEventMeta ? <small>{nextEventMeta}{nextEvent.source && ` · ${nextEvent.source}`}</small> : null}
+                  <MarketExpectations event={nextEvent} details />
                   <ReportEventPreview event={nextEvent} />
                 </div>
               </div>

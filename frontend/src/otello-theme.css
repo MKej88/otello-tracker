@@ -214,29 +214,21 @@ body {
   background: var(--event-scope-background, var(--ot-control-soft));
 }
 
-[data-event-scope="otello"] {
+[data-event-scope="otello"],
+[data-event-scope="norway"] {
   --event-scope-color: var(--ot-positive);
   --event-scope-background: var(--ot-positive-soft);
 }
 
-[data-event-scope="bemobi"] {
+[data-event-scope="bemobi"],
+[data-event-scope="brazil"] {
   --event-scope-color: var(--ot-accent-strong);
   --event-scope-background: var(--ot-accent-soft);
 }
 
-[data-event-scope="norway"] {
-  --event-scope-color: #f7a5ac;
-  --event-scope-background: rgb(247 165 172 / 12%);
-}
-
-[data-event-scope="brazil"] {
-  --event-scope-color: #e9c775;
-  --event-scope-background: rgb(233 199 117 / 12%);
-}
-
 [data-event-scope="usa"] {
-  --event-scope-color: #cbb7fa;
-  --event-scope-background: rgb(203 183 250 / 12%);
+  --event-scope-color: #ff8a9b;
+  --event-scope-background: rgb(178 34 52 / 28%);
 }
 
 .pill,

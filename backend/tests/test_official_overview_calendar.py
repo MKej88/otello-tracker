@@ -240,3 +240,48 @@ def test_only_convened_political_dates_are_shown():
         TODAY,
     )
     assert [r["starts_at_utc"] for r in rows] == ["2027-01-05T12:30:00+00:00"]
+
+
+def test_market_consensus_requires_matching_series_and_release_date():
+    from overview_market_expectations import (
+        SERIES,
+        apply_market_expectations,
+        parse_expectations,
+    )
+
+    series = SERIES["investing-us-jobs"]
+    event = {"country_id": 5, "page_link": f"/economic-calendar/{series.slug}"}
+    state = {"economicCalendarEventStore": {"event": event}}
+
+    def html():
+        metadata = json.dumps({"props": {"pageProps": {"state": state}}})
+        return f"""<script id="__NEXT_DATA__" type="application/json">{metadata}</script>
+        <tr><td>Jan 08, 2027</td><td>13:30</td><td></td><td>92K</td><td>-6K</td></tr>
+        <tr><td>Feb 05, 2027</td><td>13:30</td><td></td><td>—</td><td>10K</td></tr>
+        <tr><td>Feb 14, 2027</td><td>13:30</td><td>20K</td><td>19K</td><td>18K</td></tr>"""
+
+    snapshot = parse_expectations(series, html(), TODAY)
+    assert len(snapshot["expectations"]) == 2
+    first, second = snapshot["expectations"]
+    assert (first["value"], first["unit"], first["previous"]) == (92, "K", "-6K")
+    assert second["event_consensus"] is False
+    assert second["value"] is None
+    upcoming = {"scope": "USA", "kind": "jobs", "date": "2027-01-08"}
+    different_date = dict(upcoming, date="2027-01-09")
+    different_country = dict(upcoming, scope="Norge")
+    cache = {"investing-us-jobs": snapshot}
+    apply_market_expectations(
+        [upcoming, different_date, different_country], cache, TODAY
+    )
+    assert upcoming["market_expectations"] == [first]
+    assert "market_expectations" not in different_date
+    assert "market_expectations" not in different_country
+    stale = {
+        key: value for key, value in upcoming.items() if key != "market_expectations"
+    }
+    apply_market_expectations([stale], cache, date(2027, 1, 10))
+    assert "market_expectations" not in stale
+
+    event["country_id"] = 60
+    with pytest.raises(ValueError, match="Unexpected economic series"):
+        parse_expectations(series, html(), TODAY)
