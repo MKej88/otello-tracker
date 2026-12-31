@@ -163,3 +163,43 @@ def test_deploy_workflow_is_guarded_and_runs_remote_acceptance() -> None:
 def test_rendered_production_config_is_gitignored() -> None:
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     assert "cloudflare/wrangler.production.jsonc" in ignore
+
+
+def test_production_deploy_validator_accepts_traffic_cron(tmp_path, monkeypatch) -> None:
+    import json
+    import textwrap
+
+    env = {
+        "CLOUDFLARE_WORKER_NAME": "otello-tracker",
+        "CLOUDFLARE_D1_DATABASE_ID": "11111111-2222-3333-4444-555555555555",
+        "CLOUDFLARE_D1_DATABASE_NAME": "otello-nav",
+        "CLOUDFLARE_R2_BUCKET_NAME": "otello-source-archive",
+        "CLOUDFLARE_CUSTOM_DOMAIN": "nav.example.com",
+        "CLOUDFLARE_PUBLIC_URL": "https://nav.example.com",
+        "CLOUDFLARE_STATUS_EMAIL_TO": "owner@example.net",
+        "CLOUDFLARE_STATUS_EMAIL_FROM": "status@nav.example.com",
+        "OTELLO_DEPLOYMENT_REVISION": "a" * 40,
+        "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+        "CLOUDFLARE_RUM_SITE_TAG": "b" * 32,
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    config_dir = tmp_path / "cloudflare"
+    config_dir.mkdir()
+    base_path = config_dir / "wrangler.jsonc"
+    output_path = config_dir / "wrangler.production.jsonc"
+    base_path.write_text((ROOT / "cloudflare" / "wrangler.jsonc").read_text())
+    monkeypatch.setattr(
+        "sys.argv", ["render_production_config", "--base", str(base_path), "--output", str(output_path)]
+    )
+    _load_renderer().main()
+
+    rendered = json.loads(output_path.read_text())
+    assert "0 4,5 * * *" in rendered["triggers"]["crons"]
+    assert rendered["vars"]["TRAFFIC_ANALYTICS_SITE_TAG"] == env["CLOUDFLARE_RUM_SITE_TAG"]
+    workflow = (ROOT / ".github/workflows/deploy-cloudflare.yml").read_text()
+    validator = workflow.split("Validate rendered production config before remote changes", 1)[1]
+    validator = validator.split("python - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+    monkeypatch.chdir(tmp_path)
+    exec(compile(textwrap.dedent(validator), "production deploy config validator", "exec"), {})
