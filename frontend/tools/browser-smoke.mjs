@@ -663,6 +663,23 @@ async function main() {
     const rows = document.querySelectorAll('.overviewNavRefreshInfo .overviewMarketState[data-state]');
     return rows.length === 3 && [...rows].every(row => row.textContent.trim().length > 0);
   })()`, "markedsstatus for Oslo Børs, B3 og BRL/NOK i kursseksjonen");
+  // An extra pixel on promotion from the measuring row can cause React to
+  // oscillate between two row counts and unmount the whole dashboard.
+  const calendarStable = await session.evaluate(`(async () => {
+    const info = document.querySelector('.overviewNavRefreshInfo');
+    const original = info.style.paddingBottom;
+    try {
+      for (let px = 0; px <= 48; px++) {
+        info.style.paddingBottom = px + 'px';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!info.isConnected || !document.querySelector('.overviewNavCardV3 h2')?.textContent.includes('kr')) return false;
+      }
+      return true;
+    } finally {
+      info.style.paddingBottom = original;
+    }
+  })()`);
+  if (!calendarStable) throw new Error("Forsiden forsvant ved endring av kalenderhøyde.");
   await clickView(session, "NAV", "NAV", ".compositionTable");
   const navRoute = await session.evaluate("({ hash: location.hash, title: document.title })");
   if (navRoute.hash !== "#nav" || navRoute.title !== "NAV | Otello") {

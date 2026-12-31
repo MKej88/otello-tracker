@@ -72,8 +72,26 @@ def parse_agenda(payload: Any) -> list[dict[str, Any]]:
             period = f"{year + 2000 if year < 100 else year}Q{period_match[1]}"
         lower = title.lower()
         kind = "CONFERENCE_CALL" if "conference call" in lower else "RESULTS" if "release" in lower and "earning" in lower else "CORPORATE"
+        if lower.startswith("complete annual financial statements"):
+            period = f"{int(event_date[:4]) - 1}Q4"
+            kind = "RESULTS"
+        elif "general meeting" in lower:
+            kind = "AGM"
+            title = "Innkalling til generalforsamling" if "notice" in lower else "Generalforsamling"
+        elif "reference form" in lower or "refefence form" in lower:
+            title = "Årlig referanseskjema til CVM"
+        elif "corporate governance" in lower:
+            title = "Rapport om eierstyring og selskapsledelse"
+        elif "buyback" in lower or "share repurchase" in lower:
+            kind = "BUYBACK"
+            if re.search(r"start|begin|commencement", lower):
+                title = "Tilbakekjøpsprogram starter"
+            elif re.search(r"end|expir|termination", lower):
+                title = "Tilbakekjøpsprogram avsluttes"
         if period and kind in {"RESULTS", "CONFERENCE_CALL"}:
             title = f"Bemobi – {'resultatrapport' if kind == 'RESULTS' else 'resultatpresentasjon'} Q{period[-1]} {period[:4]}"
+        if lower.startswith("complete annual financial statements"):
+            title = f"Bemobi – årsregnskap og Q4 {period[:4]}"
         events.append({
             "id": f"bemobi-agenda-{identifier}", "date": event_date,
             "starts_at_utc": starts_at, "time_status": "CONFIRMED" if instant else "NOT_PUBLISHED",
@@ -123,6 +141,7 @@ def merge_agenda_events(existing: list[dict[str, Any]], agenda: list[dict[str, A
     # The official agenda supersedes the separate next-quarter estimate for the
     # same period, including when IR has rescheduled it to a different date.
     periods = {x.get("period") for x in agenda if x.get("category") == "RESULTS"}
+    periods.update(f"{p[-1]}Q{p[2:4]}" for p in list(periods) if p and re.fullmatch(r"\d{4}Q[1-4]", p))
     ids = {x["id"] for x in agenda}
     output = [x for x in existing if x["id"] not in ids and not (
         str(x["id"]).startswith("bemobi-report-") and str(x["id"])[len("bemobi-report-"):] in periods
