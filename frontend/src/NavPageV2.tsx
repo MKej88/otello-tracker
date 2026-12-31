@@ -4,7 +4,7 @@ import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./inve
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { NavCompositionChart, NavDiscountContext, NavWaterfallChart } from "./NavVisuals";
+import { NavCompositionChart, NavWaterfallChart } from "./NavVisuals";
 import { navPriceScale, navValuation, type DiscountStatistics } from "./navVisualModel";
 import "./nav-visuals.css";
 
@@ -624,10 +624,6 @@ export default function NavPageV2() {
           </div>
         </div>
       </section>
-
-      <NavDiscountContext stats={annualStats} from={annual?.from} to={annual?.to}
-        count={annual?.observation_count} liveDiscount={displayedDiscountPct}
-        failed={annualFailed} />
 
       <section className="card compositionCard">
         <div className="cardHeader">
