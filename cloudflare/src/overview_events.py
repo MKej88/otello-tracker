@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import brazil_dashboard as brazil_base
 from brazil_focus_resilience import apply_cached_event_expectations
+from overview_market_expectations import apply_market_expectations
 from bemobi_agenda import agenda_events, merge_agenda_events
 
 OSLO_TZ = ZoneInfo("Europe/Oslo")
@@ -374,8 +375,9 @@ async def overview_events(
         )
     except Exception:  # The independent calendar must not break the existing overview.
         cache = None
+    state = _decode_payload((cache or {}).get("value"))
     macro_calendar = _combine_calendars(
-        _decode_payload((cache or {}).get("value")),
+        state,
         today,
         company_events,
         macro_calendar,
@@ -388,6 +390,8 @@ async def overview_events(
         )
     except Exception:  # noqa: BLE001 - dates remain usable if cache read fails
         restored = 0
+
+    apply_market_expectations(macro_calendar, state, today)
 
     now = (
         datetime.fromisoformat(today_iso).replace(tzinfo=OSLO_TZ)

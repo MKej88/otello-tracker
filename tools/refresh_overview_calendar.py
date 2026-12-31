@@ -7,9 +7,12 @@ import json
 import re
 import sys
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from overview_market_expectations import SERIES, parse_expectations
 
 OSLO = ZoneInfo("Europe/Oslo")
 BCB = "https://www.bcb.gov.br/api/exportarics/sitebcb/agendaics?lista="
@@ -317,6 +320,34 @@ def collect(today):
             print(f"::warning::{key}: {type(exc).__name__}, retaining last good dates")
     if not patch:
         raise ValueError("All calendars unavailable")
+
+    # Independent series failures leave the previous cache untouched.
+    def collect_series(item):
+        key, series = item
+        try:
+            request = urllib.request.Request(
+                series.url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; OtelloTracker/1.0; +https://otellotracker.com)",
+                    "Accept-Language": "en-US,en;q=0.8",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                raw = response.read(2_097_153)
+            if len(raw) > 2_097_152:
+                raise ValueError("Oversized Investing.com response")
+            return key, parse_expectations(series, raw.decode("utf-8"), today)
+        except Exception as exc:
+            print(
+                f"::warning::{key}: {type(exc).__name__}, retaining last good consensus"
+            )
+            return key, None
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for key, snapshot in executor.map(collect_series, SERIES.items()):
+            if snapshot is not None:
+                patch[key] = snapshot
+                print(key, len(snapshot["expectations"]))
     return patch
 
 
@@ -325,8 +356,8 @@ def publish(query, patch):
     # Absent keys survive a partial outage.
     if (
         not patch
-        or not patch.keys() <= FEEDS.keys()
-        or any(not v["rows"] and k != "cam" for k, v in patch.items())
+        or not patch.keys() <= (FEEDS.keys() | SERIES.keys())
+        or any(not v["rows"] and k != "cam" for k, v in patch.items() if k in FEEDS)
     ):
         raise ValueError("Invalid calendar patch")
     query(
