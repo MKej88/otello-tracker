@@ -137,17 +137,18 @@ def test_cross_page_surface_override_layer_is_gone() -> None:
 
 def test_history_context_uses_shared_chart_contract() -> None:
     history = read_frontend("history-context.css")
+    chart = read_frontend("chart.css")
 
     for token in (
         "var(--ot-chart-band)",
-        "var(--ot-chart-reference)",
         "var(--ot-chart-guide)",
         "var(--ot-chart-point)",
         "var(--ot-chart-secondary)",
-        "var(--ot-chart-band-border)",
-        "var(--ot-chart-band-legend)",
         "var(--ot-shadow-overlay)",
     ):
+        assert token in chart
+
+    for token in ("var(--ot-chart-reference)", "var(--ot-chart-band-border)", "var(--ot-chart-band-legend)"):
         assert token in history
 
 

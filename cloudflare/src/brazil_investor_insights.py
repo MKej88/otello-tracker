@@ -115,6 +115,14 @@ async def build_focus_trend(
     live_history: dict[str, Any] = {}
     observations: dict[str, dict[str, Any]] = {}
 
+    def add_observation(day: str, values: dict[str, Any]) -> None:
+        if all(
+            _finite(values[str(year)][key]) is not None
+            or (year == current_year and key == "selic" and values[str(year)][key] is None)
+            for year in (current_year, current_year + 1) for key in FOCUS_KEYS
+        ):
+            observations[day] = values
+
     def collect(payload: Any, cutoff: str) -> None:
         """Accept only dated, finite, complete observations for these exact years."""
         if not isinstance(payload, dict):
@@ -127,12 +135,7 @@ async def build_focus_trend(
                     age = (date.fromisoformat(cutoff) - date.fromisoformat(day)).days
                     if not 0 <= age <= 60 or day > current_ref_date:
                         continue
-                    values = {
-                        str(year): {key: _finite(row["values"][str(year)][key]) for key in FOCUS_KEYS}
-                        for year in (current_year, current_year + 1)
-                    }
-                    if all(value is not None for group in values.values() for value in group.values()):
-                        observations[day] = values
+                    add_observation(day, row["values"])
                 except (TypeError, KeyError, ValueError, OverflowError):
                     continue
         # Older cached payloads may only contain a single observation.
@@ -141,17 +144,17 @@ async def build_focus_trend(
             age = (date.fromisoformat(cutoff) - date.fromisoformat(ref)).days
             if not 0 <= age <= 60 or ref > current_ref_date:
                 return
+            points = payload["values"]
+            if not base.valid_focus_snapshot(points, current_year, ref):
+                return
             values = {
                 str(year): {
-                    key: _finite(payload["values"][key][str(year)]["median"])
+                    key: points[key][str(year)].get("median")
                     for key in FOCUS_KEYS
                 }
                 for year in (current_year, current_year + 1)
             }
-            if all(value is not None for group in values.values() for value in group.values()):
-                if all(payload["values"][key][str(year)]["survey_date"] == ref
-                       for year in (current_year, current_year + 1) for key in FOCUS_KEYS):
-                    observations[ref] = values
+            add_observation(ref, values)
         except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
             pass
 
@@ -168,11 +171,17 @@ async def build_focus_trend(
         ref_date = str(historical_meta.get("ref_date") or target_date)
         if (
             not isinstance(values, dict)
-            or not base._focus_snapshot_is_complete(values, (current_year, current_year + 1))
+            or not base.valid_focus_snapshot(values, current_year, ref_date)
             or date.fromisoformat(ref_date) > date.fromisoformat(target_date)
         ):
             raise ValueError("BCB Focus mangler komplett historisk snapshot")
         return ref_date, values
+
+    # A newer published report can move the comparison cutoffs beyond the
+    # reserve's precomputed keys. Reuse already validated reserve observations.
+    for reserve_item in (mirror_history or {}).values():
+        collect(reserve_item, current_ref_date)
+    reserve_observations = dict(observations)
 
     async def load(
         label: str, target_date: str
@@ -205,11 +214,27 @@ async def build_focus_trend(
                 cached_comparisons.append(label)
                 return label, ref_date, values, error
             except (TypeError, ValueError):
-                return label, target_date, None, error
+                eligible = [
+                    day for day in reserve_observations
+                    if 0 <= (date.fromisoformat(target_date) - date.fromisoformat(day)).days <= 7
+                ]
+                if not eligible:
+                    return label, target_date, None, error
+                ref_date = max(eligible)
+                mirrored_comparisons.append(label)
+                values = {
+                    key: {
+                        year: {"median": group[key], "survey_date": ref_date}
+                        for year, group in reserve_observations[ref_date].items()
+                    }
+                    for key in FOCUS_KEYS
+                }
+                return label, ref_date, values, error
 
     loaded = await asyncio.gather(
         *(load(label, target_date) for label, target_date in comparison_dates.items())
     )
+    collect(current_focus, current_ref_date)
     collect(current_focus, current_ref_date)
     if repository is not None and live_history:
         # Keep four recent pairs of exact date/year queries. Never reuse a delta:
@@ -239,7 +264,8 @@ async def build_focus_trend(
     comparison_years = (current_year, next_year)
     comparisons: dict[str, Any] = {}
     errors: dict[str, str] = {}
-    for label, target_date, values, error in loaded:
+    for label, ref_date, values, error in loaded:
+        target_date = comparison_dates[label]
         if error:
             errors[label] = error
         if values is None:
@@ -259,7 +285,7 @@ async def build_focus_trend(
             "ready": True,
             "fallback_cached": label in cached_comparisons or label in mirrored_comparisons,
             "target_date": target_date,
-            "ref_date": target_date,
+            "ref_date": ref_date,
             # Keep the legacy next-year shape for callers that have not migrated yet.
             "points": points_by_year[str(next_year)],
             "points_by_year": points_by_year,

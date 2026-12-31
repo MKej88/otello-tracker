@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { simulateBuyback, priceGate, verifiedProgress, completionTempos } from "../src/buybackAnalysisModel.ts";
+import { cashCapacityShares, simulateBuyback, priceGate, verifiedProgress, completionTempos } from "../src/buybackAnalysisModel.ts";
+
+test("cash capacity only includes whole shares affordable above the buffer", () => {
+  assert.equal(cashCapacityShares(80, 75, 18), 277_777);
+  assert.equal(cashCapacityShares(80, 75, 20), 250_000);
+  assert.equal(cashCapacityShares(75.000015, 75, 18), 0);
+  assert.equal(cashCapacityShares(75.000018, 75, 18), 1);
+  assert.equal(cashCapacityShares(75, 75, 18), 0);
+});
 
 test("NAV scenario uses current outstanding shares and actual cash, refuses invalid mandate",()=>{
   const s=simulateBuyback(25,1000,100,20,20)!;

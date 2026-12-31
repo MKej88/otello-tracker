@@ -58,7 +58,10 @@ test("bootstrap kan ikke rulle tilbake en fullført nyere polling", async (t) =>
 
         // The next two-minute poll (or page-resume refresh) returns a newer source observation.
         const response = await fakeWindow.fetch(url);
-        if (response.ok) displayed = await response.json();
+        if (response.ok) {
+          displayed = await response.json();
+          bootstrap.rememberDashboardPoll(url, displayed);
+        }
         if (timing === "late" || timing === "failed") {
           finishBootstrap(Response.json(bootstrapValue));
           await flush();
@@ -69,6 +72,7 @@ test("bootstrap kan ikke rulle tilbake en fullført nyere polling", async (t) =>
         assert.deepEqual(displayed, expected, "et eldre oppstartssvar må ikke overskrive nyere markedsdata");
 
         // Navigating back must not replay the superseded startup response either.
+        displayed = bootstrap.getCachedDashboardComponentForUrl(url);
         subscriptions.push(bootstrap.subscribeDashboardRevalidation(url, (value: unknown) => { displayed = value; }));
         assert.deepEqual(displayed, expected, "remontering må ikke gjeninnføre oppstartsdata");
 

@@ -652,7 +652,9 @@ async def translate_verified_chunk(provider, chunk_id: str, chunk: str, trace: d
 
 
 
-async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: dict) -> str:
+async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: dict, *,
+                                    resumed_fragments=None, save_timeout_progress=None,
+                                    numeric_batch_fields=None) -> str:
     """Oversett tekst; originalens numeriske innhold genereres aldri av modellen."""
     if not any(ch.isalpha() for ch in chunk):
         return chunk
@@ -667,6 +669,8 @@ async def translate_text_only_chunk(provider, chunk_id: str, chunk: str, trace: 
     translated = await recover_numeric_text(
         provider, chunk, value_pattern=_VALUE_RE,
         row_signature=financial_row_signature, trace=trace,
+        resumed_fragments=resumed_fragments, save_timeout_progress=save_timeout_progress,
+        numeric_batch_fields=numeric_batch_fields,
     )
     if translated is None or not numeric_occurrences_match(chunk, translated):
         trace["numeric_recovery_failed_chunk"] = chunk_id
@@ -910,6 +914,52 @@ def _part_identity(identity, chunk_id: str, chunk: str) -> dict[str, str]:
     }
 
 
+_MAX_NUMERIC_PROGRESS_BYTES = 128 * 1024
+_NUMERIC_PROGRESS_IO_SECONDS = 5
+
+
+def _numeric_progress_bytes(fragments: dict) -> bytes:
+    return json.dumps(fragments, ensure_ascii=False, sort_keys=True).encode()
+
+
+async def _read_numeric_timeout_progress(bucket, identity):
+    from bemobi_cvm_mirror import _read
+
+    try:
+        raw = await asyncio.wait_for(
+            _read(bucket, _checkpoint_key(identity), _MAX_NUMERIC_PROGRESS_BYTES),
+            timeout=_NUMERIC_PROGRESS_IO_SECONDS,
+        )
+        data = json.loads(raw)
+        fragments = data["fragments"]
+        if (data["identity"] == identity and isinstance(fragments, dict)
+                and data["fragments_sha256"] == hashlib.sha256(_numeric_progress_bytes(fragments)).hexdigest()):
+            return fragments
+    except Exception:
+        pass
+    return None
+
+
+async def _write_numeric_timeout_progress(bucket, identity, fragments):
+    try:
+        raw = json.dumps({
+            "identity": identity, "fragments": fragments,
+            "fragments_sha256": hashlib.sha256(_numeric_progress_bytes(fragments)).hexdigest(),
+        }, ensure_ascii=False).encode()
+        if len(raw) <= _MAX_NUMERIC_PROGRESS_BYTES:
+            await asyncio.wait_for(
+                bucket.put(_checkpoint_key(identity), raw, http_metadata={"contentType": "application/json"}),
+                timeout=_NUMERIC_PROGRESS_IO_SECONDS,
+            )
+    except Exception:
+        # An optional checkpoint must not hide the original provider error.
+        pass
+
+
+class _FragmentYield(Exception):
+    """Stop at a verified fragment checkpoint before the invocation expires."""
+
+
 async def _translate_document_parts(bucket, identity, chunks, provider, trace) -> str | None:
     """Persist verified parts and do bounded new work; None means durable progress."""
     translations = []
@@ -921,7 +971,12 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
     # budget. Keep the existing single-part ceiling for 253 and 296.
     campaign = trace.get("recovery_source_marker") == "translation_format_retry_1612"
     doc = trace.get("document_id")
+    incremental = trace.get("recovery_source_marker") == "translation_fragment_resume_983" and doc in (252, 253, 296)
     max_new = 1 if campaign and doc in (250, 253, 296) else MAX_NEW_CHUNKS_PER_CLAIM
+    large_report = incremental and doc == 296
+    if large_report:
+        max_new = 2
+    yield_after = 55 if large_report else MAX_SECONDS_BEFORE_YIELD
     for chunk_id, chunk in chunks:
         part_identity = _part_identity(identity, chunk_id, chunk)
         translated = await _read_translation_checkpoint(bucket, part_identity, chunk)
@@ -934,12 +989,44 @@ async def _translate_document_parts(bucket, identity, chunks, provider, trace) -
             # the soft threshold, but cannot prevent the next tick resuming.
             if new >= max_new or (new and (
                 trace.get("ai_provider_calls", 0) - initial_calls >= MAX_AI_CALLS_BEFORE_YIELD
-                or monotonic() - started >= MAX_SECONDS_BEFORE_YIELD
+                or monotonic() - started >= yield_after
             )):
                 trace.update(parts_saved=new, parts_reused=reused,
                              parts_total=len(chunks), translation_checkpoint="progress")
                 return None
-            translated = await translate_text_only_chunk(provider, chunk_id, chunk, trace)
+            if incremental or (campaign and doc == 253 and chunk_id == "chunk-0013"):
+                # Separate private object: a partial response is never a completed part.
+                partial = {**part_identity, "numeric_progress_policy": "timeout-v1"}
+                resumed = await _read_numeric_timeout_progress(bucket, partial)
+
+                async def save_timeout_progress(fragments):
+                    await _write_numeric_timeout_progress(bucket, partial, fragments)
+                    if incremental and monotonic() - started >= min(100, yield_after):
+                        if await _read_numeric_timeout_progress(bucket, partial) == fragments:
+                            raise _FragmentYield()
+
+                small = incremental and doc == 253 and chunk_id == "chunk-0013"
+                batch_size = 4 if small else (8 if doc in (253, 296) else 12)
+                adapter = provider
+                if small and isinstance(provider, _ObservedProvider) and isinstance(provider.provider, WorkersAIProvider):
+                    adapter = replace(provider, provider=replace(provider.provider, max_output_tokens=512))
+                try:
+                    translated = await translate_text_only_chunk(
+                        adapter, chunk_id, chunk, trace, resumed_fragments=resumed,
+                        save_timeout_progress=save_timeout_progress,
+                        numeric_batch_fields=batch_size if incremental else None,
+                    )
+                except (_FragmentYield, WorkersAIError, TimeoutError) as exc:
+                    if not incremental or (isinstance(exc, WorkersAIError) and exc.category != "timeout"):
+                        raise
+                    saved = await _read_numeric_timeout_progress(bucket, partial)
+                    if not saved or len(saved) <= len(resumed or {}):
+                        raise
+                    trace.update(parts_saved=new, parts_reused=reused, parts_total=len(chunks),
+                                 translation_checkpoint="progress")
+                    return None
+            else:
+                translated = await translate_text_only_chunk(provider, chunk_id, chunk, trace)
             # Progress is not acknowledged unless this verified part is durable.
             await _write_translation_checkpoint(bucket, part_identity, translated)
             new += 1
@@ -1166,6 +1253,8 @@ _RECOVERY_SOURCE_MARKERS = (
     "translation_format_retry_1475",
     "translation_text_only_retry_1245",
     "translation_format_retry_1612",
+    "translation_post_1295_retry_252",
+    "translation_fragment_resume_983",
 )
 
 
@@ -1615,7 +1704,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                     EDGE_1475_SELECT, edge_1475_retry_open,
                     FORMAT_1475_SELECT, format_1475_retry_open,
                     TEXT_ONLY_SELECT, text_only_retry_open,
-                    FORMAT_1612_SELECT, TERMS_250_SELECT, format_1612_retry_open,
+                    FORMAT_1612_SELECT, TERMS_250_SELECT, POST_1295_252_SELECT, format_1612_retry_open,
+                    TIMEOUT_253_SELECT, timeout_253_retry_open, FRAGMENT_SELECT,
                 )
                 candidates = await repository.all(READY_SELECT_SQL, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and unicode_292_retry_open():
@@ -1633,9 +1723,15 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and text_only_retry_open():
                     candidates = await repository.all(TEXT_ONLY_SELECT, ())
                 if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and format_1612_retry_open():
-                    candidates = await repository.all(TERMS_250_SELECT, ())
+                    candidates = await repository.all(FRAGMENT_SELECT, ())
+                    if not candidates:
+                        candidates = await repository.all(TERMS_250_SELECT, ())
                     if not candidates:
                         candidates = await repository.all(FORMAT_1612_SELECT, ())
+                    if not candidates:
+                        candidates = await repository.all(POST_1295_252_SELECT, ())
+                if not candidates and provider.model == DEFAULT_WORKERS_AI_MODEL and timeout_253_retry_open():
+                    candidates = await repository.all(TIMEOUT_253_SELECT, ())
                 if not candidates:
                     candidates = await repository.all(SELECT_SQL, (TRANSLATION_ATTEMPT_POLICY,))
                 if candidates:
@@ -1655,7 +1751,7 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Verification already fetched and parsed a large PDF. Leave the durable
     # PENDING row for the next regular tick with a fresh execution budget.
     staged = (recovery and recovery.get("status") == "requeued"
-              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250"})
+              and recovery.get("kind") in {"format_retry_1612", "resume_250", "terms_retry_250", "post_1295_retry_252", "timeout_resume_253", "fragment_resume_983"})
     if staged:
         result = {"selected": 0, "completed": 0, "failed": 0}
     else:
@@ -1664,6 +1760,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
     # Engangsmarkøren i runtime_state hindrer gjentatte AI-kall.
     edge_probe = None
     budget_probe = None
+    frame_probe = None
+    progress_probe = None
     revision = None
     if isinstance(provider, WorkersAIProvider) and result["selected"] == 0 and recovery is None:
         try:
@@ -1675,10 +1773,22 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
             edge_probe = {"status": "unavailable"}
         if edge_probe is None and budget_probe is None:
             try:
+                from bemobi_252_frame_probe import run_252_frame_probe
+                frame_probe = await run_252_frame_probe(repository, bucket, provider)
+            except Exception:
+                frame_probe = {"status": "unavailable"}
+        if edge_probe is None and budget_probe is None and frame_probe is None:
+            try:
                 from bemobi_1475_revision import publish_verified_revision
                 revision = await publish_verified_revision(repository, bucket)
             except Exception as exc:
                 revision = {"status": "unavailable", "error_kind": recovery_error_kind(exc)}
+        if edge_probe is None and budget_probe is None and frame_probe is None and revision is None:
+            try:
+                from bemobi_253_progress_probe import run_253_progress_probe
+                progress_probe = await run_253_progress_probe(repository, bucket, provider)
+            except Exception:
+                progress_probe = {"status": "unavailable"}
     queue = await translation_queue_health(repository)
     warning = bool(queue["failed"] or queue["overdue"] or queue["retry_pending"] or result["failed"])
     return {
@@ -1690,6 +1800,8 @@ async def run_translation_queue(repository: Any, bucket: Any, provider: Translat
         **({"percentage_revision_1475": revision} if revision is not None else {}),
         **({"numeric_edge_probe_1475": edge_probe} if edge_probe is not None else {}),
         **({"numeric_budget_probe_1475": budget_probe} if budget_probe is not None else {}),
+        **({"numeric_frame_probe_252": frame_probe} if frame_probe is not None else {}),
+        **({"numeric_progress_probe_253": progress_probe} if progress_probe is not None else {}),
         "queue": queue,
         **({"reason": f"{queue['failed']} feilet ({queue['exhausted']} uten flere automatiske forsøk), "
                       f"{queue['overdue']} forsinket, {queue['retry_pending']} venter på nytt forsøk etter feil, "

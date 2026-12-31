@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import http.cookiejar
 import hashlib
 import io
@@ -16,13 +17,14 @@ from collections import Counter
 import urllib.request
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 from reactivate_bemobi_translation_documents import d1_client, verify_stored_document
 from mirror_bemobi_translation_queue import ROOT, NoRedirect, MirrorFailure, build_document, bounded_read
 from bemobi_7540_normalization import MAX_PADDING, PADDING
 from bemobi_cvm_mirror import MAX_INDEX, MAX_PDF
 from bemobi_cvm_rad import filing_identity
-from bemobi_translation_mirror import manifest_key
+from bemobi_translation_mirror import manifest_key, read_translation_mirror
 from bemobi_translation_keys import matches_original
 from bemobi_percentage_words import reconcile_percentage_words
 from pypdf import PdfReader
@@ -31,7 +33,7 @@ from bemobi_ir_translation_intake import DOCUMENT_TYPE, official_identity
 from bemobi_ir_news import STATE_KEY
 from bemobi_web_refresh import _official_mziq_document_fallbacks
 from bemobi_document_translation import (
-    AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS,
+    AI_ERROR_CODES, MAX_DOCUMENT_CHUNKS, MAX_CHUNK_CHARACTERS, _VALUE_RE,
     detect_language, extract_pdf_text, stable_chunks, validate_preserved_values,
     _protected_value_input, _restore_protected_values, _legacy_stable_chunks, _ordered_normalized_values,
     numeric_occurrences_match, is_safe_translated_key, translated_object_key,
@@ -430,6 +432,116 @@ WITH recent AS (
 )
 SELECT run_id,started_at,document_id,trace FROM traces WHERE seq=1 ORDER BY document_id
 """
+
+
+# Distinct bounded history for the two interrupted documents, including durable
+# progress events. Do not change the queue's latest-failure diagnostic.
+CHECKPOINT_HISTORY_IDS = (253, 296)
+CHECKPOINT_HISTORY_SQL = QUEUE_HISTORY_SQL.replace(
+    "AND json_extract(d.value,'$.outcome')='error'",
+    "AND json_extract(d.value,'$.outcome') IN ('error','progress')",
+).replace("WHERE seq=1 ORDER BY document_id", "WHERE seq<=4 ORDER BY document_id,seq")
+
+
+# Bound the scan to the gap between the last verified checkpoint (6431) and
+# terminal exhaustion (6444) for document 296. Rows without a document trace
+# describe refresh health only, not which document was being translated.
+INTERRUPTED_REFRESH_SQL = """
+SELECT id AS run_id,
+ CASE job_name WHEN 'cloudflare_fast_refresh' THEN 'fast'
+   WHEN 'cloudflare_full_refresh' THEN 'full' END AS job,
+ CASE status WHEN 'SUCCESS' THEN 'SUCCESS' WHEN 'PARTIAL' THEN 'PARTIAL'
+   WHEN 'FAILED' THEN 'FAILED' WHEN 'RUNNING' THEN 'RUNNING' ELSE 'other' END AS status,
+ CASE WHEN finished_at IS NULL THEN 0 ELSE 1 END AS finished,
+ CASE
+   WHEN error_message = 'Refresh ended without finalizing job_run; reconciled as FAILED when the writer lock became available'
+     THEN 'orphaned_writer'
+   WHEN error_message IS NULL OR error_message = '' THEN 'none'
+   ELSE 'other' END AS end_kind,
+ CASE WHEN json_valid(metadata_json) THEN
+   CASE WHEN json_type(metadata_json, '$.steps.bemobi_translation') = 'object' THEN 1 ELSE 0 END
+   ELSE 0 END AS translation_recorded
+FROM job_runs WHERE id BETWEEN 6432 AND 6443
+ AND job_name IN ('cloudflare_fast_refresh','cloudflare_full_refresh')
+ORDER BY id LIMIT 12
+"""
+
+
+def collect_interrupted_refresh_window(query):
+    """Report enums and presence flags only, without unfinished job attribution."""
+    try:
+        rows = query(INTERRUPTED_REFRESH_SQL, ())["results"]
+        if not isinstance(rows, list) or len(rows) > 12:
+            raise ValueError("Unexpected refresh row count")
+        fields = {
+            "job": ("fast", "full"),
+            "status": ("SUCCESS", "PARTIAL", "FAILED", "RUNNING", "other"),
+            "end_kind": ("orphaned_writer", "none", "other"),
+            "finished": (0, 1),
+            "translation_recorded": (0, 1),
+        }
+        checked = []
+        previous_id = 6431
+        for row in rows:
+            run_id = row.get("run_id")
+            if (type(run_id) is not int or not previous_id < run_id < 6444
+                or any(row.get(key) not in options for key, options in fields.items())):
+                raise ValueError("Unexpected refresh row")
+            checked.append({"run_id": run_id, **{key: row[key] for key in fields}})
+            previous_id = run_id
+        result = {"attribution": "refresh_only", "runs": checked}
+    except Exception:
+        result = "unavailable"
+    print(json.dumps({"interrupted_refresh_window_296": result}, sort_keys=True))
+
+
+def collect_checkpoint_history(folder, query):
+    targets = {}
+    history = []
+    try:
+        rows = query(CHECKPOINT_HISTORY_SQL, (json.dumps(CHECKPOINT_HISTORY_IDS),))["results"]
+        if len(rows) > 8:
+            raise ValueError("Too many checkpoint traces")
+        counts = Counter()
+        for row in rows:
+            doc = row.get("document_id")
+            if type(doc) is not int or doc not in CHECKPOINT_HISTORY_IDS:
+                raise ValueError("Unexpected checkpoint document")
+            counts[doc] += 1
+            if counts[doc] > 4:
+                raise ValueError("Too many traces for document")
+            trace = json.loads(row["trace"]) if isinstance(row.get("trace"), str) else row.get("trace")
+            if not isinstance(trace, dict) or trace.get("document_id") != doc:
+                continue
+            if trace.get("outcome") == "error":
+                safe = safe_failure_trace(row, doc)
+                if safe is not None:
+                    history.append(safe)
+                continue
+            if trace.get("outcome") != "progress" or trace.get("translation_checkpoint") != "progress":
+                continue
+            saved, reused, total = (trace.get(k) for k in ("parts_saved", "parts_reused", "parts_total"))
+            if (not all(type(value) is int and 0 <= value <= MAX_DOCUMENT_CHUNKS
+                        for value in (saved, reused, total))
+                    or saved < 1 or not 1 <= saved + reused < total):
+                continue
+            safe = {"document_id": doc, "history": "progress", "parts_saved": saved,
+                    "parts_reused": reused, "parts_total": total}
+            if type(row.get("run_id")) is int and row["run_id"] > 0:
+                safe["run_id"] = row["run_id"]
+            started = row.get("started_at")
+            if isinstance(started, str) and re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", started):
+                safe["started_at"] = started
+            history.append(safe)
+            # A past progress event only establishes the last visited slot for
+            # that event; the current readback must validate the exact object.
+            targets.setdefault(doc, {"document_id": doc, "slot": saved + reused, "total": total})
+    except Exception:
+        targets, history = {}, "unavailable"
+    (folder / "checkpoint-targets.json").write_text(json.dumps(list(targets.values())), encoding="utf-8")
+    print(json.dumps({"interrupted_checkpoint_history": history}, sort_keys=True))
+
 
 
 def queue_reason(error):
@@ -1191,6 +1303,26 @@ def _summary_magnitudes(values):
     return result
 
 
+def _summary_difference_kind(token, source, source_numbers):
+    """Triage only. Never log the number or treat an alternative match as approval."""
+    if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", token):
+        fields = re.split(r"[./-]", token)
+        return "date_separator" if re.search(r"\b" + r"[./-]".join(fields) + r"\b", source) else "date"
+    if re.fullmatch(r"20\d\d", token) and re.search(r"\b" + token + r"\b", source):
+        return "year_inside_date"
+    if token.rstrip("%") in source_numbers or token + "%" in source_numbers:
+        return "percentage_marker"
+    if re.fullmatch(r"\d+(,\d+)?%?", token):
+        def trim(number):
+            return re.sub(r",0+$", "", re.sub(r"(,\d*?[1-9])0+$", r"\1", number.rstrip("%"))) + (
+                "%" if number.endswith("%") else "")
+        if any(trim(other) == trim(token) for other in source_numbers):
+            return "decimal_padding"
+    if re.search(r"(?<!\w)" + re.escape(token) + r"(?!\w)", source):
+        return "literal_in_source"
+    return "percentage" if token.endswith("%") else "decimal" if "," in token else "integer"
+
+
 def summary_numeric_evidence(summary, source):
     """Strict lexical evidence only; no raw values, rounding guesses or semantic approval."""
     if not summary.strip():
@@ -1203,9 +1335,13 @@ def summary_numeric_evidence(summary, source):
     grouped = re.sub(r"(?<![\w.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\w)",
                      lambda m: re.sub(r"\s", "", m[0]), summary)
     numbers = _summary_magnitudes(_ordered_normalized_values(grouped))
+    source_numbers = _summary_magnitudes(_ordered_normalized_values(source))
+    unmatched = numbers - source_numbers
     return {"summary_values_subset": not missing,
+            "summary_difference_kinds": sorted({_summary_difference_kind(n, source, source_numbers)
+                                                 for n in sorted(unmatched)[:8]}),
             "summary_distinct_magnitudes": len(numbers),
-            "summary_unmatched_magnitudes": len(numbers - _summary_magnitudes(_ordered_normalized_values(source))),
+            "summary_unmatched_magnitudes": len(unmatched),
             "summary_numeric_status": ("no_numeric_values" if not values else
                                        "unmatched_lexical_values" if missing else "lexical_subset"),
             "summary_distinct_values": len(values),
@@ -1350,6 +1486,8 @@ def collect(folder):
     collect_immutable_replay(query)
     collect_immutable_replay(query, prefix=FRAGMENT_PREFIX, label="fragment_replay", ids=(287, 7536))
     collect_failure_queue(folder,query)
+    collect_checkpoint_history(folder, query)
+    collect_interrupted_refresh_window(query)
     collect_campaign_evidence(query)
     collect_targeted_retry_evidence(query)
     collect_hash_retry_evidence(query)
@@ -1380,6 +1518,23 @@ def collect(folder):
     except Exception:
         budget = {"status": "unavailable"}
     print(json.dumps({"document_id": 1475, "numeric_budget_probe": budget}, sort_keys=True))
+    try:
+        from bemobi_252_frame_probe import KEY as FRAME_KEY, safe_frame_result
+        rows = query("SELECT value FROM runtime_state WHERE key=?", (FRAME_KEY,))["results"]
+        frame = safe_frame_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
+    except Exception:
+        frame = {"status": "unavailable"}
+    print(json.dumps({"document_id": 252, "numeric_frame_probe": frame}, sort_keys=True))
+    try:
+        from bemobi_253_progress_probe import CONTINUATION, MICROBATCH, STANDARD_DEADLINE, TRIAL, safe_progress_result
+        progress = {}
+        for label, key in (("trial", TRIAL), ("continuation", CONTINUATION), ("microbatch", MICROBATCH),
+                           ("standard_deadline", STANDARD_DEADLINE)):
+            rows = query("SELECT value FROM runtime_state WHERE key=?", (key,))["results"]
+            progress[label] = safe_progress_result(json.loads(rows[0]["value"])) if len(rows) == 1 else {"status": "not_run"}
+    except Exception:
+        progress = {"status": "unavailable"}
+    print(json.dumps({"document_id": 253, "numeric_progress_probe": progress}, sort_keys=True))
     collect_recovery_source_evidence(folder,query)
     collect_ready_audit(folder,query)
 
@@ -1422,6 +1577,36 @@ def inspect_saved_part(local, download):
     return result
 
 
+def inspect_interrupted_part(local, download, target):
+    """GET at most one exact object for a previously observed progress slot."""
+    doc, slot, total = (target.get(k) for k in ("document_id", "slot", "total"))
+    if (type(doc) is not int or doc not in CHECKPOINT_HISTORY_IDS
+            or type(slot) is not int or type(total) is not int
+            or not 1 <= slot < total <= MAX_DOCUMENT_CHUNKS):
+        return {"status": "invalid_target"}
+    if not (local / "verified").is_file():
+        return {"status": "unverified_source"}
+    try:
+        raw = audit_source_bytes(local, doc)
+        source = extract_pdf_text(raw)
+        chunks = stable_chunks(source)
+        if len(chunks) != total or chunks[slot-1][0] != f"chunk-{slot:04d}":
+            return {"status": "unexpected_source", "slot": slot, "total": total}
+        identity = _part_identity(
+            _checkpoint_identity(hashlib.sha256(raw).hexdigest(), source, DEFAULT_WORKERS_AI_MODEL),
+            *chunks[slot-1],
+        )
+        path = local / "interrupted-checkpoint.json"
+        download(_checkpoint_key(identity), path)
+        with path.open("rb") as handle:
+            content = bounded_read(handle, MAX_CHECKPOINT_BYTES)
+        status = "verified" if _validated_checkpoint(content, identity, chunks[slot-1][1]) else "invalid"
+    except Exception:
+        status = "unavailable"
+    return {"status": status, "slot": slot, "total": total}
+
+
+
 def verify_audit_mirror(row, folder, download):
     """Read the same immutable original and normalized PDF as the Worker."""
     doc = row["document_id"]
@@ -1454,7 +1639,7 @@ def audit_source_bytes(local, document_id):
         return bounded_read(handle, MAX_PDF)
 
 
-def read_r2(folder):
+def r2_downloader():
     bucket = os.environ["CLOUDFLARE_R2_BUCKET_NAME"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", bucket):
         raise ValueError("Ugyldig R2-bucket")
@@ -1462,12 +1647,18 @@ def read_r2(folder):
 
     r2_env = r2_download_env(os.environ)
 
-    def download(key, path):
+    def download(key, path, *, timeout=45):
         # Fixed GET operation only; suppress raw CLI output.
         subprocess.run([str(wrangler), "r2", "object", "get", bucket + "/" + key,
                         "--file=" + str(path), "--remote"], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
                        env=r2_env)
+
+    return download
+
+
+def read_r2(folder):
+    download = r2_downloader()
 
     def verify_row(row, downloader):
         document_id = row["document_id"]
@@ -1490,10 +1681,7 @@ def read_r2(folder):
         remaining = deadline-time.monotonic()
         if remaining<=0:
             raise TimeoutError("Ekstra lesebudsjett brukt opp")
-        subprocess.run([str(wrangler),"r2","object","get",bucket+"/"+key,
-                        "--file="+str(path),"--remote"],check=True,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                       timeout=min(45,remaining),env=r2_env)
+        download(key, path, timeout=min(45, remaining))
     for row in load_queue_originals(folder):
         if time.monotonic()>=deadline:
             print(json.dumps({"document_id":row["document_id"],"queue_original":"not_checked_budget"}))
@@ -1505,6 +1693,28 @@ def read_r2(folder):
         except Exception:
             evidence = {"status": "unavailable"}
         print(json.dumps({"checkpoint_250": evidence}, sort_keys=True))
+    # Bound the extra readback independently to one previously observed slot per
+    # interrupted document. Do not list unknown objects or infer missing parts.
+    deadline = time.monotonic() + 90
+    try:
+        with (folder / "checkpoint-targets.json").open("rb") as handle:
+            targets = json.loads(bounded_read(handle, 2048))
+        if (not isinstance(targets, list) or len(targets) > 2
+                or any(not isinstance(t, dict) or type(t.get("document_id")) is not int
+                       or t["document_id"] not in CHECKPOINT_HISTORY_IDS for t in targets)
+                or len({t["document_id"] for t in targets}) != len(targets)):
+            raise ValueError("Unexpected checkpoint targets")
+        queue_docs = {r["document_id"] for r in load_queue_originals(folder)}
+        by_doc = {t["document_id"]: t for t in targets}
+        for doc in CHECKPOINT_HISTORY_IDS:
+            if doc not in queue_docs:
+                continue
+            target = by_doc.get(doc)
+            evidence = (inspect_interrupted_part(folder / str(doc), extra_download, target)
+                        if target is not None else {"status": "no_progress_evidence"})
+            print(json.dumps({"document_id": doc, "interrupted_checkpoint": evidence}, sort_keys=True))
+    except Exception:
+        print(json.dumps({"interrupted_checkpoint": "unavailable"}))
     # Independent bounded GET budget for actual translated PDFs. No writes.
     deadline=time.monotonic()+150
     for doc,row in load_ready_audit(folder).items():
@@ -1863,6 +2073,169 @@ def numeric_batch_replay(source, *, wrap_single=False):
             "details": details}
 
 
+def numeric_request_profile_253(chunk):
+    """Measure initial request shapes locally, not the observed provider response."""
+    import asyncio
+    from bemobi_document_translation import _VALUE_RE
+    from bemobi_numeric_recovery import recover_numeric_text
+
+    class ProfileComplete(Exception):
+        pass
+
+    async def simulate(*, omit_one):
+        requests = []
+
+        class LocalProvider:
+            async def complete(self, _instruction, payload):
+                fields = json.loads(payload) if payload.startswith("{") else None
+                requests.append({
+                    "payload_bytes": len(payload.encode("utf-8")),
+                    "fields": len(fields) if isinstance(fields, dict) else 1,
+                    "largest_field_chars": max(map(len, fields.values()), default=0)
+                    if isinstance(fields, dict) else len(payload),
+                })
+                if len(requests) == 2:
+                    raise ProfileComplete
+                if omit_one and isinstance(fields, dict) and len(fields) > 1:
+                    return json.dumps(dict(list(fields.items())[:-1]), ensure_ascii=False)
+                return payload
+
+        try:
+            await recover_numeric_text(LocalProvider(), chunk, value_pattern=_VALUE_RE,
+                                       row_signature=financial_row_signature, trace={})
+        except ProfileComplete:
+            pass
+        return requests
+
+    return {"complete_first": asyncio.run(simulate(omit_one=False)),
+            "partial_first": asyncio.run(simulate(omit_one=True))}
+
+
+SOURCE_252_IDENTITY = ("1413515", "938227", "1")
+SOURCE_252_DELIVERY = "2025-08-14"
+SOURCE_252_SQL = """
+SELECT sd.url, substr(sd.published_at,1,10) AS delivery,
+       CASE WHEN json_valid(sd.metadata_json) THEN
+         json_extract(sd.metadata_json,'$.translation_post_1295_retry_252.verified_pdf_sha256')
+       END AS digest
+FROM source_documents sd JOIN sources s ON s.id=sd.source_id
+WHERE sd.id=252 AND s.code='CVM' AND sd.document_type='CVM_IPE_METADATA'
+ AND CASE WHEN json_valid(sd.metadata_json) THEN
+   json_extract(sd.metadata_json,'$.translation_post_1295_retry_252.previous_processed_at')
+ END = '2026-12-17T07:01:50.245Z'
+"""
+
+
+def source_252_metadata(row):
+    try:
+        if (row["delivery"] != SOURCE_252_DELIVERY
+                or filing_identity(row["url"]) != SOURCE_252_IDENTITY):
+            raise SystemExit("source_252: identity_or_delivery_mismatch")
+        if not re.fullmatch(r"[a-f0-9]{64}", row["digest"] or ""):
+            raise SystemExit("source_252: attempt_hash_missing")
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    return {key: row[key] for key in ("url", "delivery", "digest")}
+
+
+def collect_252(folder):
+    try:
+        rows = d1_client("CLOUDFLARE_READ_TOKEN")(SOURCE_252_SQL, ())["results"]
+    except Exception:
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    if len(rows) != 1:
+        raise SystemExit("source_252: attempt_metadata_unverified")
+    row = source_252_metadata(rows[0])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "source.json").write_text(json.dumps(row), encoding="utf-8")
+
+
+def load_source_252_metadata(folder):
+    try:
+        row = json.loads((folder / "source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SystemExit("source_252: attempt_metadata_unavailable") from None
+    return source_252_metadata(row)
+
+
+def read_r2_252(folder):
+    row = load_source_252_metadata(folder)
+    try:
+        download = r2_downloader()
+        with tempfile.TemporaryDirectory(dir=folder) as pending:
+            class Bucket:
+                async def get(self, key):
+                    path = Path(pending) / "download"
+                    download(key, path)
+                    with path.open("rb") as handle:
+                        data = bounded_read(handle, MAX_PDF)
+                    path.unlink()
+
+                    async def buffer():
+                        return data
+
+                    return SimpleNamespace(size=len(data), arrayBuffer=buffer)
+
+            raw = asyncio.run(read_translation_mirror(Bucket(), row["url"], delivery=row["delivery"]))
+    except (subprocess.SubprocessError, OSError):
+        raise SystemExit("source_252: mirror_unavailable") from None
+    except (ValueError, TypeError, KeyError):
+        raise SystemExit("source_252: mirror_unverified") from None
+    if hashlib.sha256(raw).hexdigest() != row["digest"]:
+        raise SystemExit("source_252: attempt_hash_mismatch")
+    (folder / "processing.pdf").write_bytes(raw)
+
+
+def count_252_punctuation(block):
+    # Match the numeric recovery slots without running recovery or a provider.
+    from bemobi_numeric_recovery import _ENVELOPE, _INCOME_LABELS, _LINE_BREAKS
+
+    extra = "".join(sorted({ch for ch in block if ch.isnumeric() and not ch.isdecimal()}))
+    digits = r"\d+" if not extra else r"[\d" + re.escape(extra) + "]+"
+    pieces = re.split(f"({_ENVELOPE}|{_VALUE_RE.pattern}|{digits}|{_LINE_BREAKS})", block, flags=re.IGNORECASE)
+    by_text = {}
+    for piece in pieces[::2]:
+        letters = [index for index, char in enumerate(piece) if char.isalpha()]
+        if letters:
+            end = letters[-1] + 1
+            by_text.setdefault(piece[letters[0]:end], []).append(piece[end:])
+    income = ({"Receita líquida", "Lucro bruto", "Lucro operacional"} <= by_text.keys()
+              and len(financial_row_signature(block)) >= 2)
+    count = 0
+    for fragment, suffixes in by_text.items():
+        if income and fragment in _INCOME_LABELS:
+            continue
+        first_chars = {suffix.lstrip(" \t\u00a0")[:1] for suffix in suffixes}
+        if (len(first_chars) == 1 and first_chars <= set(".:,;!?")
+                and any(suffix.startswith((" ", "\t", "\u00a0")) for suffix in suffixes)):
+            count += 1
+    return count
+
+
+def diagnose_252(folder):
+    row = load_source_252_metadata(folder)
+    try:
+        with (folder / "processing.pdf").open("rb") as handle:
+            raw = bounded_read(handle, MAX_PDF)
+    except (OSError, ValueError):
+        raise SystemExit("source_252: processing_pdf_unavailable") from None
+    if hashlib.sha256(raw).hexdigest() != row["digest"]:
+        raise SystemExit("source_252: attempt_hash_mismatch")
+    try:
+        source = extract_pdf_text(raw)
+        chunks = stable_chunks(source)
+    except Exception:
+        raise SystemExit("source_252: extraction_or_split_failed") from None
+    block = dict(chunks).get("chunk-0030")
+    if (len(source) != 196350 or len(chunks) != 56 or not block or not _VALUE_RE.search(block)
+            or _ordered_normalized_values(source)
+            != _ordered_normalized_values("\n\n".join(part for _, part in chunks))):
+        raise SystemExit("source_252: unexpected_split")
+    count = count_252_punctuation(block)
+    print(json.dumps({"document_id": 252, "slot": 30, "parser_branch_possible": count > 0,
+                      "matching_fragment_groups": count}, sort_keys=True))
+
+
 def diagnose(folder):
     ready_rows=load_ready_audit(folder)
     try:
@@ -1963,8 +2336,18 @@ def diagnose(folder):
         try:
             with (local/"original.pdf").open("rb") as handle:
                 raw = bounded_read(handle,MAX_PDF)
-            metrics = source_metrics(extract_pdf_text(raw))
+            source = extract_pdf_text(raw)
+            metrics = source_metrics(source)
             print(json.dumps({"document_id":doc,"queue_original":"verified_r2",**metrics},sort_keys=True))
+            if doc == 253 and (len(source), metrics["chunks"]) == (197529, 62):
+                chunk = dict(stable_chunks(source)).get("chunk-0013")
+                if chunk is not None:
+                    try:
+                        profile = numeric_request_profile_253(chunk)
+                    except Exception:
+                        profile = {"status": "unavailable"}
+                    print(json.dumps({"document_id": doc, "candidate_chunk": "chunk-0013",
+                                      "local_request_profile": profile}, sort_keys=True))
             if doc in ready_rows:
                 audit_ready_original(folder, ready_rows, doc, raw)
         except Exception:
@@ -1972,9 +2355,15 @@ def diagnose(folder):
     print("Diagnose fullført; ingen nye AI-kall, ingen endringer i D1, R2 eller køen.")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("collect", "read-r2", "diagnose"))
+    commands = {"collect": collect, "read-r2": read_r2, "diagnose": diagnose,
+                "collect-252": collect_252, "read-r2-252": read_r2_252, "diagnose-252": diagnose_252}
+    parser.add_argument("mode", choices=commands)
     parser.add_argument("folder", type=Path)
-    args = parser.parse_args()
-    {"collect": collect, "read-r2": read_r2, "diagnose": diagnose}[args.mode](args.folder)
+    args = parser.parse_args(argv)
+    commands[args.mode](args.folder)
+
+
+if __name__ == "__main__":
+    main()

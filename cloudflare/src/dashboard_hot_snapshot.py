@@ -8,6 +8,11 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 
+try:
+    from .nav_crosscheck import check_nav
+except ImportError:
+    from nav_crosscheck import check_nav
+
 
 # Keep the hot-snapshot read path intentionally light. These wrappers preserve the public
 # module names used by tests, but only import the expensive calculators if a snapshot really
@@ -205,34 +210,43 @@ def _snapshot_validation_reason(
     return None
 
 
-async def build_dashboard_hot_snapshot(repository: Any) -> dict[str, Any]:
-    """Build the expensive first-screen payload outside the user request path."""
-
+async def _build_dashboard_core(repository: Any) -> dict[str, Any]:
     async def build_summary() -> dict[str, Any]:
         summary = await dashboard_summary(repository)
         return await enrich_dashboard_summary(summary, repository)
 
-    # First-screen sections do not depend on each other. Build them concurrently so
-    # a missing snapshot never serializes independent calculation/read chains.
-    summary, economic, quotes, buyback, events = await asyncio.gather(
+    summary, economic, quotes = await asyncio.gather(
         build_summary(),
         economic_nav_summary(repository),
         market_quote_details(repository),
+    )
+    return {"summary": summary, "economic": economic, "quotes": quotes}
+
+
+def _dashboard_nav_pair(snapshot: dict[str, Any]) -> dict[str, Any]:
+    quote = canonical_otec_quote(snapshot["quotes"])
+    return {
+        "summary": sync_otec_price(snapshot["summary"], quote),
+        "economic": sync_otec_price(snapshot["economic"], quote, economic=True),
+    }
+
+
+async def build_dashboard_hot_snapshot(repository: Any) -> dict[str, Any]:
+    """Build the expensive first-screen payload outside the user request path."""
+    core, buyback, events = await asyncio.gather(
+        _build_dashboard_core(repository),
         buyback_overview_status(repository),
         overview_events(repository),
     )
-    quote = canonical_otec_quote(quotes)
-    summary = sync_otec_price(summary, quote)
-    economic = sync_otec_price(economic, quote, economic=True)
+    nav_pair = _dashboard_nav_pair(core)
     generated_at = _now_iso()
 
     return jsonable_encoder(
         {
             "version": SNAPSHOT_VERSION,
             "generated_at": generated_at,
-            "summary": summary,
-            "economic": economic,
-            "quotes": quotes,
+            **nav_pair,
+            "quotes": core["quotes"],
             "buyback": buyback,
             "events": events,
         }
@@ -292,10 +306,8 @@ async def dashboard_bootstrap_payload(repository: Any) -> dict[str, Any]:
         snapshot = await build_dashboard_hot_snapshot(repository)
         source = "live_fallback"
 
-    quote = canonical_otec_quote(snapshot["quotes"])
     return {
-        "summary": sync_otec_price(snapshot["summary"], quote),
-        "economic": sync_otec_price(snapshot["economic"], quote, economic=True),
+        **_dashboard_nav_pair(snapshot),
         "quotes": snapshot["quotes"],
         "buyback": snapshot["buyback"],
         "events": snapshot["events"],
@@ -306,6 +318,14 @@ async def dashboard_bootstrap_payload(repository: Any) -> dict[str, Any]:
             "server_ms": round((perf_counter() - started) * 1000, 2),
         },
     }
+
+
+async def dashboard_nav_pair_payload(repository: Any) -> dict[str, Any]:
+    """Serve the NAV inputs from one snapshot, including on a cold start."""
+    snapshot = await load_dashboard_hot_snapshot(repository)
+    if snapshot is None:
+        snapshot = await _build_dashboard_core(repository)
+    return _dashboard_nav_pair(snapshot)
 
 
 async def dashboard_hot_snapshot_status(
@@ -365,6 +385,7 @@ async def dashboard_hot_snapshot_status(
     return {
         **base,
         "valid": valid,
+        "nav_crosscheck": check_nav(payload),
         "cache_status": "HIT" if valid else "MISS",
         "stored_version": stored_version,
         "generated_at": generated_at,
@@ -440,5 +461,6 @@ async def refresh_dashboard_hot_snapshot(
         "status": "ok",
         "generated_at": generated_at,
         "bytes": len(encoded.encode("utf-8")),
+        "nav_crosscheck": check_nav(payload),
         "components": sorted(_COMPONENTS),
     }

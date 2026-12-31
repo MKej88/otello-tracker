@@ -125,3 +125,25 @@ def test_reserve_gate_skips_valid_same_day_and_renews_on_next_day():
     assert collector.needed(query, NOW)
     db.execute("DELETE FROM runtime_state WHERE key='brazil_sgs_http_diagnostics_v1'")
     assert not collector.needed(query, NOW)
+
+
+def test_reserve_only_accepts_the_explicit_current_selic_exception():
+    data = payload()
+    ref = data["focus"]["focus_meta"]["ref_date"]
+    current = data["focus"]["values"]["selic"]["2026"]
+    current.update(median=None, unavailable=True)
+    assert mirror.validate(data, now=NOW, as_of_date="2026-12-02") is data
+
+    for invalid in (
+        {"median": None, "survey_date": ref},
+        {"median": 13.75, "survey_date": "2026-11-26"},
+        {"median": float("inf"), "survey_date": ref},
+    ):
+        mixed = copy.deepcopy(data)
+        mixed["focus"]["values"]["selic"]["2027"] = invalid
+        assert mirror.validate(mixed, now=NOW, as_of_date="2026-12-02") is None
+
+    # A prior calendar year's reserve remains tied to its original forecast years.
+    rollover = copy.deepcopy(data)
+    rollover.update(as_of_date="2026-12-31", fetched_at="2027-01-01T02:30:00+00:00")
+    assert mirror.validate(rollover, now=datetime(2027, 1, 1, 4, tzinfo=UTC), as_of_date="2027-01-01") is None

@@ -456,7 +456,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (min-width: 851px) and (max-width: 920px) {
   .qualityTrustHero {
     grid-template-columns: 1fr;
   }

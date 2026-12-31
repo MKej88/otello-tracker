@@ -8,7 +8,6 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 try:
-    from .bounded_response import read_response_bytes
     from .oslo_calendar import closing_auction, is_oslo_bors_trading_day
     from .otec_ingestion import (
         DOWNLOAD_URL,
@@ -16,10 +15,10 @@ try:
         MAX_RECOVERY_ZIP_BYTES,
         OTEC_SYMBOL,
         TRADING_LOCATION,
+        download_euronext_zip,
         parse_euronext_recovery_trades,
     )
 except ImportError:
-    from bounded_response import read_response_bytes
     from oslo_calendar import closing_auction, is_oslo_bors_trading_day
     from otec_ingestion import (
         DOWNLOAD_URL,
@@ -27,6 +26,7 @@ except ImportError:
         MAX_RECOVERY_ZIP_BYTES,
         OTEC_SYMBOL,
         TRADING_LOCATION,
+        download_euronext_zip,
         parse_euronext_recovery_trades,
     )
 
@@ -68,27 +68,12 @@ async def _download_activity(
     *,
     fetcher: Callable[..., Awaitable[Any]] | None = None,
 ) -> tuple[str, bytes]:
-    url = _activity_url(selection)
-    if fetcher is None:
-        from workers import fetch
-
-        fetcher = fetch
-    response = await fetcher(
-        url,
-        headers={
-            "User-Agent": "otello-tracker/1.0 private-investor-dashboard",
-            "Accept": "application/zip,application/octet-stream,*/*;q=0.8",
-        },
-    )
-    if not bool(getattr(response, "ok", False)):
-        status = getattr(response, "status", "unknown")
-        raise RuntimeError(f"Euronext OTEC dagsvolum feilet med HTTP {status}")
-    payload = await read_response_bytes(
-        response,
+    return await download_euronext_zip(
+        _activity_url(selection),
         max_bytes=MAX_RECOVERY_ZIP_BYTES,
         label=f"Euronext OTEC dagsvolum {selection}",
+        fetcher=fetcher,
     )
-    return url, payload
 
 
 async def _official_activity_exists(
@@ -228,6 +213,29 @@ async def ingest_otec_daily_activity(
     }
 
 
+async def _refresh_activity_for_date(
+    repository,
+    *,
+    target_date: str,
+    selection: str,
+    fetcher: Callable[..., Awaitable[Any]] | None,
+) -> dict[str, Any]:
+    url, payload = await _download_activity(selection, fetcher=fetcher)
+    result = await ingest_otec_daily_activity(
+        repository, payload, selection=selection, source_url=url, target_date=target_date
+    )
+    if result["status"] == "no_trade" and await _official_activity_exists(
+        repository, target_date
+    ):
+        return {
+            **result,
+            "status": "skipped",
+            "reason": "stored_official_activity_retained",
+            "source_status": "no_trade",
+        }
+    return result
+
+
 async def refresh_otec_daily_activity(
     repository,
     *,
@@ -243,13 +251,11 @@ async def refresh_otec_daily_activity(
     if not await _official_activity_exists(
         repository, previous, PREVIOUS_DAY_SELECTION
     ):
-        url, payload = await _download_activity(PREVIOUS_DAY_SELECTION, fetcher=fetcher)
-        result = await ingest_otec_daily_activity(
+        result = await _refresh_activity_for_date(
             repository,
-            payload,
             selection=PREVIOUS_DAY_SELECTION,
-            source_url=url,
             target_date=previous,
+            fetcher=fetcher,
         )
         attempts.append(result)
         written += int(result.get("status") == "ok")
@@ -270,15 +276,11 @@ async def refresh_otec_daily_activity(
         if local <= closing_auction(today) + timedelta(
             hours=2
         ) or not await _official_activity_exists(repository, target):
-            url, payload = await _download_activity(
-                CURRENT_DAY_SELECTION, fetcher=fetcher
-            )
-            result = await ingest_otec_daily_activity(
+            result = await _refresh_activity_for_date(
                 repository,
-                payload,
                 selection=CURRENT_DAY_SELECTION,
-                source_url=url,
                 target_date=target,
+                fetcher=fetcher,
             )
             attempts.append(result)
             written += int(result.get("status") == "ok")

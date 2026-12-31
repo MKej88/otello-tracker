@@ -84,6 +84,8 @@ def _run_handler(cron: str, *, fallback_env: bool = False, watchdog_due: bool = 
     )
     controller = types.SimpleNamespace(cron=cron, scheduledTime=1790654400000)
     modules = {
+        "after_oslo_fx": types.SimpleNamespace(run_fx_close_capture=AsyncMock()),
+
         "nightly_diagnostic_watchdog": types.SimpleNamespace(
             watchdog_due=Mock(return_value=watchdog_due),
             run_watchdog=AsyncMock(side_effect=watchdog),

@@ -59,6 +59,7 @@
 
   --ot-control-soft: rgba(255, 255, 255, 0.035);
   --ot-overlay-soft: rgba(11, 13, 16, 0.18);
+  --ot-overlay-dialog: rgb(0 15 28 / 55%);
   --ot-track: #424a55;
 
   /* Shared interaction states keep controls consistent across pages. */
@@ -207,6 +208,29 @@ body {
 }
 
 /* Controls --------------------------------------------------------------- */
+/* Shared colors for geography and company badges in event lists. */
+[data-event-scope] {
+  color: var(--event-scope-color, var(--ot-text-secondary));
+  background: var(--event-scope-background, var(--ot-control-soft));
+}
+
+[data-event-scope="otello"],
+[data-event-scope="norway"] {
+  --event-scope-color: var(--ot-positive);
+  --event-scope-background: var(--ot-positive-soft);
+}
+
+[data-event-scope="bemobi"],
+[data-event-scope="brazil"] {
+  --event-scope-color: var(--ot-accent-strong);
+  --event-scope-background: var(--ot-accent-soft);
+}
+
+[data-event-scope="usa"] {
+  --event-scope-color: #ff8a9b;
+  --event-scope-background: rgb(178 34 52 / 28%);
+}
+
 .pill,
 .periodButtons button {
   border-color: var(--ot-border-strong);

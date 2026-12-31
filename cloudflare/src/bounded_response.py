@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
+from contextlib import suppress
 from typing import Any
 
 
@@ -84,6 +86,14 @@ async def read_response_buffer(response: Any, *, max_bytes: int, label: str) -> 
                         await _maybe_await(cancel("response too large"))
                     raise ValueError(f"{label} overstiger Worker-grensen")
                 payload.extend(chunk)
+        except asyncio.CancelledError:
+            # Releasing the lock alone leaves the underlying Fetch stream open.
+            cancel = getattr(reader, "cancel", None)
+            if callable(cancel):
+                with suppress(Exception):
+                    async with asyncio.timeout(1):
+                        await _maybe_await(cancel("response read cancelled"))
+            raise
         finally:
             release = getattr(reader, "releaseLock", None)
             if callable(release):

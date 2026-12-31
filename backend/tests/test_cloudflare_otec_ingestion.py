@@ -7,6 +7,8 @@ import sys
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -297,6 +299,70 @@ def test_intraday_refresh_uses_last_hour_when_short_window_fails() -> None:
     assert len(repository.prices) == 1
 
 
+@pytest.mark.parametrize(
+    ("stalled", "selected"),
+    [("LAST_15_MINUTES", "LAST_HOUR"), ("LAST_HOUR", "LAST_15_MINUTES")],
+)
+def test_stalled_zip_body_preserves_other_window(monkeypatch, stalled, selected):
+    monkeypatch.setattr("otec_ingestion.EURONEXT_TIMEOUT_SECONDS", 0.02, raising=False)
+    payload = _zip_payload(
+        [
+            _otec_row(
+                trade_time="2026-08-17T10:05:00Z",
+                publication_time="2026-08-17T10:20:00Z",
+                price="18.52",
+                quantity="100",
+                trade_id="valid",
+            )
+        ]
+    )
+    reader = SimpleNamespace(cancel=AsyncMock(), releaseLock=Mock())
+
+    async def read():
+        if reader.read.await_count == 1:
+            return SimpleNamespace(done=False, value=b"PK")
+        await asyncio.Event().wait()
+
+    reader.read = AsyncMock(side_effect=read)
+
+    async def fetch(url, **kwargs):
+        response = FakeResponse(payload)
+        if stalled in url:
+            response.body = SimpleNamespace(getReader=lambda: reader)
+        return response
+
+    repository = FakeRepository()
+    result = asyncio.run(
+        asyncio.wait_for(
+            refresh_otec_intraday(repository=repository, fetcher=fetch), timeout=1
+        )
+    )
+    assert result["selected"] == selected
+    assert [row["price"] for row in repository.prices] == ["18.52"]
+    assert result["attempts"][-1]["time_selection"] == stalled
+    assert "overskred" in result["attempts"][-1]["error"]
+    reader.cancel.assert_awaited_once()
+    reader.releaseLock.assert_called_once()
+
+
+@pytest.mark.parametrize("activity", [False, True])
+def test_euronext_day_file_deadline_includes_fetch(monkeypatch, activity):
+    from otec_activity import PREVIOUS_DAY_SELECTION, _download_activity
+
+    monkeypatch.setattr("otec_ingestion.EURONEXT_TIMEOUT_SECONDS", 0.02, raising=False)
+
+    async def fetch(url, **kwargs):
+        await asyncio.Event().wait()
+
+    download = (
+        _download_activity(PREVIOUS_DAY_SELECTION, fetcher=fetch)
+        if activity
+        else download_euronext_recovery(fetcher=fetch)
+    )
+    with pytest.raises(TimeoutError, match="Euronext"):
+        asyncio.run(asyncio.wait_for(download, timeout=1))
+
+
 def test_intraday_refresh_compares_both_windows_before_selecting_trade() -> None:
     short_window = _zip_payload(
         [
@@ -575,10 +641,15 @@ def test_legacy_early_eod_marker_is_retried_and_can_be_upgraded():
 
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
-    db.executescript("""CREATE TABLE sources(id INTEGER,code TEXT);
-        CREATE TABLE source_documents(source_id INTEGER,external_id TEXT,published_at TEXT,metadata_json TEXT);
+    db.executescript("""
+        CREATE TABLE sources(id INTEGER,code TEXT);
+        CREATE TABLE source_documents(id INTEGER,source_id INTEGER,external_id TEXT,published_at TEXT,metadata_json TEXT);
+        CREATE TABLE instruments(id INTEGER,symbol TEXT);
+        CREATE TABLE market_prices(instrument_id INTEGER,source_id INTEGER,source_document_id INTEGER,trading_date TEXT,price_type TEXT);
         INSERT INTO sources VALUES(1,'EURONEXT');
-        INSERT INTO source_documents VALUES(1,'otec-eod-last-check-2026-08-17','2026-08-17T10:00:00Z','{}');""")
+        INSERT INTO source_documents VALUES(1,1,'otec-eod-last-check-2026-08-17','2026-08-17T10:00:00Z','{}');
+        INSERT INTO instruments VALUES(1,'OTEC');
+        INSERT INTO market_prices VALUES(1,1,1,'2026-08-17','LAST');""")
 
     class ReadRepository:
         async def first(self, sql, parameters):
@@ -604,4 +675,62 @@ def test_legacy_early_eod_marker_is_retried_and_can_be_upgraded():
         ),
     )
     assert asyncio.run(eod_otec_check_done(repo, "2026-08-17"))
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "symbol,source",
+    [("OTEC", "EURONEXT"), ("BMOB3", "B3"), ("BMOB3", "YAHOO_FINANCE")],
+)
+def test_eod_document_without_matching_price_is_retryable(symbol, source):
+    import sqlite3
+    from bmob3_ingestion import bmob3_eod_check_done
+    from otec_ingestion import eod_otec_check_done
+
+    check = eod_otec_check_done if symbol == "OTEC" else bmob3_eod_check_done
+    day = "2026-08-17"
+    marker = f"{symbol.lower()}-eod-last-check-{day}"
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    for migration in (
+        "0001_initial_schema.sql",
+        "0002_reference_data.sql",
+        "0013_life360_market_data.sql",
+    ):
+        db.executescript((ROOT / "cloudflare/migrations" / migration).read_text())
+
+    class ReadRepository:
+        async def first(self, sql, parameters):
+            row = db.execute(sql, parameters).fetchone()
+            return dict(row) if row else None
+
+    repo = ReadRepository()
+    db.execute(
+        """INSERT INTO source_documents(source_id,external_id,document_type,title,url,published_at)
+           SELECT id,?,'EOD_MARKET_DATA_CHECK','test','test','2026-08-17T20:00:00Z'
+           FROM sources WHERE code=?""", (marker, source)
+    )
+    db.commit()
+    assert not asyncio.run(check(repo, day))
+    db.execute(
+        """INSERT INTO market_prices(instrument_id,source_id,observed_at,trading_date,price_type,price,currency)
+           SELECT i.id,s.id,'2026-08-17T20:00:00Z',?,'LAST','12.34',i.currency
+           FROM instruments i, sources s WHERE i.symbol=? AND s.code=?""", (day, symbol, source)
+    )
+    assert not asyncio.run(check(repo, day))
+    db.execute(
+        """UPDATE market_prices SET source_document_id=(
+               SELECT id FROM source_documents WHERE external_id=?
+           )""",
+        (marker,),
+    )
+    assert asyncio.run(check(repo, day))
+    if symbol == "BMOB3":
+        # A changed payload on retry gets an immutable document version.
+        db.execute(
+            "UPDATE source_documents SET external_id=?, metadata_json=? WHERE external_id=?",
+            (marker + "#sha256:" + "a" * 20, json.dumps({"logical_external_id": marker}), marker),
+        )
+        assert asyncio.run(check(repo, day))
     db.close()

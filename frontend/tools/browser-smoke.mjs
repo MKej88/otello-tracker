@@ -276,7 +276,8 @@ async function checkRichMobileViews(session) {
             document.querySelectorAll('.buybackScenarioResults > div').length === 4 &&
             Boolean(document.querySelector('.buybackScenarioLabel input[type="number"]')) &&
             Boolean(document.querySelector('.buybackScenarioRange')) &&
-            Boolean(document.querySelector('.buybackProgressChart svg .buybackGraphActualDot')) &&
+            Boolean(document.querySelector('.buybackProgressChart svg .dataChartLatestDot')) &&
+            document.querySelectorAll('.buybackDetail .dataChartBar').length > 0 &&
             document.querySelectorAll('.buybackForecastArchive').length === 1 &&
             document.querySelectorAll('.buybackForecastArchive tbody tr').length === 2 &&
             document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Rekonstruert') &&
@@ -289,11 +290,11 @@ async function checkRichMobileViews(session) {
         }
         if (slug === "brasil") {
           await waitFor(session, `Boolean(document.querySelector('.brazilFocusChart')) &&
-            document.querySelectorAll('.brazilFocusControls select').length === 3 &&
-            document.querySelectorAll('.brazilFocusYTick').length >= 3 &&
-            document.querySelectorAll('.brazilFocusXTick').length >= 2 &&
+            document.querySelectorAll('.brazilFocusControls select').length === 2 &&
+            document.querySelectorAll('.brazilFocusPeriods button').length === 5 &&
+            document.querySelectorAll('.brazilFocusChart .dataChartAxis').length >= 5 &&
             document.querySelectorAll('.brazilFocusKpis > div').length === 4 &&
-            document.querySelector('.brazilFocusChart')?.getBoundingClientRect().width >= document.querySelector('.brazilFocusPlot')?.getBoundingClientRect().width - 2 &&
+            Math.abs(document.querySelector('.brazilFocusChart svg').viewBox.baseVal.width - document.querySelector('.brazilFocusChart').getBoundingClientRect().width) < 2 &&
             document.querySelectorAll('.brazilRevisionTable tbody tr').length === 4 &&
             document.querySelectorAll('.brazilRevisionTable thead th').length === 5 &&
             document.querySelectorAll('.brazilRevisionCard').length === 1 &&
@@ -307,14 +308,14 @@ async function checkRichMobileViews(session) {
           await session.evaluate(`(() => { const select = document.querySelectorAll('.brazilFocusControls select')[1]; select.value='2027'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`);
           await waitFor(session, "document.querySelector('.brazilRevisionYears button:last-child').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilRevisionCard h2').textContent.includes('2027') && document.querySelector('.brazilRevisionTable tbody tr td:nth-child(2)').textContent.includes('12,00')", "prognoseår synkroniseres fra grafen");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))");
-          await waitFor(session, "Boolean(document.querySelector('.brazilFocusCrosshair')) && document.querySelector('.brazilFocusReadout')?.textContent?.includes('Valgt måling')", "Focus-kryss og valgt måleverdi");
+          await waitFor(session, "Boolean(document.querySelector('.brazilFocusChart .dataChartCrosshair')) && document.querySelector('.brazilFocusChart .dataChartTooltip')?.textContent?.includes('13.07.2026')", "Focus-kryss og valgt måleverdi");
           await session.evaluate("document.querySelector('.brazilFocusChart').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");
           await session.evaluate("document.querySelectorAll('.brazilDetailBlock').forEach(el => el.open = true)");
           await waitFor(session, "document.querySelectorAll('.brazilDetailMetric').length === 5", "fem utfylte Brasil-indikatorer");
           await waitFor(session, `document.querySelectorAll('.brazilMarketRow').length === 5 &&
             document.querySelectorAll('.brazilFiscalMetric').length === 2 &&
             document.querySelector('.brazilFiscalCard')?.textContent.includes('Primæroverskudd') &&
-            document.querySelectorAll('.brazilYieldChart circle').length === 4 &&
+            document.querySelector('.brazilYieldChart')?.dataset.observationCount === '4' &&
             ['/api/brazil/market','/api/brazil/fiscal','/api/brazil/treasury-yield'].every(path => window.__otelloTestFixtureHits[path]>0)`,
             "tre supplerende Brasil-kort med utfylte syntetiske data");
           await waitFor(session, `Boolean(document.querySelector('.brazilDriverGrid + .brazilResearchGrid .brazilFocusHistory')) &&
@@ -325,7 +326,15 @@ async function checkRichMobileViews(session) {
           await session.evaluate("document.querySelector('.brazilMarketCard button').click()");
           await waitFor(session, "document.querySelector('.brazilMarketCard button').getAttribute('aria-pressed') === 'true' && document.querySelector('.brazilMarketRow strong').textContent.includes('5,00')", "markedskort bytter periode");
           await session.evaluate("document.querySelector('.brazilYieldCard button').click()");
-          await waitFor(session, "document.querySelectorAll('.brazilYieldChart circle').length === 3", "rentegraf bytter periode");
+          await waitFor(session, "document.querySelector('.brazilYieldChart')?.dataset.observationCount === '3' && document.querySelector('.brazilYieldCard button').getAttribute('aria-pressed') === 'true'", "rentegraf bytter periode");
+          await session.evaluate(`(() => {
+            const svg = document.querySelector('.brazilYieldChart svg');
+            const bounds = svg.getBoundingClientRect();
+            svg.dispatchEvent(new PointerEvent('pointerdown', {
+              clientX: bounds.right - 11, clientY: bounds.top + 50, pointerType: 'touch', bubbles: true,
+            }));
+          })()`);
+          await waitFor(session, "document.querySelector('.brazilYieldChart .dataChartTooltip')?.textContent?.includes('13.08.2026') && document.querySelector('.brazilYieldChart .dataChartTooltip')?.textContent?.includes('14,60 %')", "berøring viser siste faktiske renteobservasjon");
         }
         await session.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
         const dimensions = await session.evaluate(`(() => ({
@@ -421,6 +430,78 @@ async function checkOverviewNavInitialFailure(session) {
   }
 }
 
+async function checkDirectNavPair(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    localStorage.removeItem("otello.dashboard.bootstrap.v3");
+    const fixture = (price) => ({
+      summary: {
+        ready: true, otec_price: price, bmob3_price: 20, brl_nok: 2,
+        bemobi_shares: 10e6, shares_outstanding: 50e6, nav_per_share: 24.5,
+      },
+      economic: {
+        ready: true, otec_price: price, nav_per_share: 24.5, shares_outstanding: 50e6,
+        option: {option_count: 0, strike_nok: 0, nav_before_option_per_share_nok: 24.5},
+        cash_bridge: {estimated_cash_mnok: 100, cash_per_share_nok: 2},
+      },
+    });
+    const fresh = fixture(18);
+    const older = fixture(16);
+    const useReserve = location.search === "?startup_fixture=reserve";
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (url === "/api/dashboard/bootstrap") {
+        await new Promise(resolve => setTimeout(resolve, 1050));
+        return useReserve
+          ? new Response(null, {status: 503})
+          : Response.json({...fresh, quotes: {}, buyback: {}, events: {}});
+      }
+      if (url === "/api/dashboard/nav-pair") {
+        return useReserve ? Response.json(older) : new Response(null, {status: 503});
+      }
+      if (url === "/api/dashboard/summary") return Response.json(older.summary);
+      if (url === "/api/dashboard/economic") {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return Response.json(older.economic);
+      }
+      if (url === "/api/bemobi/dashboard") return Response.json({ready: true});
+      if (url === "/api/buybacks/dashboard") {
+        return Response.json({ready: true, program: {remaining_shares: 10000, max_price_nok: 25}});
+      }
+      return originalFetch(url, init);
+    };
+  `});
+  try {
+    for (const [mode, price, upside] of [["bootstrap", 18, "+36,1 %"], ["reserve", 16, "+53,1 %"]]) {
+      for (const route of ["nav-sensitivitet", "cash"]) {
+        const path = `/?startup_fixture=${mode}#${route}`;
+        await session.evaluate(`history.replaceState(null, '', ${JSON.stringify(path)})`);
+        await session.send("Page.reload", {ignoreCache: true});
+        const displayed = await waitFor(session, route === "cash" ? `
+          (() => {
+            const quote = document.querySelector('.cashAssumptionRows strong');
+            const input = document.querySelectorAll('.cashControls input')[1];
+            return quote && input ? [quote.textContent, input.value] : null;
+          })()
+        ` : `
+          (() => {
+            const values = [...document.querySelectorAll('.sensitivityKpi strong')];
+            return values.length ? values.slice(-3).map(value => value.textContent) : null;
+          })()
+        `, `snapshot for ${route} (${mode})`);
+        const expected = route === "cash"
+          ? [`${price},00 kr`, String(price)]
+          : ["24,50 kr", `${price},00 kr`, upside];
+        if (JSON.stringify(displayed) !== JSON.stringify(expected)) {
+          throw new Error(`Snapshot for ${route} (${mode}): ${JSON.stringify(displayed)}; forventet ${JSON.stringify(expected)}`);
+        }
+      }
+    }
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier: script.identifier});
+    await session.evaluate("history.replaceState(null, '', '/' + location.hash)");
+  }
+}
+
 async function checkNavPeriodFailure(session) {
   const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
     const originalFetch = window.fetch.bind(window);
@@ -481,6 +562,35 @@ async function checkCashWithoutMandate(session) {
     }
   } finally {
     await session.send("Network.setBlockedURLs", {urls: []});
+  }
+}
+
+async function checkTopbarMidnight(session) {
+  const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (url, init) => String(url).endsWith("/api/news-events")
+      ? Promise.resolve(Response.json({ready:true, news:[], events:[],
+          freshness:{checked_at:"2026-09-28T21:30:00Z"}}))
+      : originalFetch(url, init);
+    const RealDate = Date;
+    window.testNow = RealDate.parse("2026-09-28T21:59:40Z");
+    window.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [window.testNow])); }
+      static now() { return window.testNow; }
+    };
+    const interval = window.setInterval.bind(window);
+    window.setInterval = (fn, ms, ...args) => interval(fn, ms === 60000 ? 100 : ms, ...args);
+  `});
+  try {
+    await session.send("Page.reload", {ignoreCache:true});
+    await waitFor(session, "window.testNow && document.readyState === 'complete'", "testklokke");
+    await session.evaluate("location.hash = '#nyheter'");
+    const label = "document.querySelector('.investorTopbarStatus strong')?.textContent";
+    await waitFor(session, label + " === 'Sist kontrollert i dag kl. 23:30'", "før midnatt");
+    await session.evaluate("window.testNow += 310000");
+    await waitFor(session, label + " === 'Sist kontrollert i går kl. 23:30'", "etter midnatt", 3000);
+  } finally {
+    await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:script.identifier});
   }
 }
 
@@ -549,6 +659,27 @@ async function main() {
   await session.send("Emulation.clearDeviceMetricsOverride");
 
   await clickView(session, "Oversikt", "Otello investoroversikt", ".overviewHeroGrid");
+  await waitFor(session, `(() => {
+    const rows = document.querySelectorAll('.overviewNavRefreshInfo .overviewMarketState[data-state]');
+    return rows.length === 3 && [...rows].every(row => row.textContent.trim().length > 0);
+  })()`, "markedsstatus for Oslo Børs, B3 og BRL/NOK i kursseksjonen");
+  // An extra pixel on promotion from the measuring row can cause React to
+  // oscillate between two row counts and unmount the whole dashboard.
+  const calendarStable = await session.evaluate(`(async () => {
+    const info = document.querySelector('.overviewNavRefreshInfo');
+    const original = info.style.paddingBottom;
+    try {
+      for (let px = 0; px <= 48; px++) {
+        info.style.paddingBottom = px + 'px';
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!info.isConnected || !document.querySelector('.overviewNavCardV3 h2')?.textContent.includes('kr')) return false;
+      }
+      return true;
+    } finally {
+      info.style.paddingBottom = original;
+    }
+  })()`);
+  if (!calendarStable) throw new Error("Forsiden forsvant ved endring av kalenderhøyde.");
   await clickView(session, "NAV", "NAV", ".compositionTable");
   const navRoute = await session.evaluate("({ hash: location.hash, title: document.title })");
   if (navRoute.hash !== "#nav" || navRoute.title !== "NAV | Otello") {
@@ -703,10 +834,12 @@ async function main() {
   await checkRichMobileViews(session);
   await checkNavPeriodFailure(session);
   await checkNewsInitialFailure(session);
+  await checkDirectNavPair(session);
   await checkCashWithoutMandate(session);
   await checkOverviewNavInitialFailure(session);
   await checkNavAfterResume(session);
   await checkFxExposureAtCurrentRate(session);
+  await checkTopbarMidnight(session);
   session.close();
 }
 

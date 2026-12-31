@@ -626,15 +626,21 @@ async def refresh_bmob3_intraday_price(
 
 
 async def bmob3_eod_check_done(repository: D1WriteRepository, target_date: str) -> bool:
+    marker_id = f"bmob3-eod-last-check-{target_date}"
     marker = await repository.first(
         """
         SELECT 1 AS ok
         FROM source_documents sd
         JOIN sources s ON s.id=sd.source_id
-        WHERE s.code IN ('B3','YAHOO_FINANCE') AND sd.external_id=?
+        JOIN market_prices mp ON mp.source_document_id=sd.id AND mp.source_id=s.id
+        JOIN instruments i ON i.id=mp.instrument_id
+        WHERE i.symbol='BMOB3' AND mp.trading_date=? AND mp.price_type='LAST'
+          AND s.code IN ('B3','YAHOO_FINANCE') AND (
+              sd.external_id=? OR json_extract(sd.metadata_json,'$.logical_external_id')=?
+          )
         LIMIT 1
         """,
-        (f"bmob3-eod-last-check-{target_date}",),
+        (target_date, marker_id, marker_id),
     )
     if marker is not None:
         return True

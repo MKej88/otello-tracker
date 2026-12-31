@@ -89,16 +89,18 @@ def _canonical_single_json_edge(value, boundaries):
     if (len(candidate) > 2 and candidate[0] == candidate[-1] == '"'
             and '"' not in candidate[1:-1]):
         candidate = candidate[1:-1]
-    # Only punctuation already copied verbatim from each source slot.
+    # The source slot preserves both its horizontal spacing and punctuation.
     if (candidate and candidate[-1] in ".:,;!?" and boundaries
-            and all(suffix.startswith(candidate[-1]) for _, suffix in boundaries)):
+            and all(suffix.lstrip(" \t\u00a0").startswith(candidate[-1]) for _, suffix in boundaries)):
         candidate = candidate[:-1]
     if not candidate or not candidate[0].isalpha() or not candidate[-1].isalpha():
         return value
     return candidate
 
 
-async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace):
+async def recover_numeric_text(provider, source, *, value_pattern, row_signature, trace,
+                               resumed_fragments=None, save_timeout_progress=None,
+                               numeric_batch_fields=None):
     def reject(reason):
         trace["numeric_recovery_rejection"] = reason
         return None
@@ -106,6 +108,8 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
     trace.pop("numeric_recovery_rejection", None)
     trace.pop("numeric_recovery_batch_detail", None)
     trace.pop("numeric_recovery_batch_phase", None)
+    trace.pop("numeric_frame_result", None)
+    trace.pop("numeric_frame_last_class", None)
 
     def detail(reason, phase):
         if reason in BATCH_FAILURE_DETAILS:
@@ -155,6 +159,10 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             reason = "fragment_type"
         else:
             value = value.strip()
+            # Fragment boundaries are copied from the source. Discard only
+            # redundant model sentence punctuation, never signs or digits.
+            if numeric_batch_fields is not None and phase != "checkpoint":
+                value = value.strip(".,:;!?…“”«»‘’()[]{}\"'").strip()
             if not value:
                 reason = "fragment_empty"
             elif len(value) > 4000:
@@ -174,6 +182,38 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             return None
         return value
 
+    if resumed_fragments is not None:
+        if isinstance(resumed_fragments, dict) and set(resumed_fragments) <= fields.keys():
+            restored = {key: clean(value, "checkpoint") for key, value in resumed_fragments.items()}
+            if all(value is not None for value in restored.values()):
+                output.update(restored)
+        trace.pop("numeric_recovery_batch_detail", None)
+        trace.pop("numeric_recovery_batch_phase", None)
+
+    incremental = numeric_batch_fields is not None
+    if incremental and (
+        type(numeric_batch_fields) is not int
+        or not 1 <= numeric_batch_fields <= BATCH_FIELDS
+        or save_timeout_progress is None
+    ):
+        raise ValueError("incremental numeric recovery requires a bounded batch and checkpoint")
+    if incremental and resumed_fragments is not None and not output:
+        return reject("invalid_checkpoint")
+    persisted = dict(output)
+
+    async def complete(instruction, payload):
+        nonlocal persisted
+        if incremental and output != persisted:
+            await save_timeout_progress(output)
+            persisted = dict(output)
+        try:
+            return await provider.complete(instruction, payload)
+        except Exception as exc:
+            if (not incremental and save_timeout_progress is not None and output
+                    and (isinstance(exc, TimeoutError) or getattr(exc, "category", None) == "timeout")):
+                await save_timeout_progress(output)
+            raise
+
     if ({"Receita líquida", "Lucro bruto", "Lucro operacional"} <= by_text.keys()
             and len(row_signature(source)) >= 2):
         for key, fragment in fields.items():
@@ -183,7 +223,8 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     return reject("invalid_batch")
                 output[key] = translated
     items = [(key, text) for key, text in fields.items() if key not in output]
-    batches = deque([dict(items[i:i+BATCH_FIELDS]) for i in range(0, len(items), BATCH_FIELDS)])
+    batch_fields = numeric_batch_fields if incremental else BATCH_FIELDS
+    batches = deque(dict(items[i:i + batch_fields]) for i in range(0, len(items), batch_fields))
     while batches:
         if calls >= MAX_CALLS:
             return reject("call_budget")
@@ -191,7 +232,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
         calls += 1
         trace["numeric_recovery_calls"] = trace.get("numeric_recovery_calls", 0) + 1
         try:
-            raw = await provider.complete(
+            raw = await complete(
                 "Oversett bare tekstverdiene i dette JSON-objektet til norsk bokmål. "
             "Behold samme nøkler og betydning. Tall og skilletegn utenfor "
             "fragmentene settes tilbake fra originalen automatisk. Ikke legg "
@@ -249,7 +290,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
             calls += 1
             trace["numeric_recovery_calls"] += 1
             try:
-                raw = await provider.complete(
+                raw = await complete(
                     "Oversett bare dette ene tekstfragmentet til norsk bokmål. "
                     "Returner kun oversettelsen på én linje, uten tall, "
                     "markører, anførselstegn eller innledende/avsluttende "
@@ -272,7 +313,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                 calls += 1
                 trace["numeric_recovery_calls"] += 1
                 try:
-                    raw = await provider.complete(
+                    raw = await complete(
                         "Oversett kun strengverdien til norsk bokmål. Behold nøkkelen. "
                         "Verdien skal begynne og slutte med en bokstav, uten tall, "
                         "linjeskift eller ytre skilletegn. Returner kun ett gyldig JSON-objekt.",
@@ -310,7 +351,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     calls += 1
                     trace["numeric_recovery_calls"] += 1
                     try:
-                        raw = await provider.complete(
+                        raw = await complete(
                             "Oversett det opprinnelige tekstfragmentet til norsk bokmål. "
                             "Fragmentet er en del av en tabell eller setning, ikke en hel setning. "
                             "Behold alle ord og betydningen, også negasjoner, valutaord og enheter. "
@@ -349,9 +390,9 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                             if cleaned is not None:
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 # A distinct response envelope avoids the model's tendency to
-                # treat a bare fragment as a complete sentence. Remove only the
-                # exact protocol suffix, not arbitrary punctuation. All ordinary
-                # fragment and reconstructed financial-row checks still apply.
+                # treat a bare fragment as a complete sentence. Require the
+                # exact protocol suffix before checking the extracted fragment.
+                # All fragment and reconstructed financial-row checks still apply.
                 if (cleaned is None
                         and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"
                         and isinstance(values[key], str) and values[key].strip()
@@ -361,7 +402,7 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                     calls += 1
                     trace["numeric_recovery_calls"] += 1
                     try:
-                        raw = await provider.complete(
+                        raw = await complete(
                             "Oversett bare strengverdien til norsk bokmål. "
                             "Behold alle ord, betydning og negasjoner. Avslutt verdien "
                             "med et mellomrom og den faste markøren QXZ. "
@@ -377,13 +418,30 @@ async def recover_numeric_text(provider, source, *, value_pattern, row_signature
                             raise
                         raw = None
                     framed, reason, _ = _table_response(raw)
+                    trace.pop("numeric_frame_last_class", None)
+                    trace["numeric_frame_result"] = (
+                        "parse_rejected" if reason is not None else
+                        "key_mismatch" if set(framed) != {key} else "marker_rejected"
+                    )
                     if reason is None and set(framed) == {key}:
                         framed_value = framed[key]
                         if (isinstance(framed_value, str)
                                 and framed_value.endswith(" QXZ")
                                 and framed_value.count("QXZ") == 1):
-                            cleaned = clean(framed_value[:-4], "single_json")
+                            fragment_value = framed_value[:-4]
+                            trace["numeric_frame_result"] = "fragment_rejected"
+                            if fragment_value.strip():
+                                trace["numeric_frame_last_class"] = edge_class(fragment_value.strip()[-1])
+                            cleaned = clean(fragment_value, "single_json")
+                            if (cleaned is None
+                                    and trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"):
+                                # Same strict normalization as the unframed JSON path:
+                                # never discard a suffix not already copied from the source.
+                                normalized = _canonical_single_json_edge(fragment_value, boundaries)
+                                if normalized != fragment_value:
+                                    cleaned = clean(normalized, "single_json")
                             if cleaned is not None:
+                                trace["numeric_frame_result"] = "accepted"
                                 trace["numeric_recovery_edge_recovered"] = trace.get("numeric_recovery_edge_recovered", 0) + 1
                 if cleaned is None:
                     if (trace.get("numeric_recovery_batch_detail") == "fragment_nonalpha_edge"

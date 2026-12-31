@@ -21,8 +21,6 @@ export function percentileAssessment(
     return missingAssessment(periodLabel);
   }
 
-  const roundedPercentile = Math.round(percentile);
-
   if (percentile <= 10) {
     return {
       label: "Svært lav rabatt",
@@ -32,7 +30,7 @@ export function percentileAssessment(
   if (percentile <= 25) {
     return {
       label: "Lav historisk rabatt",
-      explanation: `Bare ${roundedPercentile} % av observasjonene i perioden ${periodLabel} har hatt lavere rabatt.`,
+      explanation: `Rabatten ligger i den laveste fjerdedelen av observasjonene i perioden ${periodLabel}.`,
     };
   }
   if (percentile <= 40) {
@@ -56,7 +54,7 @@ export function percentileAssessment(
   if (percentile <= 90) {
     return {
       label: "Høy historisk rabatt",
-      explanation: `Bare ${Math.round(100 - percentile)} % av observasjonene i perioden ${periodLabel} har hatt høyere rabatt.`,
+      explanation: `Rabatten ligger i den høyeste fjerdedelen av observasjonene i perioden ${periodLabel}.`,
     };
   }
   return {

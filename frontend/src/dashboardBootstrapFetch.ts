@@ -16,6 +16,11 @@ type BootstrapPayload = {
   };
 };
 
+type DashboardPair = {
+  summary: Record<string, unknown>;
+  economic: Record<string, unknown>;
+};
+
 type StoredBootstrap = {
   cacheVersion: number;
   storedAt: number;
@@ -34,10 +39,17 @@ const CLIENT_CACHE_KEY = "otello.dashboard.bootstrap.v3";
 const CLIENT_CACHE_VERSION = 3;
 const CLIENT_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const BOOTSTRAP_HEDGE_MS = 750;
+// Give secondary cards one extra interval before starting duplicate requests.
+// A failed or incomplete bootstrap still starts all necessary fallbacks immediately.
+const SECONDARY_HEDGE_MS = 2 * BOOTSTRAP_HEDGE_MS;
+const PAIR_TIMEOUT_MS = 5_000;
+const NAV_PAIR_PATH = "/api/dashboard/nav-pair";
 const STARTUP_BOOTSTRAP_MAX_AGE_MS = 30_000;
 
 let installed = false;
 let bootstrapPromise: Promise<BootstrapPayload | null> | null = null;
+let pairedStartupStartedAt: number | null = null;
+let startupPair: DashboardPair | null = null;
 let storedBootstrap: StoredBootstrap | null | undefined;
 const servedFromBootstrap = new Set<BootstrapComponent>();
 const servedFromClientCache = new Set<BootstrapComponent>();
@@ -123,7 +135,19 @@ function storeBootstrap(payload: BootstrapPayload): void {
   }
 }
 
+// Keep independent poll results in this tab without changing the age of the persisted snapshot.
+const latestPolls = new Map<BootstrapComponent, { storedAt: number; value: unknown }>();
+
+export function rememberDashboardPoll(url: string, value: unknown): void {
+  const component = COMPONENT_BY_PATH[url];
+  if (component && !servedFromClientCache.has(component) && isObject(value)) {
+    latestPolls.set(component, { storedAt: Date.now(), value });
+  }
+}
+
 export function getCachedDashboardComponent<T>(component: BootstrapComponent): T | null {
+  const poll = latestPolls.get(component);
+  if (poll && validStoredAge(poll.storedAt)) return poll.value as T;
   const stored = loadStoredBootstrap();
   const value = stored?.payload[component];
   return isObject(value) ? value as T : null;
@@ -135,6 +159,13 @@ export function getCachedDashboardComponentForUrl<T>(url: string): T | null {
   const component = parsed && parsed.origin === window.location.origin && parsed.search === ""
     ? COMPONENT_BY_PATH[parsed.pathname]
     : undefined;
+  const pairAge = pairedStartupStartedAt == null ? Infinity : Date.now() - pairedStartupStartedAt;
+  if (pairAge >= 0 && pairAge <= STARTUP_BOOTSTRAP_MAX_AGE_MS
+    && (component === "summary" || component === "economic")) {
+    // Until the pair arrives, neither half can be seeded from an older generation.
+    if (!startupPair) return null;
+    return (latestPolls.get(component)?.value ?? startupPair[component]) as T;
+  }
   return component == null ? null : getCachedDashboardComponent<T>(component);
 }
 
@@ -192,18 +223,74 @@ function publishRevalidatedComponent(
   for (const listener of revalidationListeners.get(component) ?? []) listener(value);
 }
 
-async function fetchBootstrap(originalFetch: typeof window.fetch): Promise<BootstrapPayload | null> {
+async function fetchBootstrap(
+  originalFetch: typeof window.fetch,
+  signal?: AbortSignal,
+): Promise<BootstrapPayload | null> {
   try {
     // Keep this request identical to the HTML fetch preload so the browser can
     // reuse that response instead of revalidating the same payload a second time.
-    const response = await originalFetch("/api/dashboard/bootstrap");
+    const response = signal
+      ? await originalFetch("/api/dashboard/bootstrap", { signal })
+      : await originalFetch("/api/dashboard/bootstrap");
     if (!response.ok) return null;
     const payload = await response.json() as BootstrapPayload;
-    if (!completeBootstrap(payload)) return null;
-    storeBootstrap(payload);
-    return payload;
+    if (signal) readPair(payload);
+    if (completeBootstrap(payload)) {
+      storeBootstrap(payload);
+      return payload;
+    }
+    return signal ? payload : null;
   } catch {
     return null;
+  }
+}
+
+function readPair(payload: unknown): DashboardPair {
+  if (isObject(payload)
+    && isObject(payload.summary) && typeof payload.summary.ready === "boolean"
+    && isObject(payload.economic) && typeof payload.economic.ready === "boolean") {
+    return { summary: payload.summary, economic: payload.economic };
+  }
+  throw new Error("Ufullstendig NAV-grunnlag");
+}
+
+async function fetchStartupPair(
+  originalFetch: typeof window.fetch,
+  bootstrap: Promise<BootstrapPayload | null>,
+  bootstrapController: AbortController,
+): Promise<DashboardPair> {
+  const fallbackController = new AbortController();
+  let hedgeTimer: number | undefined;
+  let timeout: number | undefined;
+
+  const primary = bootstrap.then(readPair);
+  const fallback = new Promise<DashboardPair>((resolve, reject) => {
+    const startFallback = () => {
+      if (hedgeTimer === undefined) return;
+      window.clearTimeout(hedgeTimer);
+      hedgeTimer = undefined;
+      void originalFetch(NAV_PAIR_PATH, { signal: fallbackController.signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`NAV API-feil: ${response.status}`);
+          return readPair(await response.json());
+        })
+        .then(resolve, reject);
+    };
+    hedgeTimer = window.setTimeout(startFallback, BOOTSTRAP_HEDGE_MS);
+    void primary.catch(startFallback);
+  });
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = window.setTimeout(() => reject(new Error("Tidsavbrudd for NAV-grunnlag")), PAIR_TIMEOUT_MS);
+  });
+
+  try {
+    return await Promise.race([Promise.any([primary, fallback]), deadline]);
+  } finally {
+    if (hedgeTimer !== undefined) window.clearTimeout(hedgeTimer);
+    if (timeout !== undefined) window.clearTimeout(timeout);
+    bootstrapController.abort();
+    fallbackController.abort();
   }
 }
 
@@ -232,8 +319,15 @@ async function fetchComponentWithBootstrapFallback(
   let fallbackTimer: number | undefined;
   const hedgedFallback = new Promise<Response>((resolve, reject) => {
     fallbackTimer = window.setTimeout(() => {
-      void startFallback().then(resolve, reject);
-    }, BOOTSTRAP_HEDGE_MS);
+      // Only a usable dedicated response may preempt a pending bootstrap.
+      // If bootstrap also fails, bootstrapResult returns this same fallback
+      // response (or rejection) so callers still receive the original error.
+      void startFallback().then((response) => {
+        if (response.ok) resolve(response);
+      }, (error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") reject(error);
+      });
+    }, component === "events" || component === "buyback" ? SECONDARY_HEDGE_MS : BOOTSTRAP_HEDGE_MS);
   });
   const bootstrapResult = bootstrapPromise!.then((payload) => {
     const componentPayload = payload?.[component];
@@ -254,16 +348,25 @@ async function fetchComponentWithBootstrapFallback(
  * A bounded last-good browser copy makes repeat first paint independent of Worker cold start;
  * the network bootstrap is still started immediately and later polling uses dedicated endpoints.
  */
-export function installDashboardBootstrapFetch(): void {
+export function installDashboardBootstrapFetch(allowStoredResponse = true): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
 
   const originalFetch = window.fetch.bind(window);
-  const cached = loadStoredBootstrap();
   const startedAt = Date.now();
 
   // Start revalidation before React effects issue their first API request.
-  bootstrapPromise = fetchBootstrap(originalFetch);
+  // The direct NAV and Cash routes need one winner for both components.
+  const pairedStartup = !allowStoredResponse;
+  let startupPairRequest: Promise<DashboardPair> | null = null;
+  if (pairedStartup) pairedStartupStartedAt = startedAt;
+  const bootstrapController = new AbortController();
+  if (pairedStartup) {
+    bootstrapPromise = fetchBootstrap(originalFetch, bootstrapController.signal);
+  } else {
+    bootstrapPromise = fetchBootstrap(originalFetch);
+  }
+  const cached = allowStoredResponse ? loadStoredBootstrap() : null;
   void bootstrapPromise.then(publishRevalidatedBootstrap);
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -276,6 +379,25 @@ export function installDashboardBootstrapFetch(): void {
       && requestCache !== "no-store" && requestCache !== "reload" && requestCache !== "no-cache"
       && elapsed >= 0 && elapsed <= STARTUP_BOOTSTRAP_MAX_AGE_MS
       && !servedFromBootstrap.has(component);
+
+    if (pairedStartup && (component === "summary" || component === "economic")
+      && requestMethod(input, init) === "GET"
+      && !(servedFromBootstrap.has("summary") && servedFromBootstrap.has("economic"))) {
+      startupPairRequest ??= fetchStartupPair(originalFetch, bootstrapPromise!, bootstrapController)
+        .then((pair) => {
+          startupPair = pair;
+          cachePreloadedJson("/api/dashboard/summary", pair.summary);
+          cachePreloadedJson("/api/dashboard/economic", pair.economic);
+          return pair;
+        })
+        .catch((error: unknown) => {
+          startupPairRequest = null;
+          throw error;
+        });
+      const pair = await startupPairRequest;
+      servedFromBootstrap.add(component);
+      return syntheticResponse(pair[component], "HIT");
+    }
 
     if (!canBootstrap || component == null) {
       const response = await originalFetch(input, init);

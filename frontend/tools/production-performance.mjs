@@ -361,6 +361,12 @@ function extractBrowserMetrics(transitionStartMs = 0) {
         return {
           path: url.pathname,
           durationMs: Math.round(entry.duration),
+          // Same-origin browser timings include connection setup and queueing.
+          // Do not report cached Server-Timing values as current Worker CPU.
+          firstByteMs: entry.responseStart > 0
+            ? Math.round(entry.responseStart - entry.startTime) : null,
+          downloadMs: entry.responseStart > 0
+            ? Math.round(entry.responseEnd - entry.responseStart) : null,
           responseEndMs: Math.round(entry.responseEnd),
           transferBytes: entry.transferSize || 0,
           decodedBytes: entry.decodedBodySize || 0,
@@ -752,7 +758,9 @@ async function main() {
   function resourceLabel(resource) {
     if (!resource) return "–";
     // Render only same-origin path, no query strings or third-party origins.
-    return "`" + resource.path.replace(/\|/g, "") + "` " + resource.durationMs + " ms";
+    return "`" + resource.path.replace(/\|/g, "") + "` " + resource.durationMs + " ms" +
+      (resource.firstByteMs == null ? "" :
+        " (første byte " + resource.firstByteMs + " ms, nedlasting " + resource.downloadMs + " ms)");
   }
   const outliers = result.browser
     .filter((b) => (b.domToDataMs ?? 0) > 1000)

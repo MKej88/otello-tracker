@@ -31,8 +31,21 @@ export function formatInteger(input: number | null | undefined): string {
   return formatNumber(Math.round(input), 0);
 }
 
+function osloDate(parsed: Date): string {
+  return cachedDateTimeFormatter(NUMBER_LOCALE, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "Europe/Oslo",
+  }).format(parsed);
+}
+
 export function formatDate(input?: string | null): string {
   if (!input) return "–";
+  if (/T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(input)) {
+    const parsed = new Date(input);
+    if (Number.isFinite(parsed.getTime())) return osloDate(parsed);
+  }
   const [year, month, day] = input.slice(0, 10).split("-");
   return year && month && day ? `${day}.${month}.${year}` : input;
 }
@@ -43,12 +56,7 @@ export function formatDateTime(
   if (!input) return "–";
   const parsed = input instanceof Date ? input : new Date(input);
   if (!Number.isFinite(parsed.getTime())) return String(input);
-  const date = cachedDateTimeFormatter(NUMBER_LOCALE, {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone: "Europe/Oslo",
-  }).format(parsed);
+  const date = osloDate(parsed);
   if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) return date;
   const time = cachedDateTimeFormatter(NUMBER_LOCALE, {
     hour: "2-digit",

@@ -40,8 +40,18 @@ def snapshot_complete(payload: dict) -> bool:
     values = focus.get("values") or {}
     try:
         year = int(payload["as_of_date"][:4])
+        meta = focus.get("focus_meta") or {}
+        missing_selic = meta.get("missing_current_year_selic") is True
+        if missing_selic:
+            from brazil_focus_snapshot import focus_selic_unavailable, valid_focus_snapshot
+
+            ref = meta["ref_date"]
+            if (not focus_selic_unavailable(values, year) or ref > payload["as_of_date"]
+                    or not valid_focus_snapshot(values, year, ref)):
+                return False
         if not all(
-            values.get(key, {}).get(str(y), {}).get("median") is not None
+            (missing_selic and y == year and key == "selic")
+            or values.get(key, {}).get(str(y), {}).get("median") is not None
             for key in ("selic", "ipca", "gdp", "usd_brl")
             for y in (year, year + 1)
         ):
@@ -49,7 +59,8 @@ def snapshot_complete(payload: dict) -> bool:
         comparison = (payload.get("focus_trend") or {}).get("comparisons", {}).get("30d", {})
         points = comparison.get("points_by_year") or {}
         return all(
-            points.get(str(y), {}).get(key, {}).get("change") is not None
+            (missing_selic and y == year and key == "selic")
+            or points.get(str(y), {}).get(key, {}).get("change") is not None
             for key in ("selic", "ipca", "gdp") for y in (year, year + 1)
         )
     except (KeyError, TypeError, ValueError, AttributeError):
