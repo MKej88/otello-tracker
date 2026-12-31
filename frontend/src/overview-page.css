@@ -246,7 +246,8 @@
 }
 
 .overviewUpcomingRows>div:last-child {
-  border-bottom:0;
+  /* Keep the measured row the same height when it becomes visible. */
+  border-bottom-color:transparent;
 }
 
 .overviewUpcomingRows time {
@@ -852,7 +853,7 @@
   border-radius:14px;
   padding:0 16px 12px;
 }
-.overviewCalendarDialog::backdrop { background:rgb(0 15 28 / 55%); }
+.overviewCalendarDialog::backdrop { background:var(--ot-overlay-dialog); }
 .overviewCalendarDialog .overviewDialogHeader {
   position:sticky;
   top:0;
