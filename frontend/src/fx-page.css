@@ -945,7 +945,7 @@
 /* Compact investor layout, following the responsive history-page card grid. */
 .fxPage .fxPrimaryGrid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  align-items: stretch;
 }
 .fxPrimaryGrid .fxSectionHead { flex-wrap: wrap; gap: 10px; }
 .fxPrimaryGrid .fxHistorySummary { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
