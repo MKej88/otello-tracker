@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { rangePosition, type MarketQuotePayload, type Quote } from "./marketQuoteModel";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import BemobiAfterOsloCard from "./BemobiAfterOsloCard";
+import OverviewMarketStatus from "./OverviewMarketStatus";
 import { usePollingResource } from "./usePollingResource";
 import { cachedDateTimeFormatter, formatCompanyEventTitle, formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
@@ -527,6 +528,7 @@ export default function OverviewPage() {
           <small className="overviewUpdated numeric">NAV sist beregnet {updatedTimeLabel(nav?.calculated_at)}</small>
           <div className="overviewNavRefreshInfo" role="note" aria-label="Hvor ofte NAV og kursene oppdateres">
             <strong>Kurser og oppdatering</strong>
+            <OverviewMarketStatus refreshMs={REFRESH_MS} />
             <p>NAV beregnes normalt hvert 30. minutt med siste tilgjengelige data.</p>
             <p><b>Aksjekurser:</b> Otello og Bemobi vises med forsinkede kurser (normalt ca. 15 minutter).</p>
             {fxSpot && currentFxTime ? (

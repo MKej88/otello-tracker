@@ -659,6 +659,10 @@ async function main() {
   await session.send("Emulation.clearDeviceMetricsOverride");
 
   await clickView(session, "Oversikt", "Otello investoroversikt", ".overviewHeroGrid");
+  await waitFor(session, `(() => {
+    const rows = document.querySelectorAll('.overviewNavRefreshInfo .overviewMarketState[data-state]');
+    return rows.length === 3 && [...rows].every(row => row.textContent.trim().length > 0);
+  })()`, "markedsstatus for Oslo Børs, B3 og BRL/NOK i kursseksjonen");
   await clickView(session, "NAV", "NAV", ".compositionTable");
   const navRoute = await session.evaluate("({ hash: location.hash, title: document.title })");
   if (navRoute.hash !== "#nav" || navRoute.title !== "NAV | Otello") {

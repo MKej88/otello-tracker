@@ -55,6 +55,7 @@ CACHE_POLICIES = {
     "/api/news-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/dashboard/history-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/market/quotes": ("public, max-age=30", "public, max-age=300, stale-while-revalidate=1800"),
+    "/api/market/status": ("public, max-age=15", "public, max-age=15"),
     "/api/market/bemobi-after-oslo": ("public, max-age=15", "public, max-age=15"),
 }
 
@@ -356,6 +357,13 @@ async def get_market_quotes(request: Request) -> dict:
     from quote_details import market_quote_details
 
     return await market_quote_details(repository)
+
+
+@app.get("/api/market/status")
+async def get_market_status(request: Request) -> dict:
+    from market_status import market_status
+
+    return await market_status(_repository(request))
 
 
 @app.get("/api/market/bemobi-after-oslo")
