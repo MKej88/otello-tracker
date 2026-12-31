@@ -101,11 +101,13 @@ The weekly capacity number is intentionally labelled `week_start_capacity_estima
 ## Data sources
 
 - Historical OTEC daily volume baseline: compact derived copy of the user's official Euronext historical OTEC export, source field `Number of Shares`.
-- Ongoing activity: official Euronext `PREVIOUS_TRADING_DAY` delayed-trade file, aggregated only after the day is final and stored as `DELAYED_TRADE_SUM`.
+- Ongoing activity: official Euronext delayed-trade files. `CURRENT_TRADING_DAY` is aggregated after Oslo close, and `PREVIOUS_TRADING_DAY` is checked for the prior session. Both are stored as `DELAYED_TRADE_SUM`.
 - Actual repurchases: original Oslo Børs NewsWeb weekly status messages and validated transaction attachments, with the existing curated official-gap fallback.
 - Programme price/max-share terms: latest original NewsWeb weekly status.
 
 A previous-day delayed-trade aggregate must reconcile to the known Euronext historical daily volume in the live diagnostic before this ingestion route is considered validated.
+
+When a later file has no OTEC trades for the target session, the refresh retains any official Euronext volume already stored for that date and records the empty check in its metadata. The usual retry window still applies. If the session has no official volume, the refresh reports it as incomplete.
 
 ## Forecast as of 17 August 2026
 
