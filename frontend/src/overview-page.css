@@ -820,3 +820,77 @@
     overflow-wrap: anywhere;
   }
 }
+
+.overviewUpcomingCardV3 a {
+  color:inherit;
+  text-decoration:underline;
+  text-decoration-color:var(--ot-border-soft);
+  text-underline-offset:3px;
+}
+.overviewUpcomingCardV3 a:hover { color:var(--ot-accent-strong); }
+.overviewUpcomingRows small {
+  display:block;
+  color:var(--ot-text-secondary);
+  font-size:var(--ot-type-meta);
+}
+.overviewUpcomingRows time span { white-space:nowrap; }
+.overviewShowAll {
+  background:var(--ot-accent-soft);
+  color:var(--ot-accent-strong);
+  border:0;
+  border-radius:8px;
+  font-weight:700;
+  padding:8px 12px;
+  cursor:pointer;
+}
+.overviewCalendarDialog {
+  width:min(760px,94vw);
+  max-height:86dvh;
+  background:var(--ot-surface);
+  color:var(--ot-text);
+  border:1px solid var(--ot-border-soft);
+  border-radius:14px;
+  padding:0 16px 12px;
+}
+.overviewCalendarDialog::backdrop { background:rgb(0 15 28 / 55%); }
+.overviewCalendarDialog .overviewDialogHeader {
+  position:sticky;
+  top:0;
+  background:var(--ot-surface);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:12px 0;
+  gap:8px;
+  z-index:1;
+}
+.overviewCalendarDialog .overviewDialogHeader h2 { margin:0; font-size:1.05rem; }
+@media (min-width: 701px) {
+  .overviewUpcomingRows>div {
+    grid-template-columns:108px minmax(0,1fr) auto;
+    gap:6px;
+    padding:5px 0;
+  }
+  .overviewUpcomingRows time { white-space:nowrap; }
+  .overviewUpcomingRows time span { margin-left:4px; font-weight:500; }
+}
+@media (max-width: 700px) {
+  .overviewUpcomingRows>div { gap:4px 8px; padding:9px 0; }
+  .overviewUpcomingRows time { align-self:start; }
+  .overviewUpcomingRows time span { display:block; }
+  .overviewShowAll { min-height:42px; }
+}
+.overviewUpcomingRows { position:relative; }
+.overviewUpcomingRows .overviewMeasureRow {
+  position:absolute;
+  visibility:hidden;
+  inset:0 0 auto;
+  pointer-events:none;
+}
+.overviewCalendarDialog .overviewUpcomingRows time { white-space:normal; }
+.overviewCalendarDialog .overviewUpcomingRows time span { display:block; margin:0; }
+@media (min-width:1001px) and (max-width:1280px) {
+  .overviewUpcomingCardV3 > .overviewUpcomingRows > div { grid-template-columns:64px minmax(0,1fr) auto; }
+  .overviewUpcomingCardV3 > .overviewUpcomingRows time span { display:block; margin:0; }
+  .overviewUpcomingCardV3 > .overviewUpcomingRows .type { display:none; }
+}

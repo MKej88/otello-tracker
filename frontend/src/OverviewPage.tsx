@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { rangePosition, type MarketQuotePayload, type Quote } from "./marketQuoteModel";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import BemobiAfterOsloCard from "./BemobiAfterOsloCard";
@@ -47,6 +47,7 @@ type CurrentFxPayload = {
   current?: {
     brl_nok?: number | null;
     source?: string | null;
+  url?: string | null;
     observed_at?: string | null;
     carried_forward?: boolean;
   };
@@ -97,6 +98,7 @@ type NewsEvent = {
   importance: "HIGH" | "MEDIUM" | "LOW";
   confirmed: boolean;
   source?: string | null;
+  url?: string | null;
   quarter_preview?: QuarterPreview | null;
 };
 
@@ -109,10 +111,10 @@ type QuarterPreview = {
 type OverviewEventsPayload = {
   ready: boolean;
   events?: NewsEvent[];
-  calendar?: BrazilCalendarEvent[];
+  calendar?: CalendarEvent[];
 };
 
-type BrazilCalendarExpectation = {
+type CalendarExpectation = {
   value?: number | null;
   unit?: string;
   event_consensus?: boolean;
@@ -120,12 +122,17 @@ type BrazilCalendarExpectation = {
   release_at_utc?: string | null;
 };
 
-type BrazilCalendarEvent = {
+type CalendarEvent = {
+  scope?: "Norge" | "Brasil" | "USA";
+  starts_at_utc?: string | null;
+  date_status?: string;
+  source?: string;
+  source_url?: string;
   date: string;
   name: string;
   kind: string;
   importance: string;
-  expectation?: BrazilCalendarExpectation | null;
+  expectation?: CalendarExpectation | null;
 };
 
 type OverviewEvent = {
@@ -136,12 +143,13 @@ type OverviewEvent = {
   title: string;
   typeBadge: string;
   scopeBadge: string;
-  scopeClass: "bemobi" | "otello" | "brazil";
+  scopeClass: "bemobi" | "otello" | "brazil" | "norway" | "usa";
   eventKind: "company" | "macro";
   confirmed: boolean;
   source?: string | null;
+  url?: string | null;
   importance: number;
-  macroExpectation?: BrazilCalendarExpectation | null;
+  macroExpectation?: CalendarExpectation | null;
   quarterPreview?: QuarterPreview | null;
 };
 
@@ -236,10 +244,10 @@ function eventDateLabel(input: string) {
   const date = new Date(`${input}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return formatDate(input);
   return cachedDateTimeFormatter("nb-NO", {
-    day: "2-digit",
+    day: "numeric",
     month: "short",
     timeZone: "UTC",
-  }).format(date).replace(".", "");
+  }).format(date);
 }
 
 function daysUntil(input: string) {
@@ -271,7 +279,7 @@ function norwayReleaseTime(value?: string | null) {
   }).format(parsed);
 }
 
-function expectationLabel(expectation?: BrazilCalendarExpectation | null) {
+function expectationLabel(expectation?: CalendarExpectation | null) {
   if (!expectation?.event_consensus) return null;
   const value = finiteNumber(expectation.value);
   if (value == null) return null;
@@ -279,32 +287,32 @@ function expectationLabel(expectation?: BrazilCalendarExpectation | null) {
   return `Konsensus ${formatNumber(value, 2)}${unit}`;
 }
 
-function eventMetaLabel(event: OverviewEvent) {
-  if (event.eventKind === "macro") {
-    const parts: string[] = [];
-    const releaseTime = norwayReleaseTime(event.macroExpectation?.release_at_utc);
-    const expectation = expectationLabel(event.macroExpectation);
-    if (releaseTime) parts.push(`Norsk tid kl. ${releaseTime}`);
-    if (expectation) parts.push(expectation);
-    if (expectation && event.macroExpectation?.previous) {
-      parts.push(`Forrige ${event.macroExpectation.previous}`);
-    }
-    return parts.join(" · ");
-  }
+function eventMetaLabel(event: OverviewEvent, includeTime = true) {
   const time = norwayReleaseTime(event.startsAtUtc);
-  const timing = time ? ` · Norsk tid kl. ${time}` : event.timeStatus === "NOT_PUBLISHED" ? " · Tidspunkt ikke publisert" : "";
-  return `${event.confirmed ? "Bekreftet dato" : "Forventet dato"}${timing}${event.source ? ` · ${event.source}` : ""}`;
+  return [
+    event.confirmed ? "Bekreftet" : "Estimert",
+    includeTime && time ? `Norsk tid kl. ${time}` : null,
+    expectationLabel(event.macroExpectation),
+    event.macroExpectation?.previous != null ? `Forrige ${event.macroExpectation.previous}` : null,
+  ].filter(Boolean).join(" · ");
 }
 
-function macroTitle(event: BrazilCalendarEvent) {
+function EventLink({ event }: { event: OverviewEvent }) {
+  if (!event.url?.startsWith("https://")) return <strong>{event.title}</strong>;
+  return <strong><a href={event.url} target="_blank" rel="noopener noreferrer"
+    title={`Kilde: ${event.source}`} aria-label={`${event.title}, kilde: ${event.source}`}>{event.title}</a></strong>;
+}
+
+function macroTitle(event: CalendarEvent) {
+  if (event.scope && event.scope !== "Brasil") return event.name;
   const labels: Record<string, string> = {
-    copom: "Rentebeslutning fra sentralbanken",
+    copom: "Rentebeslutning fra sentralbanken (Copom)",
     services: "Aktivitet i tjenestenæringene",
     retail: "Omsetning i detaljhandelen",
     activity: "Samlet økonomisk aktivitet",
     labor: "Arbeidsledighet",
   };
-  if (event.kind === "inflation") return event.name.includes("15") ? "Foreløpig prisvekst" : "Prisvekst";
+  if (event.kind === "inflation") return `${event.name.includes("15") ? "Foreløpig prisvekst" : "Prisvekst"} (${event.name})`;
   if (event.kind === "gdp") return event.name.replace("BNP", "Økonomisk vekst (BNP)");
   return labels[event.kind] ?? event.name;
 }
@@ -312,6 +320,7 @@ function macroTitle(event: BrazilCalendarEvent) {
 function companyEventType(category?: string | null) {
   const labels: Record<string, string> = {
     RESULTS: "Rapport",
+    AGM: "Generalforsamling",
     CONFERENCE_CALL: "Presentasjon",
     DIVIDEND: "Utbytte",
     DISTRIBUTION: "Utdeling",
@@ -324,7 +333,7 @@ function companyEventType(category?: string | null) {
   return labels[String(category ?? "").toUpperCase()] ?? "Selskap";
 }
 
-function upcomingEvents(payload: OverviewEventsPayload | null, today: string | null): OverviewEvent[] {
+function upcomingEvents(payload: OverviewEventsPayload | null, today: string | null, now: number): OverviewEvent[] {
   if (!today) return [];
   const events: OverviewEvent[] = [];
 
@@ -342,30 +351,103 @@ function upcomingEvents(payload: OverviewEventsPayload | null, today: string | n
       eventKind: "company",
       confirmed: event.confirmed,
       source: event.source,
+      url: event.url,
       quarterPreview: event.quarter_preview,
       importance: event.importance === "HIGH" ? 0 : event.importance === "MEDIUM" ? 1 : 2,
     });
   }
 
   for (const event of payload?.calendar ?? []) {
-    if (!event.date || event.date < today || !event.importance.startsWith("Høy")) continue;
+    if (!event.date || event.date < today) continue;
+    if (["services", "retail", "activity"].includes(event.kind) && !event.importance.startsWith("Høy")) continue;
     events.push({
-      id: `macro-${event.date}-${event.kind}-${event.name}`,
+      id: `macro-${event.scope}-${event.date}-${event.kind}-${event.name}`,
       date: event.date,
       title: macroTitle(event),
-      typeBadge: event.kind === "election" ? "Valg" : "Makro",
-      scopeBadge: "Brasil",
-      scopeClass: "brazil",
+      typeBadge: event.kind === "election" ? "Valg" : event.kind === "politics" ? "Politikk" : "Makro",
+      scopeBadge: event.scope ?? "Brasil",
+      scopeClass: event.scope === "Norge" ? "norway" : event.scope === "USA" ? "usa" : "brazil",
+      startsAtUtc: event.starts_at_utc ?? event.expectation?.release_at_utc,
+      source: event.source,
+      url: event.source_url,
       eventKind: "macro",
-      confirmed: true,
-      importance: 0,
+      confirmed: event.date_status !== "estimated",
+      importance: event.importance.startsWith("Høy") ? 0 : 1,
       macroExpectation: event.expectation,
     });
   }
 
-  return events
-    .sort((left, right) => left.date.localeCompare(right.date) || left.importance - right.importance || left.title.localeCompare(right.title))
-    .slice(0, 4);
+  const unique = new Map<string, OverviewEvent>();
+  for (const event of events) {
+    if (event.startsAtUtc && Date.parse(event.startsAtUtc) <= now) continue;
+    const key = [event.date, event.scopeBadge, event.title].join("|");
+    if (!unique.has(key) || event.confirmed) unique.set(key, event);
+  }
+  return [...unique.values()].sort((a, b) =>
+    a.date.localeCompare(b.date) ||
+    (a.startsAtUtc ?? "").localeCompare(b.startsAtUtc ?? "") ||
+    a.importance - b.importance || a.title.localeCompare(b.title, "nb"));
+}
+
+function useCalendarSize(events: OverviewEvent[]) {
+  const grid = useRef<HTMLElement>(null);
+  const [limit, setLimit] = useState(9);
+  useLayoutEffect(() => {
+    const nav = grid.current?.querySelector(".overviewNavRefreshInfo");
+    const rows = grid.current?.querySelector(".overviewUpcomingRows");
+    if (!nav || !rows) return;
+    const measure = () => {
+      if (window.innerWidth <= 1000) {
+        setLimit(window.innerWidth < 600 ? 5 : 7);
+        return;
+      }
+      // Measure the NAV content, not the stretched grid cell. Otherwise adding
+      // rows increases the available space on every ResizeObserver callback.
+      const updated = nav.previousElementSibling!;
+      const stretch = parseFloat(getComputedStyle(updated).marginTop) || 0;
+      const button = grid.current?.querySelector(".overviewUpcomingCard > button");
+      const reserved = button ? button.getBoundingClientRect().height + 6 : 0;
+      const available = nav.getBoundingClientRect().bottom - stretch - rows.getBoundingClientRect().top - reserved;
+      let used = 0;
+      let count = 1;
+      for (const row of rows.children) {
+        used += row.getBoundingClientRect().height;
+        if (used > available) break;
+        count++;
+      }
+      setLimit(Math.max(3, count));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    observer.observe(rows);
+    observer.observe(nav.parentElement!);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [events, limit]);
+  return { grid, limit };
+}
+
+function CalendarRow({ event, details = false, hidden = false }: { event: OverviewEvent; details?: boolean; hidden?: boolean }) {
+  const time = norwayReleaseTime(event.startsAtUtc);
+  return <div className={hidden ? "overviewMeasureRow" : undefined}>
+    <time dateTime={event.startsAtUtc ?? event.date} className="numeric">
+      {eventDateLabel(event.date)} {details && event.date.slice(0, 4)} {time && <span>{time}</span>}
+    </time>
+    <div>
+      <EventLink event={event} />
+      {details ? <small>{eventMetaLabel(event, false)}{event.source && ` · ${event.source}`}</small> :
+        !event.confirmed && <small>Estimert</small>}
+    </div>
+    <span className="overviewEventBadges">
+      <span className="overviewEventBadge type">{event.typeBadge}</span>
+      <span className={`overviewEventBadge ${event.scopeClass}`}>{event.scopeBadge}</span>
+    </span>
+    <ReportEventPreview event={event} />
+  </div>;
 }
 
 function quotePrice(quote?: Quote) {
@@ -493,14 +575,22 @@ export default function OverviewPage() {
     ? navUpsideLine(nav.nav_per_share, summary.otec_price, formatNumber)
     : null;
   const today = osloDateKey();
-  const events = useMemo(() => upcomingEvents(overviewEvents, today), [overviewEvents, today]);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const events = useMemo(() => upcomingEvents(overviewEvents, today, now), [overviewEvents, today, now]);
+  const { grid, limit } = useCalendarSize(events);
+  const calendar = useRef<HTMLDialogElement>(null);
+  const [showAll, setShowAll] = useState(false);
   const nextEvent = events[0];
   const nextEventMeta = nextEvent ? eventMetaLabel(nextEvent) : null;
   const otecVolumeRelative = quotes?.symbols?.OTEC?.volume?.relative_3m;
 
   return (
     <div className="investorPage overviewV3">
-      <section className="overviewHeroGrid">
+      <section ref={grid} className="overviewHeroGrid">
         <article className="card cardPrimary overviewNavCard overviewNavCardV3">
           <span className="label">ESTIMERT NAV</span>
           <h2 className="numeric">
@@ -554,31 +644,34 @@ export default function OverviewPage() {
                 </div>
                 <div className="overviewNextEventMain">
                   <div>
-                    <strong>{nextEvent.title}</strong>
+                    <EventLink event={nextEvent} />
                     <span className="overviewEventBadges">
                       <span className="overviewEventBadge type">{nextEvent.typeBadge}</span>
                       <span className={`overviewEventBadge ${nextEvent.scopeClass}`}>{nextEvent.scopeBadge}</span>
                     </span>
                   </div>
-                  {nextEventMeta ? <small>{nextEventMeta}</small> : null}
+                  {nextEventMeta ? <small>{nextEventMeta}{nextEvent.source && ` · ${nextEvent.source}`}</small> : null}
                   <ReportEventPreview event={nextEvent} />
                 </div>
               </div>
               {events.length > 1 && (
                 <div className="overviewUpcomingRows">
-                  {events.slice(1).map((event) => (
-                    <div key={event.id}>
-                      <time className="numeric">{eventDateLabel(event.date)}{event.startsAtUtc ? ` kl. ${norwayReleaseTime(event.startsAtUtc)} (norsk tid)` : ""}</time>
-                      <strong>{event.title}</strong>
-                      <span className="overviewEventBadges">
-                        <span className="overviewEventBadge type">{event.typeBadge}</span>
-                        <span className={`overviewEventBadge ${event.scopeClass}`}>{event.scopeBadge}</span>
-                      </span>
-                      <ReportEventPreview event={event} />
-                    </div>
-                  ))}
+                  {events.slice(1, limit + 1).map((event, index) => <CalendarRow key={event.id} event={event} hidden={index + 1 >= limit} />)}
                 </div>
               )}
+              {events.length > limit && (
+                <button className="overviewShowAll" onClick={() => { setShowAll(true); calendar.current?.showModal(); }}>
+                  Vis alle hendelser ({events.length})
+                </button>
+              )}
+              <dialog ref={calendar} onClose={() => setShowAll(false)} className="overviewCalendarDialog" aria-label="Alle hendelser">
+                <div className="overviewDialogHeader"><h2>Alle hendelser · norsk tid</h2>
+                  <button className="overviewShowAll" onClick={() => calendar.current?.close()}>Lukk</button>
+                </div>
+                <div className="overviewUpcomingRows">
+                  {showAll && events.map((event) => <CalendarRow key={event.id} event={event} details />)}
+                </div>
+              </dialog>
             </>
           ) : (
             <div className="overviewUpcomingEmpty">Ingen kommende selskaps- eller makrohendelser med høy relevans er registrert.</div>

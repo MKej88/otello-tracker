@@ -11,7 +11,7 @@ def test_overview_case_calendar_is_compact_and_investor_focused() -> None:
     assert "NESTE VIKTIGE DATOER" in page
     assert "Dette bør du følge med på" in page
     assert 'event.importance.startsWith("Høy")' in page
-    assert 'copom: "Rentebeslutning fra sentralbanken"' in page
+    assert 'copom: "Rentebeslutning fra sentralbanken (Copom)"' in page
     assert 'event.name.includes("15") ? "Foreløpig prisvekst" : "Prisvekst"' in page
     assert '"BCB – rentebeslutning"' not in page
     assert '"Brasil – IPCA"' not in page
