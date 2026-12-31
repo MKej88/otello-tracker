@@ -174,7 +174,7 @@ def test_cloudflare_close_schedules_use_named_weekdays_and_match_dispatch() -> N
         "37-43 14,15 * * mon-fri", "17-23 11,12 * * mon-fri",
         "47,55 14,15 * * mon-fri", "27,35 11,12 * * mon-fri",
     }
-    assert set(config["triggers"]["crons"]) == expected | {"*/30 * * * *", "35 3 * * *"}
+    assert set(config["triggers"]["crons"]) == expected | {"*/30 * * * *", "35 3 * * *", "0 4,5 * * *"}
     actual = set()
     for file, name in (("bemobi_after_oslo.py", "REFERENCE_CRONS"),
                        ("scheduled.py", "AFTER_OSLO_CLOSE_CRONS")):

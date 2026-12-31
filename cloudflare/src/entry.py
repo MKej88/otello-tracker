@@ -185,6 +185,14 @@ class Default(WorkerEntrypoint):
         bindings = env if env is not None else self.env
         cron = str(controller.cron)
         now = datetime.fromtimestamp(float(controller.scheduledTime) / 1000, tz=UTC)
+        if cron == "0 4,5 * * *":
+            from traffic_email import send_daily_traffic
+
+            status = await send_daily_traffic(bindings, now)
+            if status != "outside_schedule":
+                print("Daily traffic email: " + status)
+            return {"status": status}
+
         from bemobi_after_oslo import REFERENCE_CRONS, run_reference_capture
 
         if cron in REFERENCE_CRONS:
