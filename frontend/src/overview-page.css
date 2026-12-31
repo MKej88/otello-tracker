@@ -146,6 +146,13 @@
 .overviewMarketStatus dt { color:var(--ot-text); }
 .overviewMarketStatus dd { margin:0; }
 
+.overviewMarketFlag {
+  display:inline-block;
+  object-fit:contain;
+  vertical-align:middle;
+  margin-inline-end:5px;
+}
+
 .overviewMarketState {
   display:inline-flex;
   align-items:baseline;
@@ -361,11 +368,6 @@
   letter-spacing:.06em;
   padding:3px 6px;
   border-radius:999px;
-}
-
-.overviewEventBadge.type {
-  background:var(--ot-control-soft);
-  color:var(--ot-text-secondary);
 }
 
 .overviewUpcomingEmpty {

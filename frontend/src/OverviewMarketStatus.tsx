@@ -1,9 +1,11 @@
+import norwayFlag from "./assets/flags/norway.png";
+import brazilFlag from "./assets/flags/brazil.png";
 import { cachedDateTimeFormatter } from "./uiFormat";
 import { usePollingResource } from "./usePollingResource";
 
 const MARKETS = [
-  { key: "oslo", flag: "🇳🇴", label: "Oslo Børs (OTEC)" },
-  { key: "b3", flag: "🇧🇷", label: "B3 (BMOB3)" },
+  { key: "oslo", flag: norwayFlag, label: "Oslo Børs (OTEC)" },
+  { key: "b3", flag: brazilFlag, label: "B3 (BMOB3)" },
   { key: "fx", label: "Valutamarkedet (BRL/NOK)" },
 ] as const;
 
@@ -59,7 +61,7 @@ export default function OverviewMarketStatus({ refreshMs }: { refreshMs: number 
         const text = status ? statusDetails(status) : null;
         return (
           <div key={key}>
-            <dt>{"flag" in market && <span aria-hidden="true">{market.flag} </span>}{label}</dt>
+            <dt>{"flag" in market && <img className="overviewMarketFlag" src={market.flag} width={16} height={11} alt="" />}{label}</dt>
             <dd>
               <b className="overviewMarketState" data-state={status?.state}>
                 {text?.label ?? (refreshFailed || data ? "Status utilgjengelig" : "Laster status …")}
