@@ -208,6 +208,37 @@ body {
 }
 
 /* Controls --------------------------------------------------------------- */
+/* Shared colors for geography and company badges in event lists. */
+[data-event-scope] {
+  color: var(--event-scope-color, var(--ot-text-secondary));
+  background: var(--event-scope-background, var(--ot-control-soft));
+}
+
+[data-event-scope="otello"] {
+  --event-scope-color: var(--ot-positive);
+  --event-scope-background: var(--ot-positive-soft);
+}
+
+[data-event-scope="bemobi"] {
+  --event-scope-color: var(--ot-accent-strong);
+  --event-scope-background: var(--ot-accent-soft);
+}
+
+[data-event-scope="norway"] {
+  --event-scope-color: #f7a5ac;
+  --event-scope-background: rgb(247 165 172 / 12%);
+}
+
+[data-event-scope="brazil"] {
+  --event-scope-color: #e9c775;
+  --event-scope-background: rgb(233 199 117 / 12%);
+}
+
+[data-event-scope="usa"] {
+  --event-scope-color: #cbb7fa;
+  --event-scope-background: rgb(203 183 250 / 12%);
+}
+
 .pill,
 .periodButtons button {
   border-color: var(--ot-border-strong);

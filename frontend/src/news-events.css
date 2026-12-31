@@ -20,8 +20,6 @@
 .newsMeta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--ot-text-muted); font-size: .76rem; }
 .newsMetaCompact { gap: 7px; font-size: .72rem; }
 .companyTag { padding: 4px 8px; border-radius: 999px; font-weight: 750; letter-spacing: .04em; }
-.companyOtello { color: var(--ot-positive); background: var(--ot-positive-soft); }
-.companyBemobi { color: var(--ot-accent-strong); background: var(--ot-accent-soft); }
 .impactTag { display: inline-flex; width: fit-content; margin-top: 11px; padding: 5px 8px; border-radius: 8px; font-size: .7rem; font-weight: 750; }
 .impactDIRECT { color: var(--ot-positive); background: var(--ot-positive-soft); }
 .impactPOTENTIAL { color: var(--ot-warning); background: var(--ot-warning-soft); }
