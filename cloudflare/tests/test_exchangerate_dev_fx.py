@@ -121,6 +121,7 @@ class ExchangerateDevTests(unittest.TestCase):
             api_key="test-secret", fetcher=fetch,
         ))
         self.assertEqual(outcome["status"], "ok")
+        self.assertEqual(outcome["market_session"], "open")
         self.assertEqual(outcome["rows_written"], 1)
         self.assertEqual(repo.source, "EXCHANGERATE_DEV")
         self.assertEqual(repo.writes[0][1], (OBSERVED, "1.7113", 42))
@@ -143,6 +144,39 @@ class ExchangerateDevTests(unittest.TestCase):
         self.assertEqual(len(repo.writes), 1)
         self.assertNotIn("Authorization", requested[0][1])
         self.assertEqual(requested[0][1]["Accept"], "application/json")
+
+    def test_display_diagnostics_do_not_accept_rejected_quotes(self):
+        cases = [
+            (response_payload(market_session="interbank_closed", source="market_daily"), "interbank_closed", "market_closed"),
+            (response_payload(stale={"NOK": True}), "open", "delayed"),
+            (response_payload(effective_at={"NOK": "2026-10-26T15:00:00Z"}), "open", "delayed"),
+            (response_payload(rates={"NOK": -1}), "open", "error"),
+            (json.dumps(response_payload()), None, "error"),
+        ]
+        for payload, session, quote_state in cases:
+            with self.subTest(session=session, quote_state=quote_state):
+                repo = FakeRepo()
+
+                async def fetch(*args, **kwargs):
+                    return FakeResponse(payload)
+
+                result = asyncio.run(refresh_exchangerate_dev_brl_nok(
+                    repo, now=NOW, enabled=True, license_approved=True, fetcher=fetch,
+                ))
+                self.assertEqual(result["status"], "skipped")
+                self.assertEqual(result.get("market_session"), session)
+                self.assertEqual(result["quote_state"], quote_state)
+                self.assertEqual(repo.writes, [])
+
+    def test_transport_error_has_no_provider_market_session(self):
+        async def fetch(*args, **kwargs):
+            raise TimeoutError
+
+        result = asyncio.run(refresh_exchangerate_dev_brl_nok(
+            FakeRepo(), now=NOW, enabled=True, license_approved=True, fetcher=fetch,
+        ))
+        self.assertEqual(result["quote_state"], "error")
+        self.assertNotIn("market_session", result)
 
     def test_outlier_or_network_failure_never_writes(self):
         for nb, payload in (("2.50", response_payload()), ("1.72", response_payload(rates={"NOK": 0.3}))):

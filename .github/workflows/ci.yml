@@ -219,6 +219,8 @@ jobs:
           tests/test_dashboard_nav_pair.py
           tests/test_worker_timing.py
           tests/test_request_d1_timing.py
+          tests/test_market_status.py
+          tests/test_exchangerate_dev_fx.py
       - name: Install pinned Wrangler
         run: npm ci --no-audit --no-fund
       - name: Apply schema to Worker local D1
