@@ -213,6 +213,29 @@ async def ingest_otec_daily_activity(
     }
 
 
+async def _refresh_activity_for_date(
+    repository,
+    *,
+    target_date: str,
+    selection: str,
+    fetcher: Callable[..., Awaitable[Any]] | None,
+) -> dict[str, Any]:
+    url, payload = await _download_activity(selection, fetcher=fetcher)
+    result = await ingest_otec_daily_activity(
+        repository, payload, selection=selection, source_url=url, target_date=target_date
+    )
+    if result["status"] == "no_trade" and await _official_activity_exists(
+        repository, target_date
+    ):
+        return {
+            **result,
+            "status": "skipped",
+            "reason": "stored_official_activity_retained",
+            "source_status": "no_trade",
+        }
+    return result
+
+
 async def refresh_otec_daily_activity(
     repository,
     *,
@@ -228,13 +251,11 @@ async def refresh_otec_daily_activity(
     if not await _official_activity_exists(
         repository, previous, PREVIOUS_DAY_SELECTION
     ):
-        url, payload = await _download_activity(PREVIOUS_DAY_SELECTION, fetcher=fetcher)
-        result = await ingest_otec_daily_activity(
+        result = await _refresh_activity_for_date(
             repository,
-            payload,
             selection=PREVIOUS_DAY_SELECTION,
-            source_url=url,
             target_date=previous,
+            fetcher=fetcher,
         )
         attempts.append(result)
         written += int(result.get("status") == "ok")
@@ -255,15 +276,11 @@ async def refresh_otec_daily_activity(
         if local <= closing_auction(today) + timedelta(
             hours=2
         ) or not await _official_activity_exists(repository, target):
-            url, payload = await _download_activity(
-                CURRENT_DAY_SELECTION, fetcher=fetcher
-            )
-            result = await ingest_otec_daily_activity(
+            result = await _refresh_activity_for_date(
                 repository,
-                payload,
                 selection=CURRENT_DAY_SELECTION,
-                source_url=url,
                 target_date=target,
+                fetcher=fetcher,
             )
             attempts.append(result)
             written += int(result.get("status") == "ok")
