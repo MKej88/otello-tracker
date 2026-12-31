@@ -15,6 +15,7 @@ if str(CLOUDFLARE_SRC) not in sys.path:
     sys.path.insert(0, str(CLOUDFLARE_SRC))
 
 from otec_activity import (  # noqa: E402
+    CURRENT_DAY_SELECTION,
     PREVIOUS_DAY_SELECTION,
     ingest_otec_daily_activity,
     refresh_otec_daily_activity,
@@ -44,15 +45,24 @@ def _row(*, day: str, time: str, price: str, quantity: str, trade_id: str) -> st
 
 
 class FakeRepository:
-    def __init__(self, *, official_dates: set[str] | None = None, fallback_dates: set[str] | None = None):
-        self.official_dates = set(official_dates or set())
+    def __init__(
+        self,
+        *,
+        official_selections: dict[str, str] | None = None,
+        fallback_dates: set[str] | None = None,
+    ):
+        self.official_selections = dict(official_selections or {})
         self.fallback_dates = set(fallback_dates or set())
         self.documents: list[dict] = []
         self.runs: list[tuple[str, tuple]] = []
 
     async def first(self, sql: str, parameters=()):
         if "s.code='EURONEXT'" in sql and "market_activity" in sql:
-            return {"ok": 1} if str(parameters[0]) in self.official_dates else None
+            day, selection, _ = parameters
+            stored_selection = self.official_selections.get(day)
+            if stored_selection and selection in (None, stored_selection):
+                return {"ok": 1}
+            return None
         if "SELECT id FROM sources WHERE code='FT_MARKETS'" in sql:
             return {"id": 77}
         if "FROM market_activity" in sql and "source_id=?" in sql:
@@ -74,7 +84,9 @@ class FakeRepository:
     async def run(self, sql: str, parameters=()):
         self.runs.append((sql, tuple(parameters)))
         if "INSERT INTO market_activity" in sql:
-            self.official_dates.add(str(parameters[1]))
+            self.official_selections[str(parameters[1])] = json.loads(parameters[6])[
+                "time_selection"
+            ]
         if "DELETE FROM market_activity" in sql:
             self.fallback_dates.discard(str(parameters[1]))
         return None
@@ -116,7 +128,7 @@ def test_daily_activity_aggregates_exact_euronext_session_and_replaces_fallback(
     assert result["last_price_nok"] == "17.04"
     assert result["trade_rows"] == 2
     assert result["replaced_secondary_fallback"] is True
-    assert "2026-08-21" in repository.official_dates
+    assert "2026-08-21" in repository.official_selections
     assert "2026-08-21" not in repository.fallback_dates
     insert = next(item for item in repository.runs if "INSERT INTO market_activity" in item[0])
     assert insert[1][2] == 76185
@@ -149,6 +161,94 @@ def test_refresh_repairs_previous_trading_day_once_without_refetching() -> None:
     assert second["attempts"][0]["reason"] == "previous_day_already_stored"
     assert len(requested) == 1
     assert "PREVIOUS_TRADING_DAY" in requested[0]
+
+
+def test_overnight_empty_file_keeps_official_volume_and_retries_next_run() -> None:
+    previous = "2026-12-30"
+    repository = FakeRepository(official_selections={previous: CURRENT_DAY_SELECTION})
+    empty = _zip_payload(
+        [_row(day="2026-12-29", time="14:00:00", price="17.00", quantity="999", trade_id="old")]
+    )
+    published = _zip_payload(
+        [_row(day=previous, time="14:00:00", price="17.12", quantity="20000", trade_id="previous")]
+    )
+    responses = iter((empty, published))
+
+    async def fetcher(url: str, **kwargs):
+        assert PREVIOUS_DAY_SELECTION in url
+        return FakeResponse(next(responses))
+
+    oslo = ZoneInfo("Europe/Oslo")
+    first = asyncio.run(
+        refresh_otec_daily_activity(
+            repository, now=datetime(2026, 12, 31, 1, 30, tzinfo=oslo), fetcher=fetcher
+        )
+    )
+
+    assert first["status"] == "ok"
+    assert first["written"] == 0
+    assert first["attempts"][0]["target_date"] == previous
+    assert first["attempts"][0]["reason"] == "stored_official_activity_retained"
+    assert first["attempts"][0]["source_status"] == "no_trade"
+    assert repository.official_selections[previous] == CURRENT_DAY_SELECTION
+    assert repository.runs == []
+
+    second = asyncio.run(
+        refresh_otec_daily_activity(
+            repository, now=datetime(2026, 12, 31, 2, 0, tzinfo=oslo), fetcher=fetcher
+        )
+    )
+
+    assert second["status"] == "ok"
+    assert second["written"] == 1
+    assert repository.official_selections[previous] == PREVIOUS_DAY_SELECTION
+
+
+def test_overnight_empty_file_without_same_day_official_volume_still_fails() -> None:
+    repository = FakeRepository(
+        official_selections={"2026-12-29": PREVIOUS_DAY_SELECTION},
+        fallback_dates={"2026-12-30"},
+    )
+
+    async def fetcher(url: str, **kwargs):
+        assert PREVIOUS_DAY_SELECTION in url
+        return FakeResponse(_zip_payload([]))
+
+    result = asyncio.run(
+        refresh_otec_daily_activity(
+            repository,
+            now=datetime(2026, 12, 31, 1, 30, tzinfo=ZoneInfo("Europe/Oslo")),
+            fetcher=fetcher,
+        )
+    )
+
+    assert result["status"] == "no_trade"
+    assert result["attempts"][0]["status"] == "no_trade"
+    assert repository.runs == []
+
+
+def test_empty_late_publication_check_keeps_saved_current_day_volume() -> None:
+    today = "2026-08-27"
+    repository = FakeRepository(
+        official_selections={"2026-08-26": PREVIOUS_DAY_SELECTION, today: CURRENT_DAY_SELECTION}
+    )
+
+    async def fetcher(url: str, **kwargs):
+        assert CURRENT_DAY_SELECTION in url
+        return FakeResponse(_zip_payload([]))
+
+    result = asyncio.run(
+        refresh_otec_daily_activity(
+            repository,
+            now=datetime(2026, 8, 27, 17, 0, tzinfo=ZoneInfo("Europe/Oslo")),
+            fetcher=fetcher,
+        )
+    )
+
+    assert result["status"] == "ok"
+    assert result["attempts"][1]["reason"] == "stored_official_activity_retained"
+    assert result["attempts"][1]["target_date"] == today
+    assert repository.runs == []
 
 
 def test_refresh_is_partial_when_only_previous_day_is_written() -> None:
