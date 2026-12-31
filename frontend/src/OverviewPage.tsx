@@ -451,6 +451,27 @@ function useCalendarSize(events: OverviewEvent[]) {
   return { grid, limit };
 }
 
+const eventBadgeTones: Readonly<Record<string, string>> = {
+  Rapport: "report",
+  Presentasjon: "report",
+  Utbytte: "distribution",
+  Utdeling: "distribution",
+  Tilbakekjøp: "buyback",
+  Politikk: "politics",
+  Valg: "politics",
+};
+
+function EventBadges({ event }: { event: OverviewEvent }) {
+  return (
+    <span className="overviewEventBadges">
+      <span className="overviewEventBadge type" data-event-tone={eventBadgeTones[event.typeBadge] ?? "neutral"}>
+        {event.typeBadge}
+      </span>
+      <span className="overviewEventBadge" data-event-scope={event.scopeClass}>{event.scopeBadge}</span>
+    </span>
+  );
+}
+
 function CalendarRow({ event, details = false, hidden = false }: { event: OverviewEvent; details?: boolean; hidden?: boolean }) {
   const time = norwayReleaseTime(event.startsAtUtc);
   return <div className={hidden ? "overviewMeasureRow" : undefined}>
@@ -463,10 +484,7 @@ function CalendarRow({ event, details = false, hidden = false }: { event: Overvi
         !event.confirmed && <small>Estimert</small>}
       <MarketExpectations event={event} details={details} />
     </div>
-    <span className="overviewEventBadges">
-      <span className="overviewEventBadge type">{event.typeBadge}</span>
-      <span className="overviewEventBadge" data-event-scope={event.scopeClass}>{event.scopeBadge}</span>
-    </span>
+    <EventBadges event={event} />
     <ReportEventPreview event={event} />
   </div>;
 }
@@ -666,10 +684,7 @@ export default function OverviewPage() {
                 <div className="overviewNextEventMain">
                   <div>
                     <EventLink event={nextEvent} />
-                    <span className="overviewEventBadges">
-                      <span className="overviewEventBadge type">{nextEvent.typeBadge}</span>
-                      <span className="overviewEventBadge" data-event-scope={nextEvent.scopeClass}>{nextEvent.scopeBadge}</span>
-                    </span>
+                    <EventBadges event={nextEvent} />
                   </div>
                   {nextEventMeta ? <small>{nextEventMeta}{nextEvent.source && ` · ${nextEvent.source}`}</small> : null}
                   <MarketExpectations event={nextEvent} details />

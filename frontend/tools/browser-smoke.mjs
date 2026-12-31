@@ -663,6 +663,10 @@ async function main() {
     const rows = document.querySelectorAll('.overviewNavRefreshInfo .overviewMarketState[data-state]');
     return rows.length === 3 && [...rows].every(row => row.textContent.trim().length > 0);
   })()`, "markedsstatus for Oslo Børs, B3 og BRL/NOK i kursseksjonen");
+  await waitFor(session, `(() => {
+    const flags = document.querySelectorAll('.overviewMarketStatus .overviewMarketFlag');
+    return flags.length === 2 && [...flags].every(flag => flag.complete && flag.naturalWidth > 0);
+  })()`, "flaggikoner som er lastet inn for Oslo Børs og B3");
   // An extra pixel on promotion from the measuring row can cause React to
   // oscillate between two row counts and unmount the whole dashboard.
   const calendarStable = await session.evaluate(`(async () => {

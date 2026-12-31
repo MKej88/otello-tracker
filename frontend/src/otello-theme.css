@@ -208,6 +208,32 @@ body {
 }
 
 /* Controls --------------------------------------------------------------- */
+/* Message types in the overview calendar. */
+[data-event-tone="neutral"] {
+  color: #c0cad7;
+  background: #242a33;
+}
+
+[data-event-tone="report"] {
+  color: #cfb7ed;
+  background: #2b2338;
+}
+
+[data-event-tone="distribution"] {
+  color: #e4c17b;
+  background: #332c20;
+}
+
+[data-event-tone="buyback"] {
+  color: #81c7cc;
+  background: #183235;
+}
+
+[data-event-tone="politics"] {
+  color: #c6b4a7;
+  background: #302b28;
+}
+
 /* Shared colors for geography and company badges in event lists. */
 [data-event-scope] {
   color: var(--event-scope-color, var(--ot-text-secondary));
