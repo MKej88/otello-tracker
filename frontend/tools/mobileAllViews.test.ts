@@ -37,10 +37,10 @@ test("phone shell and navigation retain usable width and accessible tap targets"
 test("sensitivity and buyback wide financial tables explicitly preserve horizontal scrolling", () => {
   assert.match(sensitivityPage, /className="sensitivityScrollHint"/);
   assert.match(sensitivity, /\.sensitivityTableWrap\s*\{[^}]*max-width: 100%;[^}]*overscroll-behavior-x: contain;/s);
-  for (const component of [buybackArchive, buybackHistory]) {
-    assert.match(component, /className="buybackTableHint"/);
-    assert.match(component, /className="buybackTableWrap"/);
-  }
+  assert.match(buybackArchive, /<details className="forecastWeek"/);
+  assert.match(buyback, /\.forecastRow\s*\{[^}]*grid-template-columns: repeat\(2,/s);
+  assert.match(buybackHistory, /className="buybackTableHint"/);
+  assert.match(buybackHistory, /className="buybackTableWrap"/);
   assert.match(buyback, /\.buybackTableWrap\s*\{[^}]*max-width: 100%;[^}]*overscroll-behavior-x: contain;/s);
 });
 

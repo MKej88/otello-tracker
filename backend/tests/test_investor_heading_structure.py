@@ -85,7 +85,7 @@ def test_buyback_subsections_follow_their_h2_section() -> None:
     assert subsection.count("<BuybackProgramHistory ") == 1
     assert subsection.index("<BuybackForecastArchive/>") < subsection.index("<BuybackProgramHistory ")
     for name, heading in (
-        ("BuybackForecastArchive.tsx", "Prognosearkiv"),
+        ("BuybackForecastArchive.tsx", "Prognosetreff"),
         ("BuybackHistoryCards.tsx", "Historiske tilbakekjøpsprogrammer"),
     ):
         component = source(name)
