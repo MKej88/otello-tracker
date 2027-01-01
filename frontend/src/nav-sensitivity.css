@@ -1,12 +1,6 @@
 .sensitivityPage { gap:18px; }
-.sensitivityIntro { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:28px; align-items:center; padding:26px 28px; }
-.sensitivityIntro h2 { margin:5px 0 9px; font-size:clamp(24px,3vw,36px); letter-spacing:-.025em; }
-.sensitivityIntro p { margin:0; max-width:850px; line-height:1.55; color:var(--ot-text-secondary); }
-.sensitivityAsOf { min-width:180px; display:grid; gap:5px; padding-left:22px; border-left:1px solid var(--ot-border-soft); }
-.sensitivityAsOf span,.sensitivityAsOf small { color:var(--ot-text-muted); font-size:12px; }
-.sensitivityAsOf strong { font-size:18px; }
 
-.sensitivityKpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
+.sensitivityKpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .sensitivityKpi { padding:16px 17px; display:grid; gap:5px; }
 .sensitivityKpi span { font-size:12px; color:var(--ot-text-muted); }
 .sensitivityKpi strong { font-size:21px; font-variant-numeric:tabular-nums; }
@@ -63,7 +57,7 @@
 .sensitivitySectionHeader { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; }
 .selectedHeader button { white-space:nowrap; }
 .exactScenarioForm { display:grid; gap:12px; margin-top:18px; }
-.exactScenarioFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) auto; gap:12px; align-items:end; }
+.exactScenarioFields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto; gap:12px; align-items:end; }
 .scenarioRows { display:grid; margin-top:16px; }
 .scenarioRows > div { display:flex; align-items:baseline; justify-content:space-between; gap:20px; padding:10px 0; border-top:1px solid var(--ot-border-soft); }
 .scenarioRows span { font-size:12px; color:var(--ot-text-secondary); }
@@ -75,17 +69,12 @@
 .sensitivityUnavailable h2 { margin:6px 0 8px; }
 .sensitivityUnavailable p { margin:0; max-width:780px; line-height:1.55; color:var(--ot-text-secondary); }
 
-@media (max-width:1200px) {
-  .sensitivityKpis { grid-template-columns:repeat(3,minmax(0,1fr)); }
-}
 
 @media (max-width:900px) {
   .rangeEditorGroups { grid-template-columns:1fr; }
 }
 
 @media (max-width:760px) {
-  .sensitivityIntro { grid-template-columns:1fr; gap:18px; padding:22px; }
-  .sensitivityAsOf { padding:14px 0 0; border-left:0; border-top:1px solid var(--ot-border-soft); }
   .sensitivityKpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .sensitivityMatrixCard { padding:18px; }
   .sensitivityMatrixHeader { align-items:flex-start; flex-direction:column; }
@@ -143,8 +132,52 @@
   }
 }
 
-@media (max-width: 380px) {
-  .sensitivityKpis > :last-child {
-    grid-column: 1 / -1;
-  }
+.scenarioBar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.scenarioBar h2,.impliedMarket h2 { margin:0; font-size:18px; }
+.marketStrip,.scenarioCard span,.scenarioPresets details,.impliedMarket,.sensitivitySelected small {
+  color:var(--ot-text-secondary); font-size:13px; line-height:1.55;
+}
+.marketStrip { justify-content:flex-start; gap:8px 24px; }
+.marketStrip span:last-child { margin-left:auto; }
+.marketStrip b,.scenarioCard strong,.impliedMarket :is(h2,strong) { color:var(--ot-text); }
+.scenarioCards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:10px 0; }
+.scenarioCard,.impliedMarket { padding:18px; font-variant-numeric:tabular-nums; }
+.scenarioCard { display:grid; gap:5px; }
+.scenarioCard > b::before { content:""; display:inline-block; width:8px; height:8px; margin-right:8px; border-radius:50%; background:var(--ot-accent-strong); }
+.scenarioCard:first-child > b::before { background:var(--ot-negative); }
+.scenarioCard:last-child > b::before { background:var(--ot-positive); }
+.scenarioCard strong,.impliedMarket strong { display:block; font-size:23px; }
+.sensitivityPage .scGain { color:var(--ot-positive); }
+.sensitivityPage .scLoss { color:var(--ot-negative); }
+.sensitivityPage summary { cursor:pointer; color:var(--ot-text-secondary); }
+.sensitivityPage :is(.scenarioBar,.scenarioCard,.exactScenarioFields) button {
+  background:var(--ot-control-soft); color:var(--ot-text); padding:9px 12px; border-radius:8px;
+  border:1px solid var(--ot-border-strong); font:inherit; font-size:13px; cursor:pointer;
+}
+.scenarioCard button { margin-top:8px; }
+.sensitivityPage :is(.scenarioBar,.scenarioCard,.exactScenarioFields) button:hover { border-color:var(--ot-accent-strong); }
+.sensitivityPage button:disabled { opacity:.65; cursor:default; }
+.sensitivityPage :is(.exactScenarioFields button,.scenarioCard button:hover) { background:var(--ot-accent-soft); }
+.sensitivitySelected .scenarioBar { margin:14px 0 6px; justify-content:flex-start; }
+.sensitivitySelected small { overflow-wrap:anywhere; }
+.sensitivityTableWrap { max-height:65vh; }
+.sensitivityTable .axisCorner { left:0; z-index:3; }
+.sensitivityCell { min-height:46px; padding:3px; }
+.sensitivityCell.marketCell,.sensitivityLegend .marketCell { box-shadow:inset 0 0 0 2px #59baff; }
+.sensitivityCell.selected,.sensitivityLegend .pickedCell { outline:1px dashed var(--ot-text); outline-offset:-4px; }
+.impliedMarket .scenarioBar > div { flex:1 1 200px; border-left:2px solid var(--ot-accent-border); padding-left:14px; }
+.impliedMarket p:last-child { margin-bottom:0; }
+@media(max-width:960px) {
+  .scenarioCards { gap:6px; }
+  .scenarioCard { padding:12px; }
+  .exactScenarioFields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:760px) {
+  .scenarioCards,.exactScenarioFields { grid-template-columns:1fr; }
+  .marketStrip span:last-child { margin-left:0; }
+  .scenarioCard { grid-template-columns:1fr auto; align-items:center; }
+  .scenarioCard span,.scenarioCard button { grid-column:1/-1; }
+  .scenarioCard strong { font-size:19px; }
+  .sensitivityMatrixCard { padding:12px; }
+  .selectedHeader { flex-wrap:wrap; }
 }

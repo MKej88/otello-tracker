@@ -526,7 +526,7 @@ async function checkDirectNavPair(session) {
         ` : `
           (() => {
             const values = [...document.querySelectorAll('.sensitivityKpi strong')];
-            return values.length ? values.slice(-3).map(value => value.textContent) : null;
+            return values.length ? [values[1], values[0], values[3]].map(value => value.textContent) : null;
           })()
         `, `snapshot for ${route} (${mode})`);
         const expected = route === "cash"

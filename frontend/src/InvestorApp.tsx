@@ -221,7 +221,7 @@ function ActiveInvestorView({ view }: { view: View }) {
         <div className={`investorTopbarStatus${stale ? " stale" : hasUpdate ? "" : " neutral"}`}>
           <span aria-hidden="true" />
           <p>
-            <strong>{pageUpdateLabel(pageUpdate?.timestamp, new Date(), pageUpdate?.label)}</strong>
+            <strong>{view === "NAV-sensitivitet" && !pageUpdate ? "Henter markedsdata …" : pageUpdateLabel(pageUpdate?.timestamp, new Date(), pageUpdate?.label)}</strong>
             {stale ? (
               <small>{pageUpdate?.warning ?? "Dataene kan være eldre enn forventet."}</small>
             ) : !hasUpdate ? (
