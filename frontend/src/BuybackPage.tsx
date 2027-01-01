@@ -362,27 +362,6 @@ export default function BuybackPage() {
 
   return (
     <div className="buybackPage">
-      <section className="buybackHero card cardPrimary investorBuybackHero simplifiedBuybackHero">
-        <div className="buybackHeroCopy">
-          <div className="cardHeader"><span className="label">Verdiskaping fra tilbakekjøp</span><span className="pill">{completed?`Fullført · ${dateLabel(completionDate)}`:`Programstatus · ${dateLabel(latest?.trade_date)}`}</span></div>
-          <div className="buybackHeroValues">
-            <div><span className="label">Netto NAV-effekt hittil</span><h2 className={`numeric ${effectTone(navEffect)}`}>{navEffect == null ? "–" : `${signedKr(navEffect, 2)} NAV per aksje`}</h2><strong className={`buybackHeroSubEffect ${effectTone(navEffectPct)} numeric`}>{signedPercentage(navEffectPct, 2)} siden programstart</strong></div>
-            {!completed&&<div><span className="label">Potensiell ytterligere NAV-effekt</span><h2 className={`numeric ${effectTone(baseScenario?.effect)}`}>{signedKr(baseScenario?.effect,3)} per aksje</h2><small className="buybackMuted">Forutsatt fullføring til {value(assumedPrice,2)} kr per aksje; ikke realisert.</small></div>}
-          </div>
-          <p>Nettoeffekten viser beregnet endring i NAV per gjenværende aksje etter fradrag for brukt kapital. {!completed&&" Potensialet bygger på løpende NAV og dokumentert gjenværende mandat."}</p>
-          {progress!=null&&<div className="buybackProgressTrack" role="progressbar" aria-label="Programfremdrift" aria-valuenow={Math.max(0,Math.min(100,progress))} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${Math.max(0,Math.min(100,progress))}%`}}/></div>}
-          <div className="buybackProgressLabels"><strong className="numeric">{progress==null?"Fremdrift ukjent":`${value(progress,1)} % gjennomført`}</strong><span className="numeric">{count(program?.cumulative_shares)} kjøpt · {count(program?.remaining_shares)} gjenstår</span></div>
-          <div className="buybackHeroFacts">
-            <div><span>Aksjer kjøpt tilbake</span><strong>{count(program?.cumulative_shares)} / {count(maximum)}</strong></div>
-            <div><span>Kapital brukt</span><strong>{programCashSpent==null?"–":completed ? `${value(Math.abs(programCashSpent),0)} kr` : `${value(Math.abs(programCashSpent)/1e6,1)} mill. kr`}</strong></div>
-            {!completed&&<div><span>Estimert kapitalbehov</span><strong>{estimatedCash==null?"–":`${value(estimatedCash/1e6,1)} mill. kr`}</strong></div>}
-            <div><span>Gjennomsnittlig kjøpskurs</span><strong>{programVwap==null?"–":`${value(programVwap,2)} kr`}</strong></div>
-            {completed?<div><span>Program fullført</span><strong>{dateLabel(completionDate)}</strong></div>:<div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":baseTempo?.date?"Betinget av normaltempo":remaining===0?"Programmet er fullført":projectionBlock??baseTempo?.reason??"Venter på prognose"}</small></div>}
-            <div><span>{completed?"Historisk pristak":"Mandatperiode"}</span><strong>{completed?`${value(currentCap,2)} kr`:`${dateLabel(program?.start_date)} – ${dateLabel(program?.end_date)}`}</strong><small>{completed?"Siste pristak i avsluttet program":"Planlagt sluttdato, ikke fullføringsdato"}</small></div>
-          </div>
-        </div>
-      </section>
-
       {(completionWarning || failed) && (
         <div className="buybackAlerts">
           {completionWarning && (
@@ -398,90 +377,56 @@ export default function BuybackPage() {
           )}
         </div>
       )}
+      <div className="buybackAnalysisGrid">
+      <section className="buybackHero card cardPrimary investorBuybackHero simplifiedBuybackHero">
+        <div className="buybackHeroCopy">
+          <div className="cardHeader"><h2>Programoversikt</h2><span className="pill">{completed?`Fullført · ${dateLabel(completionDate)}`:`Programstatus · ${dateLabel(latest?.trade_date)}`}</span></div>
 
-      <section className="buybackAnalysisGrid">
-        <article className="card cardStandard buybackDetail">
-          <div className="cardHeader"><div><span className="label">Fremdrift</span><h2>Akkumulerte tilbakekjøp</h2></div></div>
+          <strong className="programTotal">{count(program?.cumulative_shares)} aksjer</strong>
+          {progress!=null&&<div className="buybackProgressTrack" role="progressbar" aria-label="Programfremdrift" aria-valuenow={Math.max(0,Math.min(100,progress))} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${Math.max(0,Math.min(100,progress))}%`}}/></div>}
+          <div className="buybackProgressLabels"><strong className="numeric">{progress==null?"Fremdrift ukjent":`${value(progress,1)} % gjennomført`}</strong><span className="numeric">Ramme {count(maximum)} aksjer</span></div>
           <BuybackProgressChart points={actualPoints} maximum={maximum} tempos={completed?[]:tempos} deadline={completed?null:program?.end_date}/>
-          {!completed&&<><div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:remaining===0?"Kjøpsgrense nådd":projectionBlock??t.reason??"Venter på prognose"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
-          <p className="accuracyNote">Trinnene viser rapportert akkumulert kjøp på datoene i samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
-          {!canProject&&<p className="accuracyNote">Ingen fremskrivning: krever tilgjengelig kurs under/ved gjeldende pristak, fersk prognose og avstemt kjøpshistorikk.</p>}</>}
-        </article>
-        {!completed&&<article className="card cardStandard buybackDetail">
-          <div className="cardHeader"><div><span className="label">Makspris</span><h2>Kurs mot maksimal kjøpspris</h2></div><span className={`buybackConfidence ${gate.state==="open"?"":"warn"}`}>{({open:"UNDER PRISTAK",tight:"NÆR PRISTAK",at:"VED PRISTAK",blocked:"OVER PRISTAK",unknown:"UKJENT"})[gate.state]}</span></div>
-          <div className="buybackHeroFacts buybackPriceFacts"><div><span>Siste OTEC-kurs</span><strong>{lastPrice==null?"–":`${value(lastPrice,2)} kr`}</strong><small>{dateLabel(quote?.trading_date)} · {quote?.source??"Kurskilde"}</small></div><div><span>Gjeldende maksimal kjøpspris</span><strong>{currentCap==null?"–":`${value(currentCap,2)} kr`}</strong></div></div>
-          {lastPrice!=null&&currentCap!=null&&lastPrice>0&&currentCap>0&&<div className="buybackPriceTrack" role="img" aria-label={`Kurs ${value(lastPrice,2)} kr, pristak ${value(currentCap,2)} kr`}><span className={`buybackPriceFill ${gate.state}`} style={{width:`${lastPrice/Math.max(lastPrice,currentCap)/1.12*100}%`}}/><i style={{left:`${currentCap/Math.max(lastPrice,currentCap)/1.12*100}%`}}/></div>}
-          <div className="buybackRows"><div><span>Avstand til pristak (mulig kursendring)</span><strong className={`numeric ${gate.state==="blocked"?"negative":gate.state==="open"?"positive":""}`}>{signedPercentage(gate.headroom,1)}</strong></div><div><span>Kurs ved ukeprognose</span><strong>{value(price?.latest_close_nok,2)} kr</strong></div><div><span>Makspris ved prognosetidspunkt</span><strong>{value(price?.program_cap_nok,2)} kr</strong></div></div>
-          <p className="accuracyNote">Siste tilgjengelige markedskurs kan være sluttkurs eller forsinket. Pristaket alene avgjør ikke om kjøp kan gjennomføres. {quotesFailed?"Kursoppdatering feilet; estimert programslutt er skjult.":gate.state==="blocked"?"Kursen er over pristaket; fullføringsdato vises ikke under denne forutsetningen.":""}</p>
-        </article>}
-      </section>
+          <div className="buybackHeroFacts">
+            <div><span>Kapital brukt</span><strong>{programCashSpent==null?"–":completed ? `${value(Math.abs(programCashSpent),0)} kr` : `${value(Math.abs(programCashSpent)/1e6,1)} mill. kr`}</strong></div>
+            <div><span>Gjennomsnittlig kjøpskurs</span><strong>{programVwap==null?"–":`${value(programVwap,2)} kr`}</strong></div>
+          </div>
 
-      <section className="buybackAnalysisGrid">
-        {!completed&&<article className="card cardStandard buybackDetail">
-          <div className="cardHeader"><div><span className="label">Betinget scenario</span><h2>Simuler resterende tilbakekjøp</h2></div></div>
-          <div className="buybackHeroFacts buybackScenarioInputs"><div><span>NAV per aksje</span><strong>{currentNav==null?"–":`${value(currentNav,2)} kr`}</strong><small>{dateLabel(economic?.as_of_date)}</small></div><div><span>Utestående aksjer</span><strong>{count(shares?.outstanding_shares)}</strong></div><div><span>Gjenstående aksjer</span><strong>{count(remaining)}</strong></div></div>
-          <label className="buybackScenarioLabel">Gjennomsnittlig fremtidig kjøpskurs (kr)
-            <input type="number" min="0.01" max={currentCap??undefined} step="0.01" value={scenarioInput??(assumedPrice?.toFixed(2)??"")} onChange={e=>setScenarioInput(e.target.value)}/>
-          </label>
-          {currentCap!=null&&currentCap>=.01&&<input className="buybackScenarioRange" aria-label="Gjennomsnittlig fremtidig kjøpskurs" type="range" min=".01" max={currentCap} step=".01" value={Math.max(.01,Math.min(currentCap,scenarioPrice??currentCap))} onChange={e=>setScenarioInput(e.target.value)}/>}
-          <button type="button" className="buybackReset" onClick={()=>setScenarioInput(null)}>Bruk siste kurs, begrenset til pristak</button>
-          {!scenario&&<p className="accuracyNote">Scenario kan ikke beregnes: krever samsvarende NAV- og aksjegrunnlag, gyldig mandat og positiv kjøpskurs innen pristaket.</p>}
-          <div className="buybackHeroFacts buybackScenarioResults"><div><span>NAV etter fullføring</span><strong>{scenario?`${value(scenario.after,3)} kr`:"–"}</strong></div><div><span>Ytterligere NAV-effekt</span><strong className={effectTone(scenario?.effect)}>{signedKr(scenario?.effect,3)}</strong></div><div><span>Kapitalbehov</span><strong>{scenario?`${value(scenario.cash/1e6,2)} mill. kr`:"–"}</strong></div><div><span>Endring i NAV</span><strong className={effectTone(scenario?.pct)}>{signedPercentage(scenario?.pct,3)}</strong></div></div>
-          <p className="accuracyNote">Forutsetter fullføring, uendret verdi av øvrige eiendeler og gjeld, ingen transaksjonskostnader og reduksjon av utestående aksjer. Vurderer ikke tilgjengelig likviditet, kjøpsadgang eller faktisk gjennomførbarhet.</p>
-        </article>}
+          <details className="accuracyNote"><summary>Programramme og pristak</summary>
+            <div className="buybackRows">
+            <div><span>Aksjer kjøpt tilbake</span><strong>{count(program?.cumulative_shares)} / {count(maximum)}</strong></div>
+            <div><span>{completed?"Historisk pristak":"Mandatperiode"}</span><strong>{completed?`${value(currentCap,2)} kr`:`${dateLabel(program?.start_date)} – ${dateLabel(program?.end_date)}`}</strong><small>{completed?"Siste pristak i avsluttet program":"Planlagt sluttdato, ikke fullføringsdato"}</small></div>
+
+            {!completed && <div><span>Gjenstående aksjer</span><strong>{count(program?.remaining_shares)}</strong></div>}
+            </div>
+          </details>
+        </div>
+      </section>
         <article className="card cardStandard buybackDetail buybackEffectBridgeCard">
-          <div className="cardHeader"><div><span className="label">Slik oppstår effekten</span><h2>Fra tilbakekjøp til NAV-effekt</h2></div></div>
+          <div className="cardHeader"><h2>NAV per aksje</h2></div>
+          <div className="buybackHeroValues">
+            <div><span className="label">Netto NAV-effekt hittil</span><strong className={`programTotal numeric ${effectTone(navEffect)}`}>{navEffect == null ? "–" : `${signedKr(navEffect, 2)}`}</strong><strong className={`buybackHeroSubEffect ${effectTone(navEffectPct)} numeric`}>{signedPercentage(navEffectPct, 2)} siden programstart</strong></div>
+            {!completed&&<div><span className="label">Potensiell ytterligere NAV-effekt</span><strong className={`programTotal numeric ${effectTone(baseScenario?.effect)}`}>{signedKr(baseScenario?.effect,3)} per aksje</strong><small className="buybackMuted">Forutsatt fullføring til {value(assumedPrice,2)} kr per aksje; ikke realisert.</small></div>}
+          </div>
           <div className="buybackRows buybackEffectRows">
             <div><span>Effekt av færre aksjer</span><strong className="numeric">{signedKr(grossShareEffect, 2)}</strong></div>
             <div><span>Kapital brukt i programmet, effekt per aksje</span><strong className="numeric">{signedKr(cashEffectPerShare, 2)}</strong></div>
             <div className="buybackEffectTotal"><span>Netto verdi skapt</span><strong className={`numeric ${effectTone(navEffect)}`}>{signedKr(navEffect, 2)} per aksje</strong></div>
-            <div><span>Netto NAV-effekt</span><strong className={`numeric ${effectTone(navEffectPct)}`}>{signedPercentage(navEffectPct, 2)}</strong></div>
+          </div>
+          <details className="accuracyNote"><summary>Aksjetall og beregning</summary>
+            <div className="buybackRows">
             {completed && <div><span>Egne aksjer etter siste kjøp</span><strong>{count(latest?.treasury_shares_after)}</strong></div>}
             <div><span>Utestående aksjer</span><strong>{count(shares?.outstanding_shares)}</strong></div>
           </div>
+          <p>Nettoeffekten viser beregnet endring i NAV per gjenværende aksje etter fradrag for brukt kapital. {!completed&&" Potensialet bygger på løpende NAV og dokumentert gjenværende mandat."}</p>
           <p className="accuracyNote">Historisk beregnet nettoeffekt fra eksisterende NAV-modell; ikke det samme som realisert kontantgevinst eller fremtidig kursavkastning.</p>
+          </details>
         </article>
-      </section>
-
-      <div className="buybackSectionIntro">
-        <span className="label">Gjennomføring</span>
-        <h2>{completed?"Hvordan programmet faktisk ble gjennomført":"Hvordan programmet faktisk gjennomføres"}</h2>
-        <p>{completed?"Siste rapporterte kjøpsperiode og historiske prognoser.":"Handelsdata, tempo og prognose ligger under verdiskapingen slik at investorperspektivet kommer først."}</p>
       </div>
-
-      <section className="buybackTwoCol">
-        <article className="card cardStandard buybackDetail">
+      {!completed && <>
+      <div className="buybackAnalysisGrid">
+        <article className="card cardStandard buybackDetail forecastCard">
           <div className="cardHeader">
-            <div><span className="label">{completed ? "Siste kjøpsperiode" : "Siste rapporterte uke"}</span><h3>Faktisk gjennomføring</h3></div>
-            <span className="pill numeric">{periodLabel}</span>
-          </div>
-          <div className="buybackRows">
-            <div><span>Kjøpte aksjer</span><strong className="numeric">{count(latest?.shares)}</strong></div>
-            <div><span>Gjennomsnittlig kjøpskurs</span><strong className="numeric">{value(latest?.avg_price_nok, 2)} kr</strong></div>
-            <div><span>Investert beløp</span><strong className="numeric">{finiteNumber(latest?.amount_nok) == null ? "–" : completed ? `${value(latest?.amount_nok, 0)} kr` : `${value(Number(latest?.amount_nok) / 1_000_000, 2)} mill. kr`}</strong></div>
-            <div><span>Markedsvolum i perioden</span><strong className="numeric">{count(latest?.market_volume_shares)}</strong></div>
-            <div><span>Otellos volumandel</span><strong className="numeric">{value(latest?.volume_share_pct, 2)} %</strong></div>
-            <div><span>Safe Harbour-kapasitet</span><strong className="numeric">{count(latest?.safe_harbour_capacity_shares)}</strong></div>
-            <div><span>Utnyttet av estimert kapasitet</span><strong className="numeric">{value(latest?.safe_harbour_utilization_pct, 1)} %</strong></div>
-          </div>
-          {marketVolume.length > 0 && <>
-            <p className="buybackVolumeHeading"><strong>Daglig handelsvolum · OTEC</strong></p>
-            <DataChart label="Daglig handelsvolum i rapportert kjøpsperiode" size="compact" unit="aksjer"
-              precision={0} includeZero
-              categories={marketVolume.flat().map(point => ({
-                x: point.x, label: dateLabel(new Date(point.x).toISOString().slice(0, 10)).slice(0, 5),
-              }))}
-              xDomain={Number.isFinite(firstVolumeDay) && Number.isFinite(lastVolumeDay)
-                ? [firstVolumeDay - CHART_DAY / 2, lastVolumeDay + CHART_DAY / 2] : undefined}
-              series={[{ label: "Euronext", segments: marketVolume, shape: "bar", tone: "secondary" }]}
-              formatAxis={(amount, step) => step >= 1000 ? value(amount / 1000, 0) + " tusen" : count(amount)} />
-            <p className="accuracyNote">Observerte dagsvolumer fra Euronext i den rapporterte kjøpsperioden.</p>
-          </>}
-        </article>
-
-        {!completed&&<article className="card cardStandard buybackDetail forecastCard">
-          <div className="cardHeader">
-            <div><span className="label">{forecastPeriodLabel(forecast?.forecast_week)}</span><h3>Ukeprognose</h3></div>
+            <div><span className="label">{forecastPeriodLabel(forecast?.forecast_week)}</span><h2>Ukeprognose</h2></div>
             <span className={`buybackConfidence ${estimate?.confidence === "HIGH" ? "" : "warn"}`}>{forecast?.ready ? statusLabel(estimate?.confidence) : "VENTER"}</span>
           </div>
           {forecast?.ready ? (
@@ -533,10 +478,75 @@ export default function BuybackPage() {
               </p>
             </div>
           )}
-        </article>}
-      </section>
-
+        </article>
+        <article className="card cardStandard buybackDetail">
+          <div className="cardHeader"><h2>Forventet fullføring og kjøpstempo</h2></div>
+          <div className="buybackHeroFacts">
+            <div><span>Estimert programslutt</span><strong>{remaining===0?"Kjøpsgrense nådd":baseTempo?.date?dateLabel(baseTempo.date):"Ikke beregnbart"}</strong><small>{baseTempo?.beyond?"Utover mandatperioden":baseTempo?.date?"Betinget av normaltempo":remaining===0?"Programmet er fullført":projectionBlock??baseTempo?.reason??"Venter på prognose"}</small></div>
+            <div><span>Estimert kapitalbehov</span><strong>{estimatedCash==null?"–":`${value(estimatedCash/1e6,1)} mill. kr`}</strong></div>
+          </div>
+          <div className="buybackTempoGrid">{tempos.map(t=><div key={t.key}><span>{t.label}</span><strong>{t.date?dateLabel(t.date):"–"}</strong><small>{t.date&&t.pace!=null?`${count(Math.round(t.pace))} aksjer/uke`:remaining===0?"Kjøpsgrense nådd":projectionBlock??t.reason??"Venter på prognose"}{t.beyond?" · utover mandat":""}</small></div>)}</div>
+          <p className="accuracyNote">Trinnene viser rapportert akkumulert kjøp på datoene i samme program. Tempoeksemplene viderefører siste tilgjengelige ukeprognoses lav/base/høy, med konstant uketempo, maksgrense og uendret kjøpsadgang. Ikke sannsynlighetsintervall eller prognose for en eventuell mandatforlengelse. Datoer utover 104 uker vises ikke. Ikke-rapporterte kjøp er ukjente.</p>
+          {!canProject&&<p className="accuracyNote">Ingen fremskrivning: krever tilgjengelig kurs under/ved gjeldende pristak, fersk prognose og avstemt kjøpshistorikk.</p>}
+        </article>
+      </div>
+      <div className="buybackAnalysisGrid">
+        <article className="card cardStandard buybackDetail">
+          <div className="cardHeader"><div><span className="label">Makspris</span><h2>Kurs mot maksimal kjøpspris</h2></div><span className={`buybackConfidence ${gate.state==="open"?"":"warn"}`}>{({open:"UNDER PRISTAK",tight:"NÆR PRISTAK",at:"VED PRISTAK",blocked:"OVER PRISTAK",unknown:"UKJENT"})[gate.state]}</span></div>
+          <div className="buybackHeroFacts buybackPriceFacts"><div><span>Siste OTEC-kurs</span><strong>{lastPrice==null?"–":`${value(lastPrice,2)} kr`}</strong><small>{dateLabel(quote?.trading_date)} · {quote?.source??"Kurskilde"}</small></div><div><span>Gjeldende maksimal kjøpspris</span><strong>{currentCap==null?"–":`${value(currentCap,2)} kr`}</strong></div></div>
+          {lastPrice!=null&&currentCap!=null&&lastPrice>0&&currentCap>0&&<div className="buybackPriceTrack" role="img" aria-label={`Kurs ${value(lastPrice,2)} kr, pristak ${value(currentCap,2)} kr`}><span className={`buybackPriceFill ${gate.state}`} style={{width:`${lastPrice/Math.max(lastPrice,currentCap)/1.12*100}%`}}/><i style={{left:`${currentCap/Math.max(lastPrice,currentCap)/1.12*100}%`}}/></div>}
+          <div className="buybackRows"><div><span>Avstand til pristak (mulig kursendring)</span><strong className={`numeric ${gate.state==="blocked"?"negative":gate.state==="open"?"positive":""}`}>{signedPercentage(gate.headroom,1)}</strong></div><div><span>Kurs ved ukeprognose</span><strong>{value(price?.latest_close_nok,2)} kr</strong></div><div><span>Makspris ved prognosetidspunkt</span><strong>{value(price?.program_cap_nok,2)} kr</strong></div></div>
+          <p className="accuracyNote">Siste tilgjengelige markedskurs kan være sluttkurs eller forsinket. Pristaket alene avgjør ikke om kjøp kan gjennomføres. {quotesFailed?"Kursoppdatering feilet; estimert programslutt er skjult.":gate.state==="blocked"?"Kursen er over pristaket; fullføringsdato vises ikke under denne forutsetningen.":""}</p>
+        </article>
+        <article className="card cardStandard buybackDetail">
+          <div className="cardHeader"><div><span className="label">Betinget scenario</span><h2>Simuler resterende tilbakekjøp</h2></div></div>
+          <div className="buybackHeroFacts buybackScenarioInputs"><div><span>NAV per aksje</span><strong>{currentNav==null?"–":`${value(currentNav,2)} kr`}</strong><small>{dateLabel(economic?.as_of_date)}</small></div><div><span>Utestående aksjer</span><strong>{count(shares?.outstanding_shares)}</strong></div><div><span>Gjenstående aksjer</span><strong>{count(remaining)}</strong></div></div>
+          <label className="buybackScenarioLabel">Gjennomsnittlig fremtidig kjøpskurs (kr)
+            <input type="number" min="0.01" max={currentCap??undefined} step="0.01" value={scenarioInput??(assumedPrice?.toFixed(2)??"")} onChange={e=>setScenarioInput(e.target.value)}/>
+          </label>
+          {currentCap!=null&&currentCap>=.01&&<input className="buybackScenarioRange" aria-label="Gjennomsnittlig fremtidig kjøpskurs" type="range" min=".01" max={currentCap} step=".01" value={Math.max(.01,Math.min(currentCap,scenarioPrice??currentCap))} onChange={e=>setScenarioInput(e.target.value)}/>}
+          <button type="button" className="buybackReset" onClick={()=>setScenarioInput(null)}>Bruk siste kurs, begrenset til pristak</button>
+          {!scenario&&<p className="accuracyNote">Scenario kan ikke beregnes: krever samsvarende NAV- og aksjegrunnlag, gyldig mandat og positiv kjøpskurs innen pristaket.</p>}
+          <div className="buybackHeroFacts buybackScenarioResults"><div><span>NAV etter fullføring</span><strong>{scenario?`${value(scenario.after,3)} kr`:"–"}</strong></div><div><span>Ytterligere NAV-effekt</span><strong className={effectTone(scenario?.effect)}>{signedKr(scenario?.effect,3)}</strong></div><div><span>Kapitalbehov</span><strong>{scenario?`${value(scenario.cash/1e6,2)} mill. kr`:"–"}</strong></div><div><span>Endring i NAV</span><strong className={effectTone(scenario?.pct)}>{signedPercentage(scenario?.pct,3)}</strong></div></div>
+          <p className="accuracyNote">Forutsetter fullføring, uendret verdi av øvrige eiendeler og gjeld, ingen transaksjonskostnader og reduksjon av utestående aksjer. Vurderer ikke tilgjengelig likviditet, kjøpsadgang eller faktisk gjennomførbarhet.</p>
+        </article>
+      </div>
+      </>}
+      <div className="buybackAnalysisGrid">
+        <article className="card cardStandard buybackDetail">
+          <div className="cardHeader">
+            <h2>Siste kjøpsperiode</h2>
+            <span className="pill numeric">{periodLabel}</span>
+          </div>
+          <div className="buybackHeroFacts periodFacts">
+            <div><span>Kjøpte aksjer</span><strong className="numeric">{count(latest?.shares)}</strong></div>
+            <div><span>Gjennomsnittlig kjøpskurs</span><strong className="numeric">{value(latest?.avg_price_nok, 2)} kr</strong></div>
+            <div><span>Investert beløp</span><strong className="numeric">{finiteNumber(latest?.amount_nok) == null ? "–" : completed ? `${value(latest?.amount_nok, 0)} kr` : `${value(Number(latest?.amount_nok) / 1_000_000, 2)} mill. kr`}</strong></div>
+          </div>
+          {marketVolume.length > 0 && <>
+            <p className="buybackVolumeHeading"><strong>Daglig handelsvolum · OTEC</strong></p>
+            <DataChart label="Daglig handelsvolum i rapportert kjøpsperiode" size="compact" unit="aksjer"
+              precision={0} includeZero
+              categories={marketVolume.flat().map(point => ({
+                x: point.x, label: dateLabel(new Date(point.x).toISOString().slice(0, 10)).slice(0, 5),
+              }))}
+              xDomain={Number.isFinite(firstVolumeDay) && Number.isFinite(lastVolumeDay)
+                ? [firstVolumeDay - CHART_DAY / 2, lastVolumeDay + CHART_DAY / 2] : undefined}
+              series={[{ label: "Euronext", segments: marketVolume, shape: "bar", tone: "secondary" }]}
+              formatAxis={(amount, step) => step >= 1000 ? value(amount / 1000, 0) + " tusen" : count(amount)} />
+            <p className="accuracyNote">Observerte dagsvolumer fra Euronext i den rapporterte kjøpsperioden.</p>
+          </>}
+          <details className="accuracyNote"><summary>Volum og Safe Harbour · {value(latest?.volume_share_pct, 2)} % av markedet</summary>
+            <div className="buybackRows">
+            <div><span>Markedsvolum i perioden</span><strong className="numeric">{count(latest?.market_volume_shares)}</strong></div>
+            <div><span>Otellos volumandel</span><strong className="numeric">{value(latest?.volume_share_pct, 2)} %</strong></div>
+            <div><span>Safe Harbour-kapasitet</span><strong className="numeric">{count(latest?.safe_harbour_capacity_shares)}</strong></div>
+            <div><span>Utnyttet av estimert kapasitet</span><strong className="numeric">{value(latest?.safe_harbour_utilization_pct, 1)} %</strong></div>
+          </div>
+          </details>
+        </article>
       <BuybackForecastArchive/>
+      </div>
       <BuybackProgramHistory data={programHistory} failed={programHistoryFailed}/>
     </div>
   );

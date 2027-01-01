@@ -21,7 +21,7 @@ export function BuybackProgressChart({ points, maximum, tempos, deadline }: {
   const showDeadline = boundary != null && boundary >= first && boundary <= last;
   const forecastStyles = { slow: "forecastLow", base: "forecast", fast: "forecastHigh" } as const;
 
-  return <DataChart className="buybackProgressChart" label="Akkumulert tilbakekjøp"
+  return <DataChart size="compact" className="buybackProgressChart" label="Akkumulert tilbakekjøp"
     series={[
       { label: "Rapporterte kjøp", segments: [actual], shape: "step", tone: "positive" },
       ...projections.map(tempo => ({

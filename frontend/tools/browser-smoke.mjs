@@ -265,7 +265,7 @@ async function checkRichMobileViews(session) {
     await waitFor(session, "Boolean(window.__otelloTestFixtureHits) && document.readyState === 'complete'", "lokalt datarikt testdokument");
     const richViews = [
       ["historikk", "Historisk NAV-rabatt", HISTORY_PATH, ".historyAxisCard svg", ".historyKpiGrid .historyKpi", 4],
-      ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackProgressChart svg", ".buybackHero .buybackHeroFacts > div", 6],
+      ["tilbakekjop", "Tilbakekjøpsprogram", BUYBACK_PATH, ".buybackProgressChart svg", ".buybackHero .buybackHeroFacts > div", 2],
       ["brasil", "Brasil", BRAZIL_PATH, ".brazilRevisionTable", ".brazilDriverGrid .brazilDriverCard", 4],
     ];
     const failures = [];
@@ -294,6 +294,18 @@ async function checkRichMobileViews(session) {
             Boolean(document.querySelector('.buybackProgramHistory:not(.buybackForecastArchive)')) &&
             Boolean(document.querySelector('.buybackHero [role="progressbar"]'))`,
             "datarik tilbakekjøpsgraf, pristak og NAV-kalkulator");
+          await waitFor(session, `[...document.querySelectorAll('.buybackAnalysisGrid')].every(grid =>
+            grid.children.length === 2 && grid.children[1].getBoundingClientRect().top >= grid.children[0].getBoundingClientRect().bottom)`,
+            "ett kort per rad på smale skjermer");
+          if (width === 390) {
+            await session.send("Emulation.setDeviceMetricsOverride", {width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+            await waitFor(session, `document.querySelectorAll('.buybackAnalysisGrid').length === 4 &&
+              [...document.querySelectorAll('.buybackAnalysisGrid')].every(grid => {
+                const [left, right] = [...grid.children].map(card => card.getBoundingClientRect());
+                return left.top === right.top && left.right < right.left && grid.scrollWidth <= grid.clientWidth + 1;
+              })`, "to kort per rad på PC");
+            await session.send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:true});
+          }
           await session.evaluate("document.querySelector('.buybackForecastArchive button').click()");
           await waitFor(session, `document.querySelectorAll('.buybackForecastArchive .forecastWeek').length === 1 &&
             document.querySelector('.forecastWeek')?.textContent?.includes('Rekonstruert') &&

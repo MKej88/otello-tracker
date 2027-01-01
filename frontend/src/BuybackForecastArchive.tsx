@@ -54,7 +54,7 @@ function ForecastWeek({r}: {r: Row}) {
   const error = r.error_shares;
   return <details className="forecastWeek">
     <summary className="forecastRow">
-      <strong>{period(r)}{r.completion_date && <small><br/>Program avsluttet {day(r.completion_date)}</small>}</strong>
+      <strong>{r.week_start.slice(0,7) === r.week_end.slice(0,7) ? r.week_start.slice(8)+".–"+day(r.week_end) : period(r)}{r.completion_date && <small><br/>Program avsluttet {day(r.completion_date)}</small>}</strong>
       <span data-label="Prognose">{fmt(r.base_shares)}</span>
       <span data-label="Faktisk">{actual == null ? r.combined_report ? "Samlerapport" : states[r.state] ?? r.state : fmt(actual)}</span>
       <span data-label="Avvik">{error == null ? "–" : actual ? signed(error / actual * 100, 1)+" %" : signed(error)+" aksjer"}</span>
@@ -83,9 +83,19 @@ export function BuybackForecastArchive(){
   const total = scored.reduce((sum,r) => sum + r.actual_shares!,0);
   const absolute = scored.reduce((sum,r) => sum + Math.abs(r.error_shares!),0);
   const hits = scored.filter(r => r.within_range).length;
+  const compact = !simulated && scored.length > 0 && scored.length < 3;
+  const analysis = <>
+    {!simulated && rows.length > 0 && (scored.length ? <div className="buybackHeroFacts">
+      <div><span>Vektet avvik</span><strong>{total ? fmt(absolute/total*100,1)+" %" : "Ingen kjøp"}</strong></div>
+      <div><span>Innenfor intervallet</span><strong>{fmt(hits/scored.length*100)} %</strong><small>{hits} av {scored.length} uker</small></div>
+      <div><span>Evaluerte uker</span><strong>{scored.length} av {rows.length}</strong></div>
+    </div> : reports.size ? null : <p><strong>{rows.length === 1 ? "1 prognose registrert" : rows.length+" prognoser registrert"}</strong><br/>
+      Vi viser treffsikkerheten når vi kan bekrefte de første rapporterte tallene for perioden.</p>)}
+    {scored.length > 0 && <ForecastChart rows={scored} simulated={simulated}/>}
+  </>;
   return <section className="card cardStandard buybackHistory buybackProgramHistory buybackForecastArchive">
     <div className="cardHeader">
-      <div><h3>Prognosetreff</h3><p className="accuracyNote">Hvor nær var prognosen det faktiske antallet tilbakekjøpte aksjer?</p></div>
+      <div><h2>Prognosetreff</h2></div>
       {history.length > 0 && <button type="button" onClick={() => setSimulation(!simulated)}>
         {simulated ? "Tilbake til prognoser" : "Se historisk simulering"}
       </button>}
@@ -100,17 +110,15 @@ export function BuybackForecastArchive(){
       <strong>{fmt(report.shares)} aksjer totalt {day(report.start)}–{day(report.end)}</strong> · {link(report.url)}
       <br/>Rapporten dekker flere uker. Uten bekreftede dagstall kan vi ikke beregne avvik per uke.
     </p>)}
-    {!simulated && rows.length > 0 && (scored.length ? <div className="buybackHeroFacts">
-      <div><span>Vektet avvik</span><strong>{total ? fmt(absolute/total*100,1)+" %" : "Ingen kjøp"}</strong></div>
-      <div><span>Innenfor intervallet</span><strong>{fmt(hits/scored.length*100)} %</strong><small>{hits} av {scored.length} uker</small></div>
-      <div><span>Evaluerte uker</span><strong>{scored.length} av {rows.length}</strong></div>
-    </div> : reports.size ? null : <p><strong>{rows.length === 1 ? "1 prognose registrert" : rows.length+" prognoser registrert"}</strong><br/>
-      Vi viser treffsikkerheten når vi kan bekrefte de første rapporterte tallene for perioden.</p>)}
-    {scored.length > 0 && <ForecastChart rows={scored} simulated={simulated}/>}
+    {!compact && analysis}
     {rows.length > 0 && <>
       <div className="forecastRow forecastHead"><span>Uke</span><span>{simulated ? "Simulert" : "Prognose"}</span><span>Faktisk</span><span>Avvik</span></div>
       {rows.map(r => <ForecastWeek key={r.week_start} r={r}/>)}
     </>}
+    {scored.some(r => r.completion_date && r.completion_date < r.week_end) &&
+      <p className="accuracyNote">Kjøpsgrensen ble nådd før ukeslutt. Avviket sammenligner kjøp frem til programslutt med prognosen for hele uken.</p>}
+    {compact &&
+      <details className="accuracyNote"><summary>Vis graf og nøkkeltall</summary>{analysis}</details>}
     <details className="accuracyNote"><summary>Hvordan beregnes prognosetreff?</summary>
       <p>Første gyldige prognose før mandag kl. 08:45 norsk tid låses. Vi bruker offisielle rapporter for samme program. Når en rapport dekker flere uker, må dagskjøpene stemme med totalsummen. Når kjøpsgrensen er nådd, teller siste uke til og med sluttdatoen. Uklare rapporter holdes utenfor.</p>
       <p>Positivt avvik betyr at prognosen var for høy. Vektet avvik er summen av absolutte avvik delt på totalt antall tilbakekjøpte aksjer. Ved null kjøp viser vi avvik i aksjer. Intervallet går fra lavt til høyt estimat.</p>
