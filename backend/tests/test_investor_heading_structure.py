@@ -71,24 +71,19 @@ def test_section_labels_are_followed_by_semantic_headings() -> None:
             assert heading in page, f"{heading} mangler i {page_file}"
 
 
-def test_buyback_subsections_follow_their_h2_section() -> None:
+def test_buyback_cards_are_peer_sections() -> None:
     page = source("BuybackPage.tsx")
-    section_start = page.index("Hvordan programmet faktisk gjennomføres")
-    subsection = page[section_start:]
-
-    assert re.findall(r"<h3>(.*?)</h3>", subsection) == [
-        "Faktisk gjennomføring",
-        "Ukeprognose",
+    content = page[page.index("<h2>Programoversikt"):]
+    assert re.findall(r"<h2>(.*?)</h2>", content) == [
+        "Programoversikt", "NAV per aksje", "Ukeprognose",
+        "Forventet fullføring og kjøpstempo", "Kurs mot maksimal kjøpspris",
+        "Simuler resterende tilbakekjøp", "Siste kjøpsperiode",
     ]
-    assert "<h2>Faktisk gjennomføring</h2>" not in subsection
-    assert subsection.count("<BuybackForecastArchive/>") == 1
-    assert subsection.count("<BuybackProgramHistory ") == 1
-    assert subsection.index("<BuybackForecastArchive/>") < subsection.index("<BuybackProgramHistory ")
+    assert content.index("<BuybackForecastArchive/>") < content.index("<BuybackProgramHistory ")
     for name, heading in (
         ("BuybackForecastArchive.tsx", "Prognosetreff"),
         ("BuybackHistoryCards.tsx", "Historiske tilbakekjøpsprogrammer"),
     ):
         component = source(name)
-        assert re.findall(r"<h3>(.*?)</h3>", component) == [heading]
-        assert not re.search(r"<h[12456](?:\s|>)", component)
-
+        assert re.findall(r"<h2>(.*?)</h2>", component) == [heading]
+        assert not re.search(r"<h[13456](?:\s|>)", component)

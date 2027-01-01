@@ -10,7 +10,7 @@ def test_buyback_page_prioritizes_shareholder_value_creation() -> None:
     source = PAGE.read_text(encoding="utf-8")
 
     for label in (
-        "Verdiskaping fra tilbakekjøp",
+        "Programoversikt",
         "Netto NAV-effekt",
         "Kapital brukt",
         "Gjennomsnittlig kjøpskurs",
@@ -18,7 +18,7 @@ def test_buyback_page_prioritizes_shareholder_value_creation() -> None:
         "Effekt av færre aksjer",
         "Netto verdi skapt",
         "Programstatus",
-        "Hvordan programmet faktisk gjennomføres",
+        "Siste kjøpsperiode",
     ):
         assert label in source
 
@@ -79,7 +79,7 @@ def test_program_history_mobile_contains_wide_table_and_wraps_heading() -> None:
     css = (ROOT / "frontend/src/buyback-page.css").read_text(encoding="utf-8")
     cards = (ROOT / "frontend/src/BuybackHistoryCards.tsx").read_text(encoding="utf-8")
     assert ".buybackPage { grid-template-columns:minmax(0,1fr); }" in css
-    assert ".buybackProgramHistory .cardHeader h3 { overflow-wrap:anywhere; }" in css
+    assert ".buybackProgramHistory .cardHeader h2 { overflow-wrap:anywhere; }" in css
     wrapper = css.split(".buybackProgramHistory .buybackTableWrap {", 1)[1].split("}", 1)[0]
     assert "max-width:100%" in wrapper
     assert "overflow-x:auto" in wrapper
