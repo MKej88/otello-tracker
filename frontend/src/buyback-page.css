@@ -249,7 +249,7 @@
 .forecastChart { margin:22px auto; max-width:920px; font-size:13px; }
 .forecastChart figcaption,.forecastChart > div { display:flex; flex-wrap:wrap; gap:8px 20px; }
 .forecastChart > div { justify-content:space-between; color:var(--ot-text-muted); }
-.forecastChart svg,.forecastChart figcaption span:first-of-type { color:#9979ef; }
+.forecastChart svg,.forecastChart figcaption span:first-of-type { color:var(--ot-accent); }
 .forecastChart figcaption span:nth-of-type(2) { color:var(--ot-positive); }
 .forecastChart svg { width:100%; display:block; cursor:crosshair; }
 .forecastRow {
