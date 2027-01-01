@@ -139,7 +139,7 @@ export function Waterfall({ start, end, movements }: {
   return <div className="cashFalls" aria-hidden="true">{bars.map(({from,to,label},i) =>
     <div key={i} title={label}>
       <b style={{ bottom: (Math.min(from,to)-low)/range*100+"%", height: Math.abs(to-from)/range*100+"%",
-        background: i === 0 || i === bars.length-1 ? "#51acff" : to < from ? "#ff8989" : "#68dda9" }}>
+        color: i === 0 || i === bars.length-1 ? "var(--ot-accent-strong)" : to < from ? "var(--ot-negative)" : "var(--ot-positive)" }}>
         <span>{n(to-from,1)}</span>
       </b>
       <small>{label}</small>

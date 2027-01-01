@@ -5,7 +5,7 @@ import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, jcpStatus, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
+import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, jcpStatus, verifiedReportedCash, type BemobiDistribution, type CapitalEvent } from "./bemobiCashQuality";
 import { isCompletedBuybackProgram, type BuybackProgramCompletion } from "./buybackProgramCompletion";
 import { netDividend } from "./cashScenarios";
 import { cashCapacityShares } from "./buybackAnalysisModel";
@@ -47,6 +47,7 @@ type BemobiDashboard = {
     ebitda_less_capex_mbrl?: number | null;
     cash_conversion_pct?: number | null;
   };
+  capital_allocation?: { events?: CapitalEvent[] | null } | null;
   jcp_2026_distributions?: BemobiDistribution[] | null;
   latest_distribution?: {
     type?: string | null;
@@ -398,7 +399,7 @@ export default function CashPage() {
   const distributionBrlNok = distribution?.brl_nok ?? metrics.brlNok;
 
   const payments = ([1, 2, 3, 4] as const).map(quarter => {
-    const action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, quarter);
+    const action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, quarter, bemobi.capital_allocation?.events);
     const gross = action?.gross_total_mbrl ?? null;
     const historicalNet = action?.otello_treaty_net_mbrl;
     const share = distribution?.otello_distribution_share_pct;
@@ -591,7 +592,7 @@ export default function CashPage() {
         </div>
         <p className="cashNote">{scenario
           ? "Scenario med samme bruttobeløp som i tilsvarende kvartal i 2026. Ingen vekst er lagt inn. Tallene er ikke vedtatte utdelinger."
-          : "Utbetalt betyr at innbetalingen er registrert i kontantmodellen på betalingsdatoen. Det er ikke en bankbekreftelse."}</p>
+          : "«Utbetalt» betyr at kontantmodellen har registrert innbetalingen. Ved manglende registrering vises planlagt betalingsdato."}</p>
         <table aria-label={scenario ? "Estimerte renter på egenkapital i 2027" : "Renter på egenkapital i 2026"}>
           <thead><tr><th><span className="cashQuarter">Kvartal</span><span className="cashQuarterShort">Kv.</span></th><th>Status</th><th>Bemobi brutto</th><th>Estimert netto til Otello</th></tr></thead>
           <tbody>
@@ -600,9 +601,10 @@ export default function CashPage() {
               return <tr key={quarter}>
                 <th scope="row">Q{quarter}</th>
                 <td>
-                  <span className={gross == null || scenario ? "cashPending" : "cashAnnounced"}>
+                  <span className={status === "Utbetalt" ? "cashPaid" : status === "Annonsert" ? "cashAnnounced" : "cashPending"}>
                     {status}
                   </span>
+                  {status === "Ikke bekreftet" && <small>Planlagt {formatDate(action?.payment_date)}</small>}
                   {!scenario && action?.source_url && <a href={action.source_url} target="_blank" rel="noreferrer">Kilde Q{quarter}</a>}
                 </td>
                 <td>{brl(gross)}</td><td>{moneyM(net)}</td>
