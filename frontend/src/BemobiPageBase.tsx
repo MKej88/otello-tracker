@@ -11,6 +11,7 @@ import ResourceNotice from "./ResourceNotice";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { kpiResultPeriod, resolveAdjustedEbitdaMargin } from "./bemobiKpiMetrics";
 import { historyWindow, scenarioValue, positiveRatio, estimateYears } from "./bemobiAnalysisMetrics";
+import { osloCalendarYear } from "./uiFormat";
 import "./bemobi-page.css";
 
 type ValuationSourceQuarter = {
@@ -279,10 +280,12 @@ export default function BemobiPageBase() {
   const netCashToMarketCap = valuation?.market_cap_mbrl != null && valuation.market_cap_mbrl > 0 && netCashMbrl != null
     ? netCashMbrl / valuation.market_cap_mbrl * 100 : null;
   const brokerEstimates = consensus?.ready ? consensus.broker_estimates : null;
-  const years = estimateYears(brokerEstimates?.years ?? [], market?.price_date);
-  const activeYear = scenarioYear === "auto"
+  const currentYear = osloCalendarYear();
+  const years = estimateYears(brokerEstimates?.years ?? [], currentYear);
+  const selectedScenarioYear = Number(scenarioYear) < currentYear ? "auto" : scenarioYear;
+  const activeYear = selectedScenarioYear === "auto"
     ? (years.length ? String(years[0].year) : "TTM")
-    : scenarioYear;
+    : selectedScenarioYear;
   const activeEstimate = years.find(item => String(item.year) === activeYear);
   const scenarioEps = activeYear === "TTM"
     ? (completeTtm(quarters, "adjusted_net_income_mbrl") == null ? null : valuation?.adjusted_eps_ttm_brl ?? null)
@@ -462,10 +465,10 @@ export default function BemobiPageBase() {
         <article className="card cardStandard bemobiCleanValuation">
           <div className="cardHeader"><div><span className="label">SCENARIO</span><h2>Multipelsensitivitet</h2></div><span className="pill">ikke kursmål</span></div>
           <div className="bemobiScenarioControls">
-            <label>Resultatgrunnlag <select value={scenarioYear} onChange={event => setScenarioYear(event.target.value)}>
+            <label>Resultatgrunnlag <select value={selectedScenarioYear} onChange={event => setScenarioYear(event.target.value)}>
               <option value="auto">Automatisk ({years.length ? years[0].year + "E" : "TTM"})</option>
               <option value="TTM">TTM (justert EPS)</option>
-              {scenarioYear !== "auto" && scenarioYear !== "TTM" && !activeEstimate && <option value={scenarioYear}>{scenarioYear}E (ikke tilgjengelig)</option>}
+              {selectedScenarioYear !== "auto" && selectedScenarioYear !== "TTM" && !activeEstimate && <option value={selectedScenarioYear}>{selectedScenarioYear}E (ikke tilgjengelig)</option>}
               {years.map(item => <option key={item.year} value={String(item.year)}>{item.year}E (meglerestimat)</option>)}
             </select></label>
             <label>P/E-multippel <strong className="numeric">{multiple}x</strong><input type="range" min={6} max={25} step={1} value={multiple} onChange={event => setMultiple(Number(event.target.value))} /></label>

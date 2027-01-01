@@ -212,7 +212,7 @@ export default function NewsEventsPage() {
             {!data && <LoadingPlaceholder className="loadingPlaceholderCalendar" label="Laster kommende kalenderhendelser" />}
             {data && events.length === 0 && <p className="emptyCalendar">Ingen kjente kommende datoer for dette filteret.</p>}
             {calendarEvents.map((item) => (
-              <div className="calendarEvent calendarEventCompact" key={item.id}>
+              <div className={`calendarEvent calendarEventCompact calendarEvent${item.company}`} key={item.id}>
                 <time dateTime={item.date}><strong>{formatDate(item.date)}</strong></time>
                 <div>
                   <div className="newsMeta newsMetaCompact">

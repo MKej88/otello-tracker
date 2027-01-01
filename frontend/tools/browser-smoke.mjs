@@ -251,7 +251,14 @@ async function checkRichMobileViews(session) {
   fixtureOrigin(baseUrl);
   const buyback = await jsonFetch(new URL(BUYBACK_PATH + "?as_of_date=" + BUYBACK_FIXTURE_DATE, baseUrl));
   const script = await session.send("Page.addScriptToEvaluateOnNewDocument", {
-    source: fixtureScript(baseUrl, buyback),
+    source: `${fixtureScript(baseUrl, buyback)}
+      const RealDate = Date;
+      window.testFocusNow = RealDate.parse("2026-12-31T22:59:59Z");
+      window.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+        static now() { return location.hash === "#brasil" ? window.testFocusNow : RealDate.now(); }
+      };
+    `,
   });
   try {
     await session.send("Page.reload", {ignoreCache:true});
@@ -362,6 +369,18 @@ async function checkRichMobileViews(session) {
     }
     if (failures.length) throw new Error(failures.join("\\n"));
     console.log("Datarik mobilkontroll bestått: 9/9 kombinasjoner.");
+    await session.evaluate(`window.testFocusNow = Date.parse("2026-12-31T23:00:00Z"); location.hash = "#historikk";`);
+    await waitFor(session, "Boolean(document.querySelector('.historyAxisCard'))", "forlater Brasil før nyttårskontrollen");
+    await session.evaluate(`location.hash = "#brasil";`);
+    await waitFor(session, `(() => {
+      const rates = [...document.querySelectorAll('.brazilRatePath > div')];
+      const years = document.querySelectorAll('.brazilFocusControls select')[1]?.options;
+      return rates[1]?.querySelector('small')?.textContent === '2027E'
+        && rates[1]?.querySelector('strong')?.textContent.includes('12,00')
+        && rates[2]?.querySelector('small')?.textContent === '2028E'
+        && rates[2]?.querySelector('strong')?.textContent === '–'
+        && Array.from(years ?? [], option => option.value).join(',') === '2027,2028';
+    })()`, "Focus beholder riktig prognoseår etter nyttår i Oslo");
   } finally {
     await session.send("Emulation.clearDeviceMetricsOverride");
     await session.send("Page.removeScriptToEvaluateOnNewDocument", {identifier:script.identifier});

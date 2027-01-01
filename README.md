@@ -2,7 +2,7 @@
 
 **[Åpne OtelloTracker](https://otellotracker.com)** · [Driftsdokumentasjon](docs/runbook.md) · [Arbeidsflyter](docs/github-actions.md) · [Videre utvikling](ROADMAP.md)
 
-*Dokumentasjonen oppdatert 28. november 2026.*
+*Dokumentasjonen oppdatert 1. januar 2027.*
 
 OtelloTracker er et uavhengig investorverktøy for **Otello Corporation ASA (OTEC)**.
 Det samler offentlige selskaps-, markeds- og makrodata for å følge estimert
@@ -18,71 +18,41 @@ ikke en offisiell selskapsrapport, kursprognose eller investeringsanbefaling.
 
 ## Investorvisninger
 
-De tolv visningene er organisert i fire navigasjonsgrupper: Verdi, Kapital,
-Bemobi og Informasjon.
+| Gruppe | Visninger |
+| --- | --- |
+| Verdi | **Oversikt** med OTEC, NAV, rabatt, oppside, teoretisk kurs ved ettårsmedianen for NAV-rabatt og kommende hendelser. **NAV** forklarer verdien og endringene. **NAV-sensitivitet** lar deg justere Bemobi-kurs og BRL/NOK. **Historikk** viser kurs og rabatt, med median og persentiler. |
+| Kapital | **Tilbakekjøpsprogram** viser kjøp, fremdrift og estimater. **Cash** viser kontanter, kapitalallokering og Bemobi-utdelinger, med annonserte og estimerte beløp adskilt. |
+| Bemobi | **Bemobi** viser kurs, eierandel, regnskap og nøkkeltall. **Konsensus** sammenligner offentlige kvartalsestimater per meglerhus med rapporterte tall. **BRL/NOK** viser valutautvikling og beregnet NAV-effekt. **Brasil** viser makrodata, hendelser og Focus-prognoser per prognoseår. |
+| Informasjon | **Nyheter** samler selskapsmeldinger, Bemobis offisielle kalender og norske PDF-oversettelser der de finnes. **Datakvalitet** viser kildeferskhet, rapportstatus, oppdateringsjobber, avvik og dokumentbehandling. |
 
-- **Oversikt** – nøkkeltall for OTEC, NAV, rabatt og investeringene, oppside til
-  NAV, teoretisk OTEC-kurs ved ettårsmedianen for NAV-rabatt og kommende hendelser
-  med Bemobis kvartalsestimater;
-- **NAV** – økonomisk og konservativ NAV, investeringer, kontanter,
-  Alliance Venture Spring, Life360, opsjoner og forklaring av verdiendringer;
-- **NAV-sensitivitet** – scenariomatrise og eksakte inndata for hvordan
-  Bemobi-kurs og BRL/NOK påvirker NAV, rabatt og oppside, med justerbare
-  intervaller og steg;
-- **Historikk** – historisk NAV-rabatt og OTEC-kurs for valgte perioder, median
-  og persentiler;
-- **Tilbakekjøpsprogram** – gjennomførte kjøp, fremdrift og estimater;
-- **Cash** – kontantbeholdning, kapitalallokering, ordinært utbytte og renter
-  på egenkapital (JCP) fra Bemobi, med skille mellom annonserte og estimerte beløp;
-- **Bemobi** – kurs, eierandel, regnskapstall og operasjonelle nøkkeltall;
-- **BRL/NOK** – valutautvikling, drivere og beregnet effekt på NAV;
-- **Brasil** – styringsrente, inflasjon, vekst, valuta, hendelser og Focus-undersøkelsen
-  fra Brasils sentralbank. Prognoserevisjoner vises per prognoseår, adskilt fra
-  endringer i dagens faktiske rentenivå;
-- **Konsensus** – offentlige analytikerestimater for Bemobi, kvartalsforventninger
-  per meglerhus, snitt og sammenligning med rapporterte kvartalstall;
-- **Nyheter** – Otello- og Bemobi-meldinger, offisiell Bemobi-kalender og norske
-  PDF-oversettelser når de er tilgjengelige, med kontrollert behandling av de
-  siste 24 måneders gjeldende CVM-dokumenter;
-- **Datakvalitet** – kilde- og datoferskhet, rapportstatus, oppdateringsjobber,
-  avvik og dokumentbehandling.
+Forsidens **Kurser og oppdatering** viser handelsstatus for Oslo Børs, B3 og
+BRL/NOK i norsk tid. Børskalenderne tar hensyn til helligdager og avvikende
+sesjoner. For BRL/NOK brukes interbankuken, leverandørens signal om stenging
+og brasilianske bankdager. Forsinkede kurser og innhentingsfeil vises separat
+fra planlagt stenging. Visningen leser status hvert andre minutt mens siden
+er synlig. [Markedsstatus og handelskalendere](docs/markedsstatus.md)
 
-Oversikten viser også **Bemobi siden Oslo Børs stengte**, med kursendring i BRL,
-teoretisk OTEC-effekt og teoretisk OTEC-kurs. Beregningen bruker fast valutakurs
-og en omtrentlig Bemobi-referanse rundt Oslo-sluttauksjonen. Kortet beholder
-siste gyldige resultat frem til neste åpning på Oslo Børs kl. 09:00. Deretter
-venter alle tre kortene (Bemobi, OTEC-effekt og BRL/NOK) på dagens Oslo-stenging,
-uten å vise forrige måleperiodes beregninger. Valutakortet følger BRL/NOK frem
-til neste Oslo-åpning, separat fra Bemobi-effekten. Manglende grunnlag vises tydelig.
-Se [`docs/bemobi-etter-oslo.md`](docs/bemobi-etter-oslo.md) for metode og forbehold.
+**Kommende hendelser** samler offisielle selskapsdatoer for Otello og Bemobi
+og makropubliseringer for Norge, Brasil og USA. Kalenderen skiller mellom
+bekreftede og forventede klokkeslett og viser tilgjengelig konsensus der den
+kan kobles til hendelsen. Offisielle kalenderkilder oppdateres daglig.
+[Arbeidsflyt for forsidekalenderen](.github/workflows/overview-calendar.yml)
 
-## Hvordan løsningen henger sammen
+**Bemobi siden Oslo Børs stengte** viser kursendring i BRL og teoretisk
+OTEC-effekt med fast valutakurs og en omtrentlig Bemobi-referanse rundt
+Oslo-stengingen. BRL/NOK vises separat. Kortene beholder siste gyldige
+måleperiode frem til neste Oslo-åpning kl. 09:00 og venter deretter på dagens
+referanse. [Metode og forbehold](docs/bemobi-etter-oslo.md)
 
-```text
-Nettleser
-   |
-   v
-Cloudflare Worker + Static Assets
-   |
-   |-- React/Vite-nettside
-   |-- Python-API (/api/*)
-   |
-   +-- D1: produksjonsdatabase
-   +-- R2: råkilder, PDF-er og revisjonssnapshots
-   +-- Workers AI: norske Bemobi-dokumentoversettelser
-   +-- Email Routing: nattrapport når e-postbindingen er konfigurert
-   +-- Cron: rask oppdatering, Oslo-referanser og etter-stenging-oppdatering
-   +-- Cron -> Workflow: full oppdatering kl. 03:35 UTC hver dag
-```
+## Arkitektur
 
-`cloudflare/` er produksjonsimplementasjonen. `backend/` er en lokal
-SQLite-basert referanse som brukes til utvikling og kontroll av beregningene;
-den er ikke produksjonsdatabasen.
-
-GitHub Actions håndterer kodekontroll, produksjonsutrulling, skrivebeskyttet
-produksjonsdiagnostikk, dokumentvedlikehold og sikkerhetskontroller.
-
-Mer teknisk informasjon finnes i [`docs/architecture.md`](docs/architecture.md).
+`cloudflare/` inneholder produksjonsworkeren, som serverer React/Vite og
+Python-API-et under `/api/`. D1 lagrer data og jobbstatus. R2 arkiverer
+kilder, PDF-er og logiske snapshots. Worker Cron og Workflows oppdaterer
+dataene, Workers AI oversetter dokumenter, og en konfigurert
+e-postbinding brukes til rapportene. `backend/` er et lokalt FastAPI- og
+SQLite-miljø for utvikling og kontroll av beregningene.
+[Produksjonsarkitektur](docs/architecture.md)
 
 ## NAV-modellene
 
@@ -118,6 +88,13 @@ Se [`docs/economic-nav.md`](docs/economic-nav.md) og
 | Valuta | Norges Bank for daglig BRL/NOK og USD/NOK; Exchangerate.dev for godkjent BRL/NOK-intradag. ECB beholdes som historisk kildegrunnlag, ikke som aktiv innhenting. |
 | Brasil | Banco Central do Brasil (BCB), inkludert Focus/Olinda, og IBGE for makroserier og publiseringer. Investing.com brukes kun som sekundær kilde for hendelseskonsensus og publiseringstid der tilgjengelig. |
 
+Ved dokumentert avvisning fra BCB i Cloudflare kan en GitHub Actions-jobb hente
+og validere de samme offisielle SGS- og Focus-dataene og speile dem til D1.
+Vellykkede direkte SGS-oppslag har forrang. En validert reserve kan dekke
+manglende data, og en nyere gyldig Focus-publisering kan brukes fra speilet.
+Bruk av reserve merkes med proveniens. Dette er en alternativ kanal til
+samme kilde. [Arbeidsflyt for BCB-reserven](.github/workflows/brazil-official-mirror.yml)
+
 CVM-metadata alene får ikke opprette eller endre finansielle fakta. Kilder som
 påvirker beregningene skal kunne spores. Forsinkede LAST-observasjoner skal
 ikke fremstilles som offisielle sluttkurser. Kildesvikt eller manglende
@@ -128,107 +105,68 @@ innhenting, reservekilder og historisk proveniens.
 
 ## Oppdatering og drift
 
-- Den raske oppdateringen kjører hvert 30. minutt og henter lette,
-  inkrementelle data som markedspriser og NewsWeb-meldinger.
-- Historiske tilbakekjøpsmeldinger fra 20.06.2024 gjennomgås også i
-  30-minuttersjobben, etter ordinær oppdatering. Hver kjøring behandler
-  maksimalt ti manglende meldinger i ett månedsvindu, fortsetter fra lagret
-  fremdrift og stopper automatisk når den avgrensede historikken er komplett.
-  Kildedokumentasjonen påvirker ikke NAV eller transaksjonsregisteret direkte.
-- Exchangerate.dev BRL/NOK-intradag er aktivert for løpende estimert NAV
-  etter at eier bekreftet tillatelse til bruk gjennom OtelloTrackers offentlige
-  API-er 26.10.2026. Kilden sjekkes hvert 30. minutt via nøkkelfritt API,
-  og Norges Bank beholdes for historikk og reserve. Se
-  [integrasjonsnotatet](docs/exchangerate-dev-brlnok.md).
-- Den fulle oppdateringen kjører daglig kl. 03:35 UTC og håndterer tyngre
-  kilder, avstemming, historikk, NAV-beregninger og R2-arkivering.
-  Det tilsvarer kl. 05:35 norsk sommertid og kl. 04:35 norsk vintertid.
-  Worker-cron starter Workflow for foregående kalenderdag; etter hver raske
-  oppdatering kontrolleres det om nattkjøringen mangler. En fast instans-ID
-  hindrer duplikater. Feilede eller terminerte instanser restartes ikke automatisk.
-- Rask og full oppdatering bruker samme D1-baserte skrivelås for å unngå at de
-  endrer de samme dataene samtidig. Bemobi-referansen ved Oslo-stenging lagres
-  separat og idempotent, slik at fulloppdateringen ikke blokkerer tidsvinduet.
-- Bemobi-referansen forsøkes hentet hvert minutt kl. 16:37–16:43 norsk tid på
-  ordinære Oslo-børsdager, og kl. 13:17–13:23 onsdag før påske. Kalender og lokal
-  klokke filtrerer de ekstra UTC-triggerne før innhenting. Kortet i nettleseren
-  oppdateres hvert andre minutt; ordinær kursinnhenting skjer hvert 30. minutt.
-- Lettvektsoppdateringer kl. 16:47 og 16:55 norsk tid (13:27 og 13:35 på
-  halv handelsdag) gjenoppretter eventuelt manglende Oslo-referanser og henter
-  nyere Bemobi- og valutakurser. En separat kontroll følger opp Oslo-kortene.
-- Konsensus følger rapporterte kvartaler og neste kvartals forventninger.
-  Meglerhus gis lik vekt per måltall; ulike resultatdefinisjoner holdes adskilt.
-  [Q3 2026-metoden og sammenligningstall](docs/bemobi-q3-expectations.md)
-  beholdes som dokumentasjon av modell og historikk.
-- Nye Bemobi-dokumenter behandles i oversettelseskøen. En separat arbeidsflyt
-  følger opp et rullerende vindu på 24 måneder annenhver time.
-- Skrivebeskyttet GitHub Actions-diagnostikk kontrollerer nattkjøringen og
-  sentrale produksjonsdata, inkludert kildeferskhet, kursdekning, NAV og cache.
-  Syntetisk ytelsesovervåkning følger responstider og cacheoppførsel.
-- D1 Time Travel er primær databasegjenoppretting. Logiske R2-snapshots er et
-  ekstra revisjons- og gjenopprettingslag.
+- **Hvert 30. minutt** henter hurtigjobben blant annet kurser og NewsWeb.
+  Den følger også opp historiske tilbakekjøpsmeldinger i avgrensede puljer
+  med lagret fremdrift. BRL/NOK-intradag valideres mot Norges Bank.
+  [Valutaintegrasjonen](docs/exchangerate-dev-brlnok.md)
+- **Daglig kl. 03:35 UTC** starter Worker Cron fulloppdateringen for
+  foregående kalenderdag. Den håndterer tyngre kilder, avstemming, historikk,
+  NAV og R2-arkivering. Hurtigjobben sjekker om planlagt nattkjøring mangler.
+  Fast instans-ID hindrer duplikater, og hurtig- og fulloppdatering deler en
+  D1-skrivelås. Feilede eller terminerte instanser krever kontrollert oppfølging.
+  [Nattkjøring og gjenoppretting](docs/nightly-trigger-recovery.md)
+- **Rundt Oslo-stenging** lagres Bemobi-referansen separat. På ordinære
+  børsdager forsøkes den hentet hvert minutt kl. 16:37–16:43 norsk tid.
+  Lettvektsjobber følger opp kl. 16:47 og 16:55. Tidene justeres for halv
+  handelsdag. [Oppfølging etter Oslo-stenging](docs/bemobi-etter-oslo.md)
+- **Dokumentbehandling** bruker samme Bemobi-kø i hurtig- og nattjobben.
+  Den planlagte GitHub-jobben sjekker det rullerende 24-månedersvinduet hver
+  time og legger verifiserte, gjeldende CVM-dokumenter i kø. Workers AI
+  behandler lesbar tekst i deler med lagret fremdrift og kontroll av tall
+  og datoer. Norsk PDF arkiveres i R2 med lenke til originalen. Skannede
+  dokumenter kan kreve OCR, og dekningen kan være ufullstendig.
+  [Oversettelsesløpet](docs/bemobi-norsk-oversettelse.md)
 
-Praktiske driftsrutiner står i [`docs/runbook.md`](docs/runbook.md).
-Oppstart og gjenoppretting av nattkjøringen er beskrevet i
-[`docs/nightly-trigger-recovery.md`](docs/nightly-trigger-recovery.md).
+### Rapporter, diagnostikk og gjenoppretting
 
-### Nattrapport og dokumentbehandling
-
-Ved konfigurert e-postutsending sendes én rapport fra nattjobben, i HTML og
-ren tekst. Status og kritiske avvik kommer først, deretter investor-NAV,
-kontroller, kilder, dokumentbehandling og ressurs-/kjøringsdetaljer når de er
-rapportert. Normal modellinformasjon er ikke et avvik. Senere uavhengige
-produksjonskontroller inngår ikke i e-postens status.
-
-Bemobi-oversettelser beholder originaldokumentets lenke. Workers AI brukes
-på dokumenter med lesbart tekstgrunnlag, med kontroll av tall og datoer før
-norsk PDF arkiveres i R2. Historisk behandling er avgrenset til verifiserte,
-gjeldende CVM-dokumenter fra siste 24 måneder. Dokumenter uten lesbar tekst
-kan kreve OCR; fullført historikk eller oversettelse av alle dokumenter er
-ikke garantert.
-
-Se [nattrapport](docs/nightly-email-report.md), [produksjonsovervåkning](docs/production-monitoring.md)
-og [Bemobi-oversettelser](docs/bemobi-norsk-oversettelse.md).
+- **Nattrapporten** sendes fra nattjobben som HTML og ren tekst når
+  e-postbindingen er konfigurert. Avvik vises først, med investor-NAV,
+  kildestatus og kjøringsdetaljer etterpå. Forventede modellestimater
+  vises som modellinformasjon. «OK med avvik» beskriver rapporten uten å
+  endre lagret jobbstatus. Uavhengige etterkontroller har egen status.
+  [Nattrapport](docs/nightly-email-report.md)
+- **Daglig trafikkrapport** kjøres kl. 06:00 norsk tid for foregående
+  Oslo-døgn. Den bruker Cloudflare Web Analytics når Analytics og
+  e-postutsending er konfigurert. Besøk måler ankomster, og faner som
+  deler URL-sti kan bli slått sammen. D1 registrerer utsendingsstatus per
+  rapportdato som `sent`, `sent_data_unavailable` eller
+  `delivery_uncertain`. Ved usikker levering gjentas ikke utsendingen
+  automatisk. Manglende konfigurasjon gir `not_configured` i jobben.
+  Ved kildeavvik lagres faste feilkoder som `timeout`, `http_error` og
+  `graphql_error` i D1 med varighet og eventuell HTTP-status.
+  [Trafikkrapport, status og kildebegrensninger](docs/daglig-trafikkrapport.md)
+- **Produksjonsdiagnostikk** har planlagt skrivebeskyttet kontroll av
+  hurtigjobben, manuell full diagnose og egne kontroller for blant annet
+  Oslo-kort og ytelse. Den offentlige Actions-loggen for hurtigjobben
+  bruker avgrensede resultatkoder og feilklasser. Rå kildedetaljer ligger
+  i D1. [Produksjonsovervåkning](docs/production-monitoring.md)
+- **Gjenoppretting** bruker D1 Time Travel som primærmekanisme. Logiske
+  R2-snapshots tas søndag og ved månedsslutt og kontrolleres med manifest
+  og SHA-256. Worker-rollback og gjenoppretting av databasen er separate
+  operasjoner. [Driftsrutiner](docs/runbook.md) · [R2-arkiv](docs/r2-archive.md)
 
 ## API
 
 Aktiv API-versjon og utrullet Git-revisjon kan kontrolleres via
-[`/api/health`](https://otellotracker.com/api/health). Endepunktene for
-investorvisningen og driftskontroll omfatter:
+[`/api/health`](https://otellotracker.com/api/health). Noen sentrale produksjonsruter er `/api/dashboard/bootstrap` for forsiden,
+`/api/dashboard/economic` for økonomisk NAV, `/api/dashboard/runtime-status`
+for driftsstatus, `/api/market/status` for handelsstatus og
+`/api/overview/events` for kalenderen. Tilgjengelige oversettelser leveres
+via `/api/bemobi-translations/{news_id}.pdf`.
+[Worker-API](docs/worker-api.md)
 
-```text
-GET /api/health
-GET /api/dashboard/bootstrap
-GET /api/dashboard/summary
-GET /api/dashboard/report-status
-GET /api/dashboard/runtime-status
-GET /api/dashboard/economic
-GET /api/dashboard/waterfall
-GET /api/dashboard/fx-backtest
-GET /api/dashboard/history
-GET /api/dashboard/discount-history
-GET /api/dashboard/nav-periods
-GET /api/fx/dashboard
-GET /api/market/quotes
-GET /api/market/bemobi-after-oslo
-GET /api/buybacks/forecast
-GET /api/buybacks/dashboard
-GET /api/buybacks/overview-status
-GET /api/bemobi/dashboard
-GET /api/bemobi/consensus
-GET /api/bemobi/source-status
-GET /api/overview/events
-GET /api/brazil/dashboard
-GET /api/news-events
-```
-
-Bemobi-dokumenter kan i tillegg ha en norsk PDF-oversettelse tilgjengelig via
-`GET /api/bemobi-translations/{news_id}.pdf`.
-
-Den lokale referanse-API-en i `backend/` har versjon **0.12.1**. Den brukes til
-å teste finansielle beregninger og er ikke en kopi av hele produksjonsmiljøet.
-Den har blant annet ikke bootstrap, Bemobi-etter-Oslo, Brasil-dashboard eller
-produksjonens driftsstatusendepunkter.
+Den lokale referanse-API-en i `backend/` har versjon **0.12.1** og et
+mindre rutesett. Den dekker finansielle beregninger for utvikling og test.
 
 ## Lokal bruk med bare Python
 
@@ -310,20 +248,8 @@ og checkout lagrer ikke Git-legitimasjon. Hemmeligheter skal ligge i GitHub
 eller Cloudflare, aldri i Git. Produksjonen bruker sikkerhetsheadere og
 WAF-/kostnadsvern for API-et.
 
-### GitHub Actions
-
-| Nummer | Område |
-| --- | --- |
-| 01–03 | CI, produksjonsutrulling og konfigurasjonsvalidering |
-| 10–14 | Produksjonsdiagnostikk, manuell fulloppdatering, ytelse og Oslo-kontroll |
-| 20–26 | Bemobi-dokumenter, oversettelser, speiling og gjenoppretting |
-| 30 | Kontroll av sikkerhetskopier |
-| 40–43 | Kode-, arbeidsflyt-, avhengighets- og sikkerhetsanalyse |
-| 50 | Validering av tilbakekjøpsmodell |
-
-Se [fullstendig arbeidsflytoversikt](docs/github-actions.md) for navn, filnavn
-og avgrensning av produksjonsskriving. Historiske arbeidsflyter beholdes
-i [arkivet](docs/archive/github-actions/README.md).
+Se [arbeidsflytoversikten](docs/github-actions.md),
+[deploy-porten](docs/ci-auto-deploy.md) og [arkivet](docs/archive/github-actions/README.md).
 
 ## Videre dokumentasjon
 
