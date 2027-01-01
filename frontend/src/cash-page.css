@@ -715,7 +715,7 @@
 .cashPayments a { display: inline-block; margin-inline-start: 12px; }
 .cashPayments tfoot { background: var(--ot-surface-inset); }
 .cashAnnounced::before, .cashPending::before { content: "●"; color: var(--ot-accent); margin-right: 5px; }
-.cashPending::before { color: #edbb67; }
+.cashPending::before { color: var(--ot-warning); }
 @media (max-width: 600px) {
   .cashPayments table { table-layout: fixed; font-size: .8rem; }
   .cashPayments :is(th,td) { padding: 12px 2px; overflow-wrap: anywhere; }
