@@ -7,6 +7,7 @@ import json
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from html import escape
+from time import perf_counter
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,13 @@ DIMENSIONS = {
     "countries": ("countryName", "count"),
     "devices": ("deviceType", "count"),
 }
+
+
+class AnalyticsError(ValueError):
+    def __init__(self, code: str, http_status: int | None = None):
+        super().__init__(code)
+        self.code = code
+        self.http_status = http_status
 
 
 def day_bounds(day: date) -> tuple[str, str]:
@@ -63,10 +71,26 @@ def analytics_query(account: str, site: str, day: date) -> str:
     )
 
 
-def parse_analytics(payload: dict) -> dict:
-    accounts = ((payload.get("data") or {}).get("viewer") or {}).get("accounts") or []
-    if len(accounts) != 1 or not isinstance(accounts[0], dict):
-        raise ValueError("Cloudflare Analytics returned no account")
+def parse_analytics(payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise AnalyticsError("invalid_response")
+    missing = "graphql_error" if payload.get("errors") else "missing_data"
+    node: object = payload
+    for key in ("data", "viewer", "accounts"):
+        if not isinstance(node, dict):
+            raise AnalyticsError("invalid_response")
+        node = node.get(key)
+        if node is None:
+            raise AnalyticsError(missing)
+    accounts = node
+    if accounts == []:
+        raise AnalyticsError(missing)
+    if (
+        not isinstance(accounts, list)
+        or len(accounts) != 1
+        or not isinstance(accounts[0], dict)
+    ):
+        raise AnalyticsError("invalid_response")
     account = accounts[0]
 
     def quantity(value: object) -> int:
@@ -118,11 +142,30 @@ async def fetch_analytics(account: str, site: str, token: str, day: date) -> dic
             body=json.dumps({"query": analytics_query(account, site, day)}),
         )
         if not response.ok:
-            raise RuntimeError(f"Cloudflare Analytics HTTP {response.status}")
-        body = await read_response_text(
-            response, max_bytes=256 * 1024, label="Traffic analytics"
-        )
-        return parse_analytics(json.loads(body))
+            status = response.status
+            if (
+                type(status) in (int, float)
+                and 100 <= status <= 599
+                and int(status) == status
+            ):
+                raise AnalyticsError("http_error", int(status))
+            raise AnalyticsError("http_error")
+        try:
+            body = await read_response_text(
+                response, max_bytes=256 * 1024, label="Traffic analytics"
+            )
+            return parse_analytics(json.loads(body))
+        except AnalyticsError:
+            raise
+        except (
+            AttributeError,
+            KeyError,
+            OverflowError,
+            RecursionError,
+            TypeError,
+            ValueError,
+        ):
+            raise AnalyticsError("invalid_response") from None
 
     return await asyncio.wait_for(request(), timeout=20)
 
@@ -340,11 +383,32 @@ async def send_daily_traffic(
     row = await repository.first("SELECT value FROM runtime_state WHERE key=?", (key,))
     if not row or row["value"] != claim:
         return "already_claimed"
+    started = perf_counter()
+    diagnostic: dict[str, str | int] = {}
+    data = None
     try:
         data = await reader(account, site, token, day)
-    except Exception as exc:  # noqa: BLE001 - send data-status email without leaking credentials
-        print(f"Traffic analytics unavailable: {type(exc).__name__}")
-        data = None
+    except TimeoutError:
+        diagnostic["code"] = "timeout"
+    except AnalyticsError as exc:
+        diagnostic["code"] = exc.code
+        if exc.http_status is not None:
+            diagnostic["http_status"] = exc.http_status
+    except Exception:  # noqa: BLE001 - send data-status email without leaking credentials
+        diagnostic["code"] = "request_error"
+    else:
+        if data is not None and data["partial"]:
+            diagnostic["code"] = "graphql_error"
+        elif (
+            data is None
+            or None in data["views"]
+            or any(data.get(key) is None for key in (*DIMENSIONS, "previousPages"))
+        ):
+            diagnostic["code"] = "missing_data"
+    if diagnostic:
+        diagnostic["duration_ms"] = round((perf_counter() - started) * 1000)
+        if data is None or data["views"][0] is None:
+            print(f"Traffic analytics unavailable: {diagnostic['code']}")
     try:
         await notifier(binding, sender, recipient, build_email(day, data))
     except Exception as exc:  # noqa: BLE001 - delivery may already have been accepted
@@ -356,8 +420,11 @@ async def send_daily_traffic(
             if data is not None and data["views"][0] is not None
             else "sent_data_unavailable"
         )
+    state: dict[str, str | dict[str, str | int]] = {"status": outcome}
+    if diagnostic:
+        state["analytics_diagnostic"] = diagnostic
     await repository.run(
         "UPDATE runtime_state SET value=?,updated_at=? WHERE key=? AND value=?",
-        (json.dumps({"status": outcome}), datetime.now(UTC).isoformat(), key, claim),
+        (json.dumps(state), datetime.now(UTC).isoformat(), key, claim),
     )
     return outcome
