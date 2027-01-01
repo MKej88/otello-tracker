@@ -298,11 +298,13 @@ async function checkRichMobileViews(session) {
             grid.children.length === 2 && grid.children[1].getBoundingClientRect().top >= grid.children[0].getBoundingClientRect().bottom)`,
             "ett kort per rad på smale skjermer");
           if (width === 390) {
-            await session.send("Emulation.setDeviceMetricsOverride", {width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+            await session.send("Emulation.setDeviceMetricsOverride", {width:1920,height:1000,deviceScaleFactor:1,mobile:false});
             await waitFor(session, `document.querySelectorAll('.buybackAnalysisGrid').length === 4 &&
               [...document.querySelectorAll('.buybackAnalysisGrid')].every(grid => {
                 const [left, right] = [...grid.children].map(card => card.getBoundingClientRect());
-                return left.top === right.top && left.right < right.left && grid.scrollWidth <= grid.clientWidth + 1;
+                const header = document.querySelector(".investorTopbar").getBoundingClientRect();
+                return Math.abs(left.left - header.left) < 1 && Math.abs(right.right - header.right) < 1 &&
+                  left.top === right.top && left.right < right.left && grid.scrollWidth <= grid.clientWidth + 1;
               })`, "to kort per rad på PC");
             await session.send("Emulation.setDeviceMetricsOverride", {width,height:844,deviceScaleFactor:1,mobile:true});
           }
