@@ -163,7 +163,7 @@
 .sensitivityTableWrap { max-height:65vh; }
 .sensitivityTable .axisCorner { left:0; z-index:3; }
 .sensitivityCell { min-height:46px; padding:3px; }
-.sensitivityCell.marketCell,.sensitivityLegend .marketCell { box-shadow:inset 0 0 0 2px #59baff; }
+.sensitivityCell.marketCell,.sensitivityLegend .marketCell { box-shadow:inset 0 0 0 2px var(--ot-accent-strong); }
 .sensitivityCell.selected,.sensitivityLegend .pickedCell { outline:1px dashed var(--ot-text); outline-offset:-4px; }
 .impliedMarket .scenarioBar > div { flex:1 1 200px; border-left:2px solid var(--ot-accent-border); padding-left:14px; }
 .impliedMarket p:last-child { margin-bottom:0; }
