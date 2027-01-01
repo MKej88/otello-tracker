@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { cachedDateTimeFormatter, formatNumber as number } from "./uiFormat";
+import { cachedDateTimeFormatter, formatNumber as number, osloCalendarYear } from "./uiFormat";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
 import { focusPublicationDates } from "./focusPublicationSchedule";
 import { FocusHistoryChart } from "./FocusHistoryChart";
-import { focusChange, focusComparison } from "./focusHistoryModel";
+import { focusChange, focusComparison, focusRatePathForYear, type FocusRatePath } from "./focusHistoryModel";
 import { DataChart } from "./DataChart";
 import { ChartPeriodPicker } from "./ChartPeriodPicker";
 import { chartSegments, CHART_DAY } from "./chartScale";
@@ -72,14 +72,7 @@ type InvestorSummary = {
     operations?: InvestorDriver;
     nav_fx?: InvestorDriver;
   };
-  rate_path?: {
-    current?: number | null;
-    current_year_estimate?: number | null;
-    next_year_estimate?: number | null;
-    expected_change_to_current_year_bp?: number | null;
-    expected_change_to_next_year_bp?: number | null;
-    expected_change_current_to_next_year_bp?: number | null;
-  };
+  rate_path?: FocusRatePath;
 };
 type CalendarExpectation = {
   label?: string;
@@ -166,14 +159,18 @@ type EconomicNavPayload = {
 
 const REFRESH_MS = 30 * 60 * 1000;
 
-function hasMissingBrazilData(data: BrazilPayload) {
+function focusSnapshotYear(data: BrazilPayload) {
+  return data.focus?.focus_meta?.current_year ?? Number(data.as_of_date.slice(0, 4));
+}
+
+function hasMissingBrazilData(data: BrazilPayload, year = osloCalendarYear()) {
   if (data.snapshot_unavailable || !data.as_of_date) return true;
-  const year = data.focus?.focus_meta?.current_year ?? Number(data.as_of_date.slice(0, 4));
+  const missingCurrentSelic = focusSnapshotYear(data) === year && data.focus?.focus_meta?.missing_current_year_selic;
   return !data.ready
     || ["selic", "ipca_12m", "ibc_br", "ibc_services", "brl_nok"].some((key) => data.metrics?.[key]?.value == null)
     || !data.focus?.ready
     || [year, year + 1].some((y) => ["selic", "ipca", "gdp"].some((key) => (
-      !(y === year && key === "selic" && data.focus?.focus_meta?.missing_current_year_selic) &&
+      !(y === year && key === "selic" && missingCurrentSelic) &&
       data.focus_trend?.comparisons?.["30d"]?.points_by_year?.[String(y)]?.[key]?.change == null
     )));
 }
@@ -446,11 +443,14 @@ function focusSeries(data: BrazilPayload, year: number, key: string): Array<{dat
   return [...points].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
 }
 
-function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayload; currentYear: number; nextYear: number }) {
-  const [selectedYear, setSelectedYear] = useState(nextYear);
+function FocusHistoryPanel({ data, currentYear, nextYear, missingCurrentSelic }: {
+  data: BrazilPayload; currentYear: number; nextYear: number; missingCurrentSelic: boolean;
+}) {
+  const [selectedYear, setSelectedYear] = useState<number>();
   const [indicator, setIndicator] = useState<string>("selic");
   const [range, setRange] = useState<number>(90);
-  const year = selectedYear === currentYear || selectedYear === nextYear ? selectedYear : nextYear;
+  const defaultYear = data.focus?.values?.selic?.[String(nextYear)]?.median == null ? currentYear : nextYear;
+  const year = selectedYear === currentYear || selectedYear === nextYear ? selectedYear : defaultYear;
   const selected = FOCUS_INDICATORS.find(item => item.key === indicator) ?? FOCUS_INDICATORS[0];
   const histories = useMemo(() => new Map(
     FOCUS_INDICATORS.map(item => [item.key, focusSeries(data,year,item.key)] as const),
@@ -460,7 +460,7 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
   const start = end ? focusCutoff(end, range) : "";
   const points = all.filter(point => point.date >= start);
   const latest = all[all.length-1];
-  const missingSelic = year === currentYear && selected.key === "selic" && data.focus?.focus_meta?.missing_current_year_selic;
+  const missingSelic = year === currentYear && selected.key === "selic" && missingCurrentSelic;
   const changes = [
     {label:"Siste uke", value:focusChange(all,7)},
     {label:"Siste måned", value:focusChange(all,30)},
@@ -501,7 +501,7 @@ function FocusHistoryPanel({ data, currentYear, nextYear }: { data: BrazilPayloa
         <div className="brazilTableWrap" role="region" tabIndex={0} aria-label="Prognoserevisjoner – rullbar tabell"><table className="brazilTable brazilRevisionTable"><thead><tr><th>Indikator</th><th>Nå</th><th>7d</th><th>30d</th><th>90d</th></tr></thead><tbody>
           {FOCUS_INDICATORS.map(item => {
             const series = histories.get(item.key) ?? [];
-            if (year === currentYear && item.key === "selic" && data.focus?.focus_meta?.missing_current_year_selic) {
+            if (year === currentYear && item.key === "selic" && missingCurrentSelic) {
               return <tr key={item.key}><td>{item.label}</td><td className="numeric">–<small className="brazilRevisionPrevious">Mangler i nyeste sett</small></td>{[7,30,90].map(days => <td key={days} className="numeric">–</td>)}</tr>;
             }
             const latestPoint = series.at(-1);
@@ -690,11 +690,14 @@ export default function BrazilPage() {
     : "ukjent tidspunkt";
   const metrics = data.metrics ?? {};
   const summary = data.investor_summary;
-  const ratePath = summary?.rate_path;
   const calendar = data.calendar ?? [];
   const nextEvents = calendar.slice(0, 3);
-  const currentYear = data.focus?.focus_meta?.current_year ?? Number(data.as_of_date.slice(0, 4));
-  const nextYear = data.focus?.focus_meta?.next_year ?? currentYear + 1;
+  const currentYear = osloCalendarYear();
+  const nextYear = currentYear + 1;
+  const snapshotYear = focusSnapshotYear(data);
+  const missingCurrentSelic = snapshotYear === currentYear && data.focus?.focus_meta?.missing_current_year_selic === true;
+  const ratePath = focusRatePathForYear(currentYear, snapshotYear, data.focus?.values?.selic, summary?.rate_path, metrics.selic?.value);
+  const nextIpca = data.focus?.values?.ipca?.[String(nextYear)]?.median;
   const currentFocusDate = data.focus?.focus_meta?.ref_date;
   const focusDates = focusPublicationDates(currentFocusDate, data.as_of_date, data.focus?.focus_meta?.publication_date);
   const bemobiNavComponent = economicNav?.composition?.find((item) => item.key === "bemobi");
@@ -719,7 +722,7 @@ export default function BrazilPage() {
           {fallback.mirrored.length > 0 ? <p className="brazilSourceNote"><small>Offisielle BCB-data hentet via reservekanal: {fallback.mirrored.join(", ")}.</small></p> : null}
           {fallback.core.length > 0 ? <p className="sourceWarn" role="status"><small>Midlertidig kildeproblem for {fallback.core.join(", ")}. Siste vellykkede verdier brukes med opprinnelig måledato.</small></p> : null}
           {fallback.optional.length > 0 ? <p className="brazilSourceNote"><small>Supplerende kilder bruker sist lagrede data: {fallback.optional.join(", ")}. Dette påvirker ikke de øvrige makrotallene.</small></p> : null}
-          {hasMissingBrazilData(data) ? <p className="sourceWarn" role="status"><small>Noen makrotall eller Focus-sammenligninger mangler fortsatt. Planlagte oppdateringer forsøker å hente disse.</small></p> : null}
+          {hasMissingBrazilData(data, currentYear) ? <p className="sourceWarn" role="status"><small>Noen makrotall eller Focus-sammenligninger mangler fortsatt. Planlagte oppdateringer forsøker å hente disse.</small></p> : null}
         </div>
         <div className="brazilFreshness">
           <span className="label">SIST KONTROLLERT</span>
@@ -735,20 +738,20 @@ export default function BrazilPage() {
             <span className={`brazilSignal ${summary?.drivers?.valuation?.tone ?? "neutral"}`}>{toneLabel(summary?.drivers?.valuation?.tone)}</span>
           </div>
           <div className="brazilRatePath brazilRatePathThree">
-            <div><strong className="numeric">{number(ratePath?.current, 2)} %</strong><small>I dag</small></div>
+            <div><strong className="numeric">{ratePath.current == null ? "–" : `${number(ratePath.current, 2)} %`}</strong><small>I dag</small></div>
             <span>→</span>
-            <div><strong className="numeric">{ratePath?.current_year_estimate == null ? "–" : `${number(ratePath.current_year_estimate, 2)} %`}</strong><small className="numeric">{currentYear}E</small></div>
+            <div><strong className="numeric">{ratePath.current_year_estimate == null ? "–" : `${number(ratePath.current_year_estimate, 2)} %`}</strong><small className="numeric">{currentYear}E</small></div>
             <span>→</span>
-            <div><strong className="numeric">{number(ratePath?.next_year_estimate, 2)} %</strong><small className="numeric">{nextYear}E</small></div>
+            <div><strong className="numeric">{ratePath.next_year_estimate == null ? "–" : `${number(ratePath.next_year_estimate, 2)} %`}</strong><small className="numeric">{nextYear}E</small></div>
           </div>
           <div className="brazilRateMilestones">
-            <span><strong className="numeric">{signedBp(ratePath?.expected_change_to_current_year_bp)}</strong> innen årsslutt</span>
-            <span><strong className="numeric">{signedBp(ratePath?.expected_change_to_next_year_bp)}</strong> til utgangen av {nextYear}</span>
+            <span><strong className="numeric">{signedBp(ratePath.expected_change_to_current_year_bp)}</strong> innen årsslutt</span>
+            <span><strong className="numeric">{signedBp(ratePath.expected_change_to_next_year_bp)}</strong> til utgangen av {nextYear}</span>
           </div>
           <Sparkline points={metrics.selic?.series} label="Selic" unit="%" stepped />
           <small className="brazilDataDate">{dateLabel(metrics.selic?.date)} · {metrics.selic?.source || "Kilde ikke oppgitt"}</small>
-          {data.focus?.focus_meta?.missing_current_year_selic ? <p>Focus {dateLabel(currentFocusDate)} mangler renteprognosen for {currentYear}.</p> : null}
-          <p>{rateExpectationText(ratePath?.next_year_estimate, ratePath?.expected_change_to_next_year_bp, nextYear)}</p>
+          {missingCurrentSelic ? <p>Focus {dateLabel(currentFocusDate)} mangler renteprognosen for {currentYear}.</p> : null}
+          <p>{rateExpectationText(ratePath.next_year_estimate, ratePath.expected_change_to_next_year_bp, nextYear)}</p>
         </article>
 
         <article className="card brazilDriverCard">
@@ -783,14 +786,14 @@ export default function BrazilPage() {
         <article className="card brazilDriverCard">
           <div className="brazilDriverHeader"><span className="label">INFLASJON (IPCA)</span></div>
           <div className="brazilDriverMainValue numeric">{number(metrics.ipca_12m?.value)} %</div>
-          <div className="brazilDriverMetric">Siste 12 måneder · {nextYear}E: {number(data.focus?.values?.ipca?.[String(nextYear)]?.median)} %</div>
+          <div className="brazilDriverMetric">Siste 12 måneder · {nextYear}E: {nextIpca == null ? "–" : `${number(nextIpca)} %`}</div>
           <Sparkline points={metrics.ipca_12m?.series} label="Inflasjon (IPCA)" unit="%" />
           <small className="brazilDataDate">{dateLabel(metrics.ipca_12m?.date)} · {metrics.ipca_12m?.source || "Kilde ikke oppgitt"}</small>
           <p>{financialText(metrics.ipca_12m?.bemobi_impact) || "Inflasjon påvirker forventningene til fremtidige rentebeslutninger."}</p>
         </article>
       </section>
 
-      <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} />
+      <FocusHistoryPanel data={data} currentYear={currentYear} nextYear={nextYear} missingCurrentSelic={missingCurrentSelic} />
       <BrazilMarketCard />
       <BrazilFiscalCard />
       <BrazilTreasuryYieldCard />
@@ -830,7 +833,7 @@ export default function BrazilPage() {
             <p>Medianforventningen blant banker, forvaltere og andre markedsaktører i Brasils sentralbanks ukentlige forventningsundersøkelse.</p>
             {currentFocusDate ? <p><small className="numeric">Focus {dateLabel(currentFocusDate)}{focusDates.publishedDate ? ` · Publisert ${dateLabel(focusDates.publishedDate)}` : ""}{focusDates.nextExpectedDate ? ` · Neste forventede publisering ${dateLabel(focusDates.nextExpectedDate)}` : ""}</small></p> : null}
             {data.focus?.focus_meta?.stale ? <p className="sourceWarn"><small>Obs: Ett eller flere tall er eldre enn tre uker. Se måledato for hver indikator.</small></p> : null}
-            {data.focus?.focus_meta?.missing_current_year_selic ? <p><small>Focus-settet mangler renteprognosen for {currentYear}. Prognosene for {nextYear} har samme måledato.</small></p> : null}
+            {missingCurrentSelic ? <p><small>Focus-settet mangler renteprognosen for {currentYear}. Prognosene for {nextYear} har samme måledato.</small></p> : null}
             <FocusTable focus={data.focus?.values} year={currentYear} />
             <p><small>Kilde: {data.focus?.source_url ? <a href={data.focus.source_url} target="_blank" rel="noreferrer">Banco Central do Brasil – Focus-undersøkelsen</a> : "Banco Central do Brasil – Focus-undersøkelsen"}. Neste forventede publisering følger sentralbankens normale ukeplan.</small></p>
           </div>

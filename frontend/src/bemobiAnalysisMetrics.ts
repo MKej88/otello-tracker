@@ -1,3 +1,5 @@
+import { osloCalendarYear } from "./uiFormat.ts";
+
 export function positiveRatio(numerator: number | null | undefined, denominator: number | null | undefined): number | null {
   return typeof numerator === "number" && Number.isFinite(numerator) && numerator > 0 &&
     typeof denominator === "number" && Number.isFinite(denominator) && denominator > 0
@@ -27,12 +29,10 @@ export function historyWindow<T extends { period: string }>(facts: T[], count: n
     return { period: `${index % 4 + 1}Q${String(Math.floor(index / 4)).padStart(2, "0")}`, fact: byIndex.get(index) ?? null };
   });
 }
-export function estimateYears<T extends { year?: number | null }>(estimates: T[], priceDate?: string | null): T[] {
-  const year = Number(priceDate?.slice(0, 4));
+export function estimateYears<T extends { year?: number | null }>(estimates: T[], firstYear = osloCalendarYear()): T[] {
   const byYear = new Map<number, T>();
   for (const item of estimates) {
-    if (typeof item.year === "number" && Number.isInteger(item.year) && item.year >= 2000 &&
-        (!Number.isFinite(year) || year < 2000 || item.year >= year)) byYear.set(item.year, item);
+    if (typeof item.year === "number" && Number.isInteger(item.year) && item.year >= firstYear) byYear.set(item.year, item);
   }
   return [...byYear.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
 }
