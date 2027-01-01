@@ -40,6 +40,12 @@ function osloDate(parsed: Date): string {
   }).format(parsed);
 }
 
+export function osloCalendarYear(now = new Date()): number {
+  return Number(cachedDateTimeFormatter(NUMBER_LOCALE, {
+    timeZone: "Europe/Oslo", year: "numeric",
+  }).format(now));
+}
+
 export function formatDate(input?: string | null): string {
   if (!input) return "–";
   if (/T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(input)) {

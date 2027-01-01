@@ -141,7 +141,7 @@ export default function ConsensusHistoryPanel({ history }: { history?: Consensus
           <div className="consensusForwardRevisionGrid">
             {latestChanges.slice(0, 6).map((change) => (
               <div key={`${change.year}-${change.metric}`}>
-                <span>{change.label} {change.year}E</span>
+                <span>{change.label} (estimat for {change.year})</span>
                 <strong>{number(change.before, 1)} → {number(change.after, 1)}</strong>
                 <small className={tone(change.change_pct)}>{signedPct(change.change_pct)}</small>
               </div>
@@ -192,7 +192,7 @@ export default function ConsensusHistoryPanel({ history }: { history?: Consensus
                 <div className="consensusEstimateRevisionRows">
                   {estimateRevisions.slice(0, 4).map((item) => (
                     <div key={`${event.period}-${item.label}`}>
-                      <span>{item.label}</span>
+                      <span>{item.label.replace(/^(\d{4})E (.+)$/, "$2 (estimat for $1)")}</span>
                       <strong>{revisionValue(item.before, item.unit)} → {revisionValue(item.after, item.unit)}</strong>
                       {finite(item.change_pp) && <small className={tone(item.change_pp)}>{item.change_pp > 0 ? "+" : ""}{number(item.change_pp, 1)} pp</small>}
                     </div>
