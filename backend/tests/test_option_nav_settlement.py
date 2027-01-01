@@ -213,7 +213,10 @@ def test_routes_and_frontend_use_investor_settlement_model() -> None:
     assert '"/api/dashboard/economic"' in frontend
     assert 'item.key === "options"' in frontend
     assert "item.formula" in frontend
-    assert "settlementNavPerShare(" in sensitivity
+    scenarios = (ROOT / "frontend" / "src" / "navScenarios.ts").read_text(encoding="utf-8")
+    assert 'from "./navScenarios"' in sensitivity
+    assert "makeScenario(inputs," in sensitivity
+    assert "const settlement = settlementNavPerShare(" in scenarios
     assert "economic?.option?.option_count" in sensitivity
     assert "Opsjonsoppgjør" in sensitivity
     assert "Opsjonsforpliktelse – regnskapsført" not in frontend
