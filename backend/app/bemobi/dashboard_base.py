@@ -80,10 +80,17 @@ def _latest_distribution(connection) -> dict[str, Any] | None:
 
 
 def _jcp_2026_distributions(connection) -> list[dict[str, Any]]:
-    # Hent begge vedtakene uavhengig av hvilken utdeling som er nyest.
+    # Hent alle fire vedtakene uavhengig av hvilken utdeling som er nyest.
     return [dict(row) for row in connection.execute("""
         SELECT ca.action_type, ca.announcement_date, ca.record_date, ca.ex_date,
                ca.payment_date,
+               EXISTS (
+                   SELECT 1 FROM cash_movements cm
+                   WHERE cm.corporate_action_id = ca.id
+                     AND cm.movement_type = 'BEMOBI_JCP'
+                     AND cm.movement_date = ca.payment_date
+                     AND CAST(cm.amount_nok AS REAL) > 0
+               ) AS booked,
                COALESCE(ca.gross_amount_per_share, ca.amount_per_share) AS gross_per_share,
                ca.net_amount_per_share AS net_per_share,
                COALESCE(ca.gross_total_amount, ca.total_amount) AS gross_total,
@@ -96,7 +103,7 @@ def _jcp_2026_distributions(connection) -> list[dict[str, Any]]:
         JOIN sources s ON s.id = sd.source_id
         WHERE i.symbol = 'BMOB3'
           AND ca.action_type = 'JCP'
-          AND ca.ex_date IN ('2026-11-18', '2026-12-17')
+          AND ca.ex_date IN ('2026-05-18', '2026-08-17', '2026-11-18', '2026-12-17')
         ORDER BY COALESCE(ca.ex_date, ca.record_date, ca.announcement_date, ca.payment_date) DESC,
                  ca.id DESC
         LIMIT 20
@@ -598,7 +605,10 @@ def bemobi_dashboard(database_path: str | None = None) -> dict[str, Any]:
         "latest_result": latest_result,
         "distribution_estimate": distribution_estimate,
         "latest_distribution": distribution,
-        "jcp_2026_distributions": [_distribution_payload(row, shares) for row in jcp_rows],
+        "jcp_2026_distributions": [
+            {**_distribution_payload(row, shares), "booked": bool(row.get("booked"))}
+            for row in jcp_rows
+        ],
         "next_report": {
             "period": next_quarter.get("period"),
             "date": next_quarter.get("report_date"),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentPeriodNetCash, netCashUnavailableReason, reportedQ3Jcp, jcp2026Quarter, verifiedReportedCash } from "../src/bemobiCashQuality.ts";
+import { currentPeriodNetCash, netCashUnavailableReason, reportedQ3Jcp, jcp2026Quarter, jcpStatus, verifiedReportedCash } from "../src/bemobiCashQuality.ts";
 
 test("3Q26 bad 2025-as-cash is suppressed across derived figures", () => {
   assert.equal(verifiedReportedCash({ period: "3Q26", cash_mbrl: 2025 }), null);
@@ -95,4 +95,16 @@ test("Q4 vedtak erstatter prognosen uten å skjule Q3 eller telle samme vedtak t
   assert.equal(jcp2026Quarter([], q4, 4), null);
   assert.equal(jcp2026Quarter(undefined, q4, 4)?.gross_total_mbrl, 24);
   assert.equal(jcp2026Quarter(undefined, q4, 3), null);
+});
+
+test("JCP follows payment date and matching cash receipt, including Q1 without announcement date", () => {
+  const first = {type: "JCP", ex_date: "2026-05-18", gross_total_mbrl: 16,
+    payment_date: "2026-05-27", source_url: "https://example.org/notice", booked: true};
+  const second = {...first, announcement_date: "2026-08-11", ex_date: "2026-08-17", payment_date: "2026-08-28"};
+  assert.equal(jcp2026Quarter([second, first], null, 1), first);
+  assert.equal(jcp2026Quarter([second, first], null, 2), second);
+  assert.equal(jcpStatus(first, "2026-05-26"), "Annonsert");
+  assert.equal(jcpStatus(first, "2026-05-27"), "Utbetalt");
+  assert.equal(jcpStatus({...first, booked: false}, "2027-01-01"), "Dato passert");
+  assert.equal(jcpStatus(null, "2027-01-01"), "Avventer");
 });

@@ -100,6 +100,11 @@ def test_bemobi_dashboard_combines_market_ownership_result_valuation_and_jcp(tmp
     assert valuation["source_quarters"][-1]["adjusted_cash_generation_mbrl"] == 64.8
     assert valuation["source_quarters"][-1]["reported_net_income_parent_mbrl"] == 33.235
 
+    jcp = {row["ex_date"]: row for row in result["jcp_2026_distributions"]}
+    assert jcp["2026-05-18"]["gross_total_mbrl"] == 16
+    assert jcp["2026-08-17"]["payment_date"] == "2026-08-28"
+    assert isinstance(jcp["2026-05-18"]["booked"], bool)
+
     capital = result["capital_allocation"]
     assert capital["ready"] is True
     assert capital["coverage"] == "DOCUMENTED_ROWS_ONLY"

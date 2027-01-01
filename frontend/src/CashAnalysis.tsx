@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatNumber as n, formatDate, formatInteger } from "./uiFormat";
-import { allocate, netDividend } from "./cashScenarios";
+import { allocate } from "./cashScenarios";
 
 type Value = number | null | undefined;
 
@@ -48,39 +48,6 @@ export function Simulator({ cash, shares, nav, price }: {
       setBudget(0); setDividend(0); setReserve(0); setQuote(undefined);
     }}>Nullstill</button>
   </article>;
-}
-
-export function Matrix({ result, share, tax, fx, shares }: {
-  result: Value; share: Value; tax: Value; fx: Value; shares: Value;
-}) {
-  const [unit, setUnit] = useState("Mill. kr");
-  const perShare = unit === "Per aksje";
-  const rates = [1.5, 1.6, 1.7, 1.8, 1.9, 2];
-  const current = fx && fx > 0 ? fx : null;
-  if (current) {
-    const index = rates.findIndex(rate => n(rate, 3) === n(current, 3));
-    if (index < 0) rates.push(current);
-    else rates[index] = current;
-  }
-  return <section className="card cardStandard cashAnalysis">
-    <div className="cardHeader"><h2>Utbytte fra Bemobi ved ulike valutakurser</h2>
-      <Toggle options={["Mill. kr", "Per aksje"]} value={unit} change={setUnit} /></div>
-    {result == null || share == null || tax == null || netDividend(result, share, tax, 1, 100) == null
-      || (perShare && (!shares || shares <= 0)) ? <p>Mangler grunnlag for beregning.</p> : <>
-      <p className="cashNote">Netto til Otello ved ulik utdelingsgrad. Resultat siste 12 måneder R$ {n(result, 1)} mill. · Distribusjonsandel {n(share)} % · Kildeskatt {n(tax, 1)} %</p>
-      <table><thead><tr><th>BRL/NOK</th><th>50 %</th><th>75 %</th><th>100 %</th></tr></thead>
-        <tbody>{rates.sort((a,b) => a-b).map(rate =>
-          <tr key={rate} className={current === rate ? "cashCurrent" : ""}>
-            <th scope="row">{n(rate, 3)}{current === rate && " •"}</th>
-            {[50, 75, 100].map(payout => {
-              const value = netDividend(result, share, tax, rate, payout)!;
-              return <td key={payout} style={{backgroundColor: `rgb(44 152 255 / ${rate / Math.max(...rates) * payout * 0.36}%)`}}>
-                {n(perShare ? value * 1e6 / shares! : value, perShare ? 2 : 1)}</td>;
-            })}
-          </tr>)}</tbody></table>
-      <small>{current && "• Modellens valutakurs. "}Scenario for ordinært utbytte, ikke en prognose.</small>
-    </>}
-  </section>;
 }
 
 type Report = { as_of_date: string; amount_nok: string | null; shares: number | null };
