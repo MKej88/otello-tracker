@@ -76,3 +76,57 @@ def test_reconstructed_history_is_frozen_separate_and_unscored():
     assert all(r["state"]=="RECONSTRUCTED" and r["captured_at"] is None and r["low_shares"] is None and r["high_shares"] is None and r["within_range"] is None for r in rows)
     assert add_reconstructed_history(dict(baseline),None,now=now)["reconstructed_weeks"]==[]
     assert add_reconstructed_history(dict(baseline),{**saved,"captured_at":saved["cutoff_at"]},now=now)["reconstructed_weeks"]==[]
+
+
+def test_cross_week_report_and_exhausted_program():
+    from app.buybacks.forecast_archive import ACTUAL_QUERY
+    from src.buyback_forecast_archive import ACTUAL_QUERY as worker_query
+    assert ACTUAL_QUERY == worker_query
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE buyback_forecast_archive(week_start,week_end,program_external_id);
+        INSERT INTO buyback_forecast_archive VALUES ('2026-12-07','2026-12-11','a'),('2026-12-14','2026-12-18','a');
+        CREATE TABLE buyback_programs(id,external_program_id,max_shares);
+        INSERT INTO buyback_programs VALUES(1,'a',2192046);
+        CREATE TABLE buybacks(id,program_id,period_start,trade_date,shares,cumulative_program_shares,source_document_id);
+        INSERT INTO buybacks VALUES(1,1,'2026-12-07','2026-12-14',156934,2192046,1);
+        CREATE TABLE sources(id,code);
+        INSERT INTO sources VALUES(1,'NEWSWEB');
+        CREATE TABLE source_documents(id,source_id,external_id,published_at,url,metadata_json);
+        INSERT INTO source_documents VALUES(1,1,'newsweb-message:688954','2026-12-14T20:02:35Z',
+            'https://newsweb.oslobors.no/message/688954','{}');
+        CREATE TABLE buyback_daily_transactions(weekly_buyback_id,trade_date,shares,quality);
+    """)
+    archives = []
+    for start, base in [(7,145293),(14,141566)]:
+        payload = forecast()
+        payload["forecast_week"]["trading_dates"] = [f"2026-12-{n:02}" for n in range(start,start+5)]
+        payload["estimate"]["base_case_shares"] = base
+        archives.append(dict(week_start=f"2026-12-{start:02}",week_end=f"2026-12-{start+4}",
+            captured_at=f"2026-12-{start-2:02}T12:00:00Z",cutoff_at=f"2026-12-{start:02}T07:45:00Z",
+            program_external_id="a",forecast_as_of_date="2026-12-04",methodology_version="test",
+            payload_json=json.dumps(payload)))
+
+    def compare():
+        reports = [dict(r) for r in db.execute(ACTUAL_QUERY)]
+        now = stamp("2026-12-20T12:00:00")
+        result = archive_comparison(archives,reports,now=now)
+        assert result == worker_comparison(archives,reports,now=now)
+        return result["weeks"]
+
+    first, last = compare()
+    assert (first["actual_shares"],last["actual_shares"]) == (148700,8234)
+    assert (first["error_shares"],last["error_shares"]) == (-3407,133332)
+    assert last["completion_date"] == "2026-12-14" and "completion_date" not in first
+    db.execute("UPDATE source_documents SET external_id='other',url='https://newsweb.oslobors.no/message/2'")
+    assert all(r["combined_report"]["shares"] == 156934 and r["actual_shares"] is None for r in compare())
+    db.execute("INSERT INTO buyback_daily_transactions VALUES(1,'2026-12-14',8234,'CONFIRMED')")
+    assert all(r["actual_shares"] is None for r in compare())
+    db.execute("INSERT INTO buyback_daily_transactions VALUES(1,'2026-12-08',148700,'CONFIRMED')")
+    assert [r["actual_shares"] for r in compare()] == [148700,8234]
+    db.execute("UPDATE buyback_programs SET max_shares=3000000")
+    assert compare()[1]["actual_shares"] is None
+    db.execute("UPDATE buyback_daily_transactions SET quality='REQUIRES_REVIEW'")
+    assert compare()[0]["actual_shares"] is None
+    db.close()
