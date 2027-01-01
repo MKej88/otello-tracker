@@ -13,6 +13,7 @@ from cvm_freshness import CVM_IPE_MAX_AGE_DAYS
 from newsweb_fast_check import KEY as NEWSWEB_FAST_CHECK_KEY, latest_newsweb_check
 from bemobi_ir_news import STATE_KEY as IR_NEWS_STATE_KEY, official_ir_news, filing_key
 from bemobi_agenda import STATE_KEY as AGENDA_STATE_KEY, agenda_events, merge_agenda_events
+from otello_agenda import otello_agenda_events
 
 CATEGORY_LABELS = {
     "RESULTS": "Resultatrapport",
@@ -367,7 +368,7 @@ ORDER BY page.published_at DESC, cn.id DESC
 # parameters, document contents or per-document identifiers.
 NEWS_TIMING_PHASES = (
     "runtime", "programs", "actions", "quarter", "agenda", "freshness",
-    "ir", "pages", "merge", "handler",
+    "otello_agenda", "ir", "pages", "merge", "handler",
 )
 
 
@@ -447,6 +448,7 @@ async def news_and_events(
         timed("actions", repository.all(actions_query, (today.isoformat(), today.isoformat()))),
         timed("quarter", repository.first(next_quarter_query)),
         timed("agenda", agenda_events(repository, as_of_date=today.isoformat(), runtime_rows=runtime_rows)),
+        timed("otello_agenda", otello_agenda_events(repository, as_of_date=today.isoformat())),
         timed("freshness", news_source_freshness(repository, runtime_rows=runtime_rows)),
         timed("ir", official_ir_news(repository, target_date=today.isoformat(), runtime_rows=runtime_rows)),
     )
@@ -483,7 +485,7 @@ async def news_and_events(
             break
         offset += batch_size
 
-    programs, actions, next_quarter, agenda, freshness, (ir_items, ir_warning) = await event_reads
+    programs, actions, next_quarter, agenda, otello_agenda, freshness, (ir_items, ir_warning) = await event_reads
     merge_started = perf_counter()
 
     events: list[dict[str, Any]] = []
@@ -632,7 +634,7 @@ async def news_and_events(
     news = news[:safe_limit]
     if ir_warning:
         freshness["warning"] = "; ".join(filter(None, (freshness.get("warning"), ir_warning)))
-    events = merge_agenda_events(events, agenda)
+    events = merge_agenda_events(events + otello_agenda, agenda)
     if timings is not None:
         timings["merge"] = (perf_counter() - merge_started) * 1000
         timings["handler"] = (perf_counter() - started) * 1000
