@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from datetime import UTC, datetime
@@ -11,6 +14,72 @@ SOURCE_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SOURCE_DIR))
 
 from news_events import _company_name, _news_item, news_and_events, news_source_freshness  # noqa: E402
+from newsweb_client import NewsWebMessage  # noqa: E402
+from newsweb_ingestion import _metadata  # noqa: E402
+
+
+class OtelloCalendarTest(unittest.IsolatedAsyncioTestCase):
+    async def test_calendar_uses_newsweb_updates_and_keeps_bemobi_dates(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE sources(id INTEGER PRIMARY KEY, code TEXT);
+            CREATE TABLE source_documents (
+                id INTEGER PRIMARY KEY, source_id INTEGER, document_type TEXT, external_id TEXT,
+                title TEXT, published_at TEXT, url TEXT, metadata_json TEXT
+            );
+            INSERT INTO sources VALUES (1, 'NEWSWEB');
+        """)
+
+        class Repository:
+            async def all(self, query, parameters=()):
+                if "otello_financial_calendar" in query:
+                    return [dict(row) for row in db.execute(query, parameters)]
+                if "FROM runtime_state" in query:
+                    return [{"key": "bemobi_official_agenda_v1", "value": json.dumps({
+                        "observed_date": "2027-01-01",
+                        "events": [{"id": "bemobi-test", "company": "Bemobi", "date": "2027-03-16"}],
+                    })}]
+                return []
+
+            async def first(self, query, parameters=()):
+                return next(iter(await self.all(query, parameters)), None)
+
+        repo = Repository()
+        baseline = (await news_and_events(repo, as_of_date="2027-01-01"))["events"]
+        self.assertEqual(
+            [(event["date"], event["company"]) for event in baseline],
+            [("2027-02-19", "Otello"), ("2027-03-16", "Bemobi"), ("2027-04-28", "Otello"),
+             ("2027-06-03", "Otello"), ("2027-08-27", "Otello")],
+        )
+
+        message = NewsWebMessage(
+            message_id=700001, news_id=None, title="Financial calendar",
+            body="FINANCIAL YEAR 2026\n\n22.02.2027 - Quarterly Report - Q4\n",
+            issuer_id=7759, issuer_sign="OTEC", issuer_name="Otello Corporation ASA",
+            published_at="2027-01-03T23:30:00Z", markets=("XOSL",), category_ids=(1010,),
+            attachments=(), corrected_by_message_id=0, correction_for_message_id=0,
+            client_announcement_id=None,
+        )
+        for item in (message, replace(message, message_id=700002, corrected_by_message_id=700003)):
+            metadata = _metadata(item, "CORPORATE", "calendar", False)
+            db.execute(
+                "INSERT INTO source_documents VALUES (?, 1, 'REGULATORY_NEWS', ?, ?, ?, ?, ?)",
+                (item.message_id, f"newsweb-message:{item.message_id}", item.title,
+                 item.published_at, item.public_url, json.dumps(metadata)),
+            )
+
+        before_publication = (await news_and_events(repo, as_of_date="2027-01-03"))["events"]
+        self.assertEqual(before_publication, baseline)
+        updated = (await news_and_events(repo, as_of_date="2027-02-22"))["events"]
+        self.assertEqual([event["date"] for event in updated], ["2027-02-22", "2027-03-16"])
+        self.assertEqual(updated[0]["title"], "Resultatrapport Q4 2026")
+        self.assertEqual(updated[0]["url"], message.public_url)
+        self.assertIsNone(updated[0]["starts_at_utc"])
+        self.assertEqual(updated[0]["time_status"], "NOT_PUBLISHED")
+        after_report = (await news_and_events(repo, as_of_date="2027-02-23"))["events"]
+        self.assertEqual(after_report, updated[1:])
 
 
 class NewsFreshnessTest(unittest.IsolatedAsyncioTestCase):
