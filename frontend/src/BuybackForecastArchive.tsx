@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { usePollingResource } from "./usePollingResource";
-type Row = {week_start:string;week_end:string;captured_at:string|null;methodology_version:string;base_shares:number;low_shares:number|null;high_shares:number|null;actual_shares:number|null;error_shares:number|null;within_range:boolean|null;state:string;actual_url:string|null;forecast_status:string|null};
+type Row = {completion_date?:string;combined_report?:{start:string;end:string;shares:number;url:string};week_start:string;week_end:string;captured_at:string|null;methodology_version:string;base_shares:number;low_shares:number|null;high_shares:number|null;actual_shares:number|null;error_shares:number|null;within_range:boolean|null;state:string;actual_url:string|null;forecast_status:string|null};
 type Payload = {ready:boolean;weeks:Row[];reconstructed_weeks?:Row[];metrics:{archived_weeks:number;matched_weeks:number;wmape_pct:number|null;within_range_pct:number|null}};
 const fmt=(n:number|null|undefined,d=0)=>n==null||!Number.isFinite(n)?"–":n.toLocaleString("nb-NO",{minimumFractionDigits:d,maximumFractionDigits:d});
 const day=(s:string)=>s.split("-").reverse().join(".");
@@ -54,18 +54,18 @@ function ForecastWeek({r}: {r: Row}) {
   const error = r.error_shares;
   return <details className="forecastWeek">
     <summary className="forecastRow">
-      <strong>{period(r)}</strong>
+      <strong>{period(r)}{r.completion_date && <small><br/>Program avsluttet {day(r.completion_date)}</small>}</strong>
       <span data-label="Prognose">{fmt(r.base_shares)}</span>
-      <span data-label="Faktisk">{actual == null ? states[r.state] ?? r.state : fmt(actual)}</span>
+      <span data-label="Faktisk">{actual == null ? r.combined_report ? "Samlerapport" : states[r.state] ?? r.state : fmt(actual)}</span>
       <span data-label="Avvik">{error == null ? "–" : actual ? signed(error / actual * 100, 1)+" %" : signed(error)+" aksjer"}</span>
     </summary>
     <div className="accuracyNote">
-      {states[r.state] ?? r.state}{r.forecast_status === "PRICE_CAP_BLOCKED" && " · pristak"}
+      {r.combined_report ? link(r.combined_report.url) : states[r.state] ?? r.state}{r.forecast_status === "PRICE_CAP_BLOCKED" && " · pristak"}
       {r.low_shares != null && r.high_shares != null && <> · Intervall {fmt(r.low_shares)}–{fmt(r.high_shares)}</>}
       {r.within_range != null && (r.within_range ? " · Innenfor" : " · Utenfor")}
       {error != null && <> · Avvik {signed(error)} aksjer</>}
       <br/>{r.captured_at && <>Arkivert {timeLabel(r.captured_at)} (Oslo) · </>}
-      Modell {r.methodology_version} · {r.state === "RECONSTRUCTED" ? "Modellgrunnlag" : link(r.actual_url) ?? "Ingen bekreftet kildelenke"}
+      Modell {r.methodology_version} · {r.state === "RECONSTRUCTED" ? "Modellgrunnlag" : r.combined_report ? "Samlerapport" : link(r.actual_url) ?? "Ingen bekreftet kildelenke"}
     </div>
   </details>;
 }
@@ -78,6 +78,7 @@ export function BuybackForecastArchive(){
   const simulated = simulation && history.length > 0;
   const all = [...(simulated ? history : data?.weeks ?? [])].sort((a,b)=>b.week_start.localeCompare(a.week_start));
   const rows = limit ? all.slice(0,limit) : all;
+  const reports = new Map(rows.flatMap(r => r.combined_report ? [[r.combined_report.url, r.combined_report] as const] : []));
   const scored = rows.filter(r => r.actual_shares != null && r.error_shares != null && (simulated || r.state === "MATCHED"));
   const total = scored.reduce((sum,r) => sum + r.actual_shares!,0);
   const absolute = scored.reduce((sum,r) => sum + Math.abs(r.error_shares!),0);
@@ -95,11 +96,15 @@ export function BuybackForecastArchive(){
     {refreshFailed && <p className="accuracyNote">Kunne ikke hente prognoser. {data && "Viser siste hentede data."}</p>}
     {simulated && <p><strong>Historisk simulering</strong> · Disse estimatene er rekonstruert i ettertid og inngår ikke i prognosetreffet.</p>}
     {!rows.length && !refreshFailed && <p>{data?.ready ? "Ingen ukeprognoser er registrert ennå." : "Henter prognoser …"}</p>}
+    {[...reports.values()].map(report => <p key={report.url}>
+      <strong>{fmt(report.shares)} aksjer totalt {day(report.start)}–{day(report.end)}</strong> · {link(report.url)}
+      <br/>Rapporten dekker flere uker. Uten bekreftede dagstall kan vi ikke beregne avvik per uke.
+    </p>)}
     {!simulated && rows.length > 0 && (scored.length ? <div className="buybackHeroFacts">
       <div><span>Vektet avvik</span><strong>{total ? fmt(absolute/total*100,1)+" %" : "Ingen kjøp"}</strong></div>
       <div><span>Innenfor intervallet</span><strong>{fmt(hits/scored.length*100)} %</strong><small>{hits} av {scored.length} uker</small></div>
       <div><span>Evaluerte uker</span><strong>{scored.length} av {rows.length}</strong></div>
-    </div> : <p><strong>{rows.length === 1 ? "1 prognose registrert" : rows.length+" prognoser registrert"}</strong><br/>
+    </div> : reports.size ? null : <p><strong>{rows.length === 1 ? "1 prognose registrert" : rows.length+" prognoser registrert"}</strong><br/>
       Vi viser treffsikkerheten når vi kan bekrefte de første rapporterte tallene for perioden.</p>)}
     {scored.length > 0 && <ForecastChart rows={scored} simulated={simulated}/>}
     {rows.length > 0 && <>
@@ -107,7 +112,7 @@ export function BuybackForecastArchive(){
       {rows.map(r => <ForecastWeek key={r.week_start} r={r}/>)}
     </>}
     <details className="accuracyNote"><summary>Hvordan beregnes prognosetreff?</summary>
-      <p>Første gyldige prognose før mandag kl. 08:45 norsk tid låses. Bare offisielle rapporter for samme program og hele handelsuken teller. Uklare rapporter holdes utenfor.</p>
+      <p>Første gyldige prognose før mandag kl. 08:45 norsk tid låses. Vi bruker offisielle rapporter for samme program. Når en rapport dekker flere uker, må dagskjøpene stemme med totalsummen. Når kjøpsgrensen er nådd, teller siste uke til og med sluttdatoen. Uklare rapporter holdes utenfor.</p>
       <p>Positivt avvik betyr at prognosen var for høy. Vektet avvik er summen av absolutte avvik delt på totalt antall tilbakekjøpte aksjer. Ved null kjøp viser vi avvik i aksjer. Intervallet går fra lavt til høyt estimat.</p>
       <p>Grafen viser uker med rapporterte tall i tidsrekkefølge. Simuleringen bruker baseestimater fra modellgrunnlaget i den første lagrede prognosen.</p>
     </details>

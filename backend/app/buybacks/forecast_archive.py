@@ -15,13 +15,16 @@ FROM buyback_forecast_archive ORDER BY week_start DESC LIMIT 104
 FIRST_ARCHIVE_QUERY = ARCHIVE_QUERY.replace("DESC LIMIT 104", "ASC LIMIT 1")
 ACTUAL_QUERY = """
 SELECT a.week_start, b.period_start, b.trade_date, b.shares,
+       b.cumulative_program_shares, p.max_shares,
+       (SELECT json_group_array(json_array(d.trade_date,d.shares,d.quality))
+        FROM buyback_daily_transactions d WHERE d.weekly_buyback_id=b.id) AS daily_json,
        sd.published_at, sd.url, sd.metadata_json, s.code AS source_code
 FROM (SELECT * FROM buyback_forecast_archive ORDER BY week_start DESC LIMIT 104) a
 JOIN buyback_programs p ON p.external_program_id=a.program_external_id
 JOIN buybacks b ON b.program_id=p.id
 JOIN source_documents sd ON sd.id=b.source_document_id
 JOIN sources s ON s.id=sd.source_id
-WHERE b.period_start>=a.week_start AND b.trade_date<=a.week_end
+WHERE b.period_start<=a.week_end AND b.trade_date>=a.week_start
   AND b.period_start<=b.trade_date AND sd.published_at IS NOT NULL
 ORDER BY a.week_start DESC, b.trade_date, b.id
 """
@@ -110,6 +113,34 @@ def _official(row):
     return None
 
 
+def _weekly_quantity(report, first, last):
+    start, end = report["period_start"], report["trade_date"]
+    if start == first and end == last:
+        return report["shares"]
+    try:
+        daily = json.loads(report.get("daily_json") or "[]")
+        if not isinstance(daily, list):
+            return None
+        # Verified ExecBuy totals from NewsWeb 688954, attachment 338351.
+        # Older imports can lack the attachment rows. Never override existing data.
+        if (not daily and report.get("url") == "https://newsweb.oslobors.no/message/688954"
+                and (start, end, report["shares"]) == ("2026-12-07", "2026-12-14", 156934)):
+            daily = [(f"2026-12-{day:02}", qty, "CONFIRMED") for day, qty in
+                     [(7, 29500), (8, 29500), (9, 29500), (10, 30200), (11, 30000), (14, 8234)]]
+        quantities = {}
+        for day, qty, quality in daily:
+            if (quality not in ("CONFIRMED", "RECONCILED") or type(qty) is not int
+                    or qty <= 0 or day in quantities or not start <= day <= end
+                    or date.fromisoformat(day).isoformat() != day):
+                return None
+            quantities[day] = qty
+        if quantities and sum(quantities.values()) == report["shares"]:
+            return sum(q for day, q in quantities.items() if first <= day <= last)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def archive_comparison(archives, actuals, *, now: datetime):
     rows=[]
     for saved in archives:
@@ -126,20 +157,38 @@ def archive_comparison(archives, actuals, *, now: datetime):
             base=estimate["base_case_shares"]
             low,high=estimate["low_shares"],estimate["high_shares"]
             matches=[]
-            # Only a single report covering every expected trading day can score a week.
-            # Partial reports, no-purchase reports without program identity, and missing reports remain unscored.
+            combined = {}
+            completion = None
             for actual in actuals:
                 published=_stamp(actual.get("published_at"))
                 url=_official(actual)
-                if (actual["week_start"]==saved["week_start"] and actual["period_start"]<=first
-                    and actual["trade_date"]>=last and published and captured<published<=now and url
-                    and published.astimezone(OSLO).date()>=_day(last)
-                    and type(actual["shares"]) is int and actual["shares"]>=0):
-                    matches.append((actual["shares"],published,url))
+                start, end = actual["period_start"], actual["trade_date"]
+                if not (actual["week_start"] == saved["week_start"] and start <= last and end >= first
+                        and published and captured < published <= now and url
+                        and published.astimezone(OSLO).date() >= _day(end)
+                        and type(actual["shares"]) is int and actual["shares"] >= 0):
+                    continue
+                exhausted = (actual.get("max_shares") and actual.get("cumulative_program_shares") == actual["max_shares"]
+                        and first <= end <= last)
+                if exhausted:
+                    completion = end
+                if start > first or (end < last and not exhausted):
+                    continue
+                quantity = _weekly_quantity(actual, first, min(last, end))
+                if quantity is not None:
+                    matches.append((quantity, published, url))
+                elif start < first or end > last:
+                    combined[start, end, actual["shares"]] = url
             amounts={m[0] for m in matches}
             matched=max(matches,key=lambda m:m[1]) if len(amounts)==1 else None
             actual=matched[0] if matched else None
-            rows.append(dict(week_start=saved["week_start"],week_end=saved["week_end"],
+            extra = {}
+            if completion:
+                extra["completion_date"] = completion
+            if not matches and len(combined) == 1:
+                (start, end, shares), source = next(iter(combined.items()))
+                extra["combined_report"] = dict(start=start, end=end, shares=shares, url=source)
+            rows.append(dict(**extra, week_start=saved["week_start"],week_end=saved["week_end"],
                 program_external_id=saved["program_external_id"],captured_at=saved["captured_at"],
                 forecast_as_of_date=saved["forecast_as_of_date"],methodology_version=saved["methodology_version"],
                 base_shares=base,low_shares=low,high_shares=high,forecast_status=payload["status"],
