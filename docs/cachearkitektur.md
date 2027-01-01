@@ -5,7 +5,7 @@ D1 er autoritativ for lagrede finansielle grunnlagsdata. De ulike cachelagene ha
 | Lag | Nøkkel / eier | Ferskhet og fallback |
 | --- | --- | --- |
 | Dashboard hot snapshot | runtime_state dashboard_hot_snapshot_v12; dashboard_hot_snapshot.py | Maks 90 min. Samler summary, economic, quotes, buyback og events. Ved manglende/ugyldig/utløpt snapshot brukes liveberegning. |
-| Investor-snapshots | investor_bemobi_dashboard_snapshot_v1, investor_bemobi_consensus_snapshot_v1, investor_buybacks_dashboard_snapshot_v1 | Maks 40 min og samme Oslo-dato. Ikke historiske as-of-kall. Behold forrige gyldige snapshot ved delvis feil; etter utløp liveberegning. |
+| Investor-snapshots | investor_bemobi_dashboard_snapshot_v2, investor_bemobi_consensus_snapshot_v1, investor_buybacks_dashboard_snapshot_v1 | Maks 40 min og samme Oslo-dato. Ikke historiske as-of-kall. Behold forrige gyldige snapshot ved delvis feil; etter utløp liveberegning. |
 | Materialisert NAV-historikk | estimated_nav_history_points og materialized_discount_period; seks standardperioder | Versjon, siste historikkdato og eksplisitt ugyldiggjøring ved historisk rettelse; historikkpunkt og cacheinvalidering i samme transaksjon. Ved manglende periode-cache liveberegning. |
 | HTTP-levering | app.py CACHE_POLICIES | Se tabell nedenfor. Cache av HTTP-respons, ikke en ny finansberegning. |
 | Navigasjonscache | navigationDataPreload.ts, URL og pågående forespørsel | 30 sekunder; gjenbruk av prefetch og samtidige forespørsler. NAV-perioder samles etter første synlige periode. |

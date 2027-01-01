@@ -617,6 +617,8 @@
 }
 .cashFalls > div { position: relative; flex: 1 0 70px; height: 130px; text-align: center; }
 .cashFalls b { position: absolute; inset-inline: 0; min-height: 1px; border-radius: 3px; }
+.cashFalls b::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: currentColor; opacity: .74; }
+.cashFalls b span { color: var(--ot-text); }
 .cashFalls span, .cashFalls small { position: absolute; inset-inline: 0; bottom: calc(100% + 4px); }
 .cashFalls small { top: calc(100% + 6px); bottom: auto; overflow-wrap: anywhere; }
 
@@ -650,7 +652,9 @@
 .cashPayments tbody td:nth-child(2) { text-align: left; }
 .cashPayments a { display: inline-block; margin-inline-start: 12px; }
 .cashPayments tfoot { background: var(--ot-surface-inset); }
-.cashAnnounced::before, .cashPending::before { content: "●"; color: var(--ot-accent); margin-right: 5px; }
+.cashPaid::before, .cashAnnounced::before, .cashPending::before { content: "●"; color: var(--ot-accent); margin-right: 5px; }
+.cashPayments td small { display: block; color: var(--ot-text-muted); }
+.cashPaid::before { color: var(--ot-positive); }
 .cashPending::before { color: var(--ot-warning); }
 @media (max-width: 600px) {
   .cashPayments table { table-layout: fixed; font-size: .8rem; }
@@ -663,7 +667,7 @@
 }
 .cashQuarterShort { display: none; }
 @media (max-width: 420px) {
-  .cashQuarter, .cashAnnounced::before, .cashPending::before { display: none; }
+  .cashQuarter, .cashPaid::before, .cashAnnounced::before, .cashPending::before { display: none; }
   .cashQuarterShort { display: inline; }
   .cashPayments thead th:first-child { width: 12%; }
   .cashPayments thead th:nth-child(2) { width: 33%; }

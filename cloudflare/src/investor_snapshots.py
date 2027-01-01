@@ -16,7 +16,7 @@ from fastapi.encoders import jsonable_encoder
 VERSION = 1
 MAX_AGE_SECONDS = 40 * 60
 KEYS = {
-    "bemobi_dashboard": "investor_bemobi_dashboard_snapshot_v1",
+    "bemobi_dashboard": "investor_bemobi_dashboard_snapshot_v2",
     "bemobi_consensus": "investor_bemobi_consensus_snapshot_v1",
     "buybacks_dashboard": "investor_buybacks_dashboard_snapshot_v1",
 }

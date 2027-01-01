@@ -102,20 +102,30 @@ export function reportedQ3Jcp(distribution: BemobiDistribution | null | undefine
   return gross;
 }
 
+export type CapitalEvent = Pick<BemobiDistribution, "type" | "ex_date" | "payment_date" | "source_url"> & {
+  gross_mbrl?: number | null;
+};
+
 /** Velg det enkelte vedtaket, ikke bare siste utdeling. Avvis duplikater. */
 export function jcp2026Quarter(
   distributions: BemobiDistribution[] | null | undefined,
   latest: BemobiDistribution | null | undefined,
   quarter: 1 | 2 | 3 | 4,
+  events?: CapitalEvent[] | null,
 ): BemobiDistribution | null {
   const rows = distributions ?? (latest ? [latest] : []);
   const ex = ["2026-05-18", "2026-08-17", "2026-11-18", "2026-12-17"][quarter - 1];
   const matching = rows.filter(item => item.type === "JCP" && item.ex_date === ex);
-  if (matching.length !== 1) return null;
-  const item = matching[0];
+  // Older snapshots may carry only the second half in the dedicated list.
+  // Never bypass a duplicate or invalid decision with a different source.
+  if (matching.length > 1) return null;
+  const history = events?.filter(row => row.type === "JCP" && row.ex_date === ex);
+  const fallback = !matching.length && history?.length === 1 ? history[0] : null;
+  const item: BemobiDistribution = fallback ? { ...fallback, gross_total_mbrl: fallback.gross_mbrl } : matching[0];
+  if (!item) return null;
   const gross = item.gross_total_mbrl;
   const month = ex.slice(0, 8);
-  if ((quarter !== 1 && !item.announcement_date?.startsWith(month)) || !item.source_url
+  if ((!fallback && quarter !== 1 && !item.announcement_date?.startsWith(month)) || !item.source_url
     || gross == null || !Number.isFinite(gross) || gross <= 0 || gross >= 200) return null;
   return item;
 }
@@ -123,5 +133,5 @@ export function jcp2026Quarter(
 export function jcpStatus(action: BemobiDistribution | null, asOf?: string | null) {
   if (!action) return "Avventer";
   if (!asOf || !action.payment_date || action.payment_date > asOf) return "Annonsert";
-  return action.booked ? "Utbetalt" : "Dato passert";
+  return action.booked ? "Utbetalt" : "Ikke bekreftet";
 }

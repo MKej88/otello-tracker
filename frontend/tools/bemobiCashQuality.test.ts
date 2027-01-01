@@ -105,6 +105,19 @@ test("JCP follows payment date and matching cash receipt, including Q1 without a
   assert.equal(jcp2026Quarter([second, first], null, 2), second);
   assert.equal(jcpStatus(first, "2026-05-26"), "Annonsert");
   assert.equal(jcpStatus(first, "2026-05-27"), "Utbetalt");
-  assert.equal(jcpStatus({...first, booked: false}, "2027-01-01"), "Dato passert");
+  assert.equal(jcpStatus({...first, booked: false}, "2027-01-01"), "Ikke bekreftet");
   assert.equal(jcpStatus(null, "2027-01-01"), "Avventer");
+});
+
+test("Q1 and Q2 estimates can use documented history from an older dashboard", () => {
+  const q1 = {type: "JCP", ex_date: "2026-05-18", payment_date: "2026-05-27",
+    gross_mbrl: 16, source_url: "https://example.org/q1"};
+  const q2 = {...q1, ex_date: "2026-08-17", payment_date: "2026-08-28"};
+  const events = [q1, q2];
+  for (const quarter of [1, 2] as const) {
+    assert.equal(jcp2026Quarter([], null, quarter, events)?.gross_total_mbrl, 16);
+  }
+  assert.equal(jcp2026Quarter([], null, 1, [q1, q1]), null);
+  assert.equal(jcp2026Quarter([], null, 1, [{...q1, source_url: null}]), null);
+  assert.equal(jcp2026Quarter([{...q1, gross_total_mbrl: 0}], null, 1, events), null);
 });
