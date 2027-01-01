@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import unicodedata
 import urllib.parse
@@ -11,6 +12,7 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from bounded_response import read_response_bytes
+from brazil_focus_snapshot import FOCUS_REQUIRED_KEYS, valid_focus_snapshot
 
 SGS_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados"
 FOCUS_URL = "https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/ExpectativasMercadoAnuais"
@@ -265,7 +267,6 @@ async def _load_sgs_series(
     return _series_payload(key, rows[-18:], source_url=url)
 
 
-FOCUS_REQUIRED_KEYS = ("selic", "ipca", "gdp", "usd_brl")
 FOCUS_STALE_AFTER_DAYS = 21
 
 
@@ -293,20 +294,9 @@ def _focus_year(value: Any) -> int | None:
     return None
 
 
-def _focus_snapshot_is_complete(values: dict[str, Any], years: tuple[int, int]) -> bool:
-    return all(
-        isinstance(values.get(key), dict)
-        and all(
-            isinstance(values[key].get(str(year)), dict)
-            and values[key][str(year)].get("median") is not None
-            for year in years
-        )
-        for key in FOCUS_REQUIRED_KEYS
-    )
-
-
 def parse_focus_snapshot(
-    payload: Any, *, as_of_date: str, current_year: int | None = None
+    payload: Any, *, as_of_date: str, current_year: int | None = None,
+    allow_missing_selic: bool = True,
 ) -> dict[str, Any]:
     """Return the newest complete single-date Focus snapshot."""
     values = payload.get("value") if isinstance(payload, dict) else None
@@ -316,12 +306,16 @@ def parse_focus_snapshot(
     year = current_year if current_year is not None else as_of.year
     wanted_years = (year, year + 1)
     snapshots: dict[str, dict[str, Any]] = {}
+    selic_dates: set[str] = set()
     latest_available_date: str | None = None
     for raw in values:
         if not isinstance(raw, dict):
             continue
         survey_date = str(raw.get("Data") or "")[:10]
-        if survey_date and survey_date > as_of_date:
+        try:
+            if survey_date > as_of_date or date.fromisoformat(survey_date).isoformat() != survey_date:
+                continue
+        except ValueError:
             continue
         if survey_date:
             latest_available_date = max(latest_available_date or survey_date, survey_date)
@@ -329,10 +323,10 @@ def parse_focus_snapshot(
         focus_year = _focus_year(raw.get("DataReferencia"))
         if key is None or focus_year not in wanted_years:
             continue
+        if key == "selic" and focus_year == year:
+            selic_dates.add(survey_date)
         median = _decimal(raw.get("Mediana"))
-        if median is None:
-            continue
-        if not survey_date:
+        if median is None or not median.is_finite() or not math.isfinite(float(median)):
             continue
         snapshot = snapshots.setdefault(survey_date, {})
         snapshot.setdefault(key, {})[str(focus_year)] = {
@@ -348,7 +342,13 @@ def parse_focus_snapshot(
         raise ValueError("BCB Focus svarte gyldig, men uten relevante rader")
     for survey_date in sorted(snapshots, reverse=True):
         snapshot = snapshots[survey_date]
-        if _focus_snapshot_is_complete(snapshot, years):
+        # A 200 response can omit the annual Selic after the year's final decision.
+        # An invalid row or failed indicator request is not evidence of that absence.
+        if allow_missing_selic and survey_date not in selic_dates:
+            snapshot.setdefault("selic", {})[str(year)] = {
+                "median": None, "survey_date": survey_date, "unavailable": True,
+            }
+        if valid_focus_snapshot(snapshot, years[0], survey_date):
             age_days = (as_of - date.fromisoformat(survey_date)).days
             return {
                 "ref_date": survey_date,
@@ -469,7 +469,8 @@ async def _load_focus(
     payload = {"value": [row for batch in successful for row in batch]}
     try:
         snapshot = parse_focus_snapshot(
-            payload, as_of_date=as_of_date, current_year=current_year
+            payload, as_of_date=as_of_date, current_year=current_year,
+            allow_missing_selic=not errors,
         )
     except ValueError:
         if require_complete or current_year is not None:
@@ -497,7 +498,10 @@ async def _load_focus(
     history = []
     for day, rows in sorted(by_date.items()):
         try:
-            observation = parse_focus_snapshot({"value": rows}, as_of_date=day, current_year=years[0])
+            observation = parse_focus_snapshot(
+                {"value": rows}, as_of_date=day, current_year=years[0],
+                allow_missing_selic=not errors,
+            )
         except (ValueError, TypeError, OverflowError):
             continue
         history.append({
@@ -898,7 +902,12 @@ async def brazil_dashboard(
         await resolve_macro_metrics(repository, resolved)
         from brazil_official_mirror import apply_metrics, SOURCE
         apply_metrics(metrics, source_status, official_mirror)
-        if official_mirror and not focus_result.get("ready"):
+        reserve_focus = official_mirror["focus"] if official_mirror else None
+        live_ref = (focus_result.get("focus_meta") or {}).get("ref_date") or ""
+        if reserve_focus and (
+            not valid_focus_snapshot(focus, target.year, live_ref)
+            or reserve_focus["focus_meta"]["ref_date"] > live_ref
+        ):
             focus_result = {**official_mirror["focus"], "fallback": True, "data_source": SOURCE,
                             "mirror_fetched_at": official_mirror["fetched_at"]}
             focus = focus_result["values"]

@@ -54,11 +54,22 @@ def oslo_bors_trading_days(start: date, end: date) -> list[date]:
     ]
 
 
+def is_oslo_shortened_day(day: date) -> bool:
+    return day == _easter_sunday(day.year) - timedelta(days=4)
+
+
 def closing_auction(day: date) -> datetime:
-    half_day = day == _easter_sunday(day.year) - timedelta(days=4)
     return datetime.combine(
-        day, time(13, 5) if half_day else time(16, 25), ZoneInfo("Europe/Oslo")
+        day,
+        time(13, 5) if is_oslo_shortened_day(day) else time(16, 25),
+        ZoneInfo("Europe/Oslo"),
     )
+
+
+def oslo_equity_session(day: date) -> tuple[datetime, datetime]:
+    """OTEC from opening uncrossing through Trading at Last (Euronext cash)."""
+    auction = closing_auction(day)
+    return auction.replace(hour=9, minute=0), auction + timedelta(minutes=5)
 
 
 def next_oslo_open_after(close: datetime) -> datetime:
@@ -67,6 +78,6 @@ def next_oslo_open_after(close: datetime) -> datetime:
     day = close.astimezone(tz).date() + timedelta(days=1)
     for _ in range(20):
         if is_oslo_bors_trading_day(day):
-            return datetime.combine(day, time(9, 0), tz)
+            return oslo_equity_session(day)[0]
         day += timedelta(days=1)
     raise ValueError("No next Oslo trading day")

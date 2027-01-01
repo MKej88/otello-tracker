@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
+import { subscribePageResumeRefresh } from "./pageResumeRefresh";
 import InvestorNavigation from "./InvestorNavigation";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import OverviewPage from "./OverviewPage";
@@ -132,6 +133,11 @@ function ActiveView({ view }: { view: View }) {
 }
 
 const initialView = viewFromHash(window.location.hash);
+// These direct routes need both summary and economic from the same snapshot.
+// Install before preloadJson so both share the HTML bootstrap request.
+if (initialView === "NAV-sensitivitet" || initialView === "Cash") {
+  installDashboardBootstrapFetch(false);
+}
 preload(initialView);
 
 export default function InvestorApp() {
@@ -188,6 +194,17 @@ export default function InvestorApp() {
 
 function ActiveInvestorView({ view }: { view: View }) {
   const [pageUpdate, setPageUpdate] = useState<PageUpdate | null>(null);
+  // Relative dates and freshness change even when polling returns the same timestamp.
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setClockTick(tick => tick + 1);
+    const timer = window.setInterval(refresh, 60_000);
+    const unsubscribe = subscribePageResumeRefresh(refresh);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribe();
+    };
+  }, []);
   const hasUpdate = Boolean(
     pageUpdate?.timestamp
     && Number.isFinite(new Date(pageUpdate.timestamp).getTime()),

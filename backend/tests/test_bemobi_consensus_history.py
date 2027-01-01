@@ -130,7 +130,8 @@ def test_backend_propagates_price_query_failure() -> None:
             _market_reaction(None, "2026-08-11")
 
 
-def test_worker_propagates_price_query_failure() -> None:
+def test_worker_propagates_price_query_failure(monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "cloudflare/src"))
     module_path = ROOT / "cloudflare/src/bemobi_consensus_history.py"
     spec = importlib.util.spec_from_file_location(
         "worker_consensus_history", module_path
@@ -165,3 +166,97 @@ def test_history_is_built_and_rendered_on_consensus_page() -> None:
     assert "Forventning → faktisk → revisjon → kursreaksjon" in panel
     assert "Venter på offentlig modell" in panel
     assert "Siste meglermodell-revisjon" in panel
+
+@pytest.mark.parametrize("missing_day", ["2026-08-11", "2026-08-12", "2026-08-14", "2026-08-18"])
+@pytest.mark.parametrize("implementation", ["backend", "worker"])
+def test_market_reaction_uses_actual_trading_days_when_price_history_has_gaps(
+    tmp_path, monkeypatch, missing_day, implementation
+):
+    database = str(tmp_path / "reaction-gap.db")
+    init_database(database)
+    _seed_bmob3_prices(database)
+    with get_connection(database) as connection:
+        connection.execute(
+            """INSERT INTO market_prices(instrument_id, observed_at, trading_date,
+                   price_type, price, currency, source_id)
+               SELECT instrument_id, '2026-08-10T20:00:00Z', '2026-08-10',
+                      'CLOSE', '19.00', 'BRL', source_id
+               FROM market_prices WHERE trading_date='2026-08-11'
+                 AND instrument_id=(SELECT id FROM instruments WHERE symbol='BMOB3')"""
+        )
+        connection.execute(
+            """INSERT INTO market_prices(instrument_id, observed_at, trading_date,
+                   price_type, price, currency, source_id)
+               SELECT instrument_id, '2026-08-19T20:00:00Z', '2026-08-19',
+                      'CLOSE', '30.00', 'BRL', source_id
+               FROM market_prices WHERE trading_date='2026-08-18'
+                 AND instrument_id=(SELECT id FROM instruments WHERE symbol='BMOB3')"""
+        )
+        connection.execute(
+            """DELETE FROM market_prices WHERE trading_date=?
+               AND instrument_id=(SELECT id FROM instruments WHERE symbol='BMOB3')""",
+            (missing_day,),
+        )
+        connection.commit()
+
+    class SQLiteRepository:
+        async def all(self, sql, params=()):
+            with get_connection(database) as connection:
+                return [dict(row) for row in connection.execute(sql, params)]
+
+    if implementation == "backend":
+        result = _market_reaction(database, "2026-08-11")
+    else:
+        monkeypatch.syspath_prepend(str(ROOT / "cloudflare/src"))
+        spec = importlib.util.spec_from_file_location(
+            "worker_consensus_history_gap", ROOT / "cloudflare/src/bemobi_consensus_history.py"
+        )
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        result = asyncio.run(worker._market_reaction(SQLiteRepository(), "2026-08-11"))
+
+    if missing_day == "2026-08-11":
+        assert result["status"] == "MISSING_PRICE_HISTORY"
+        return
+    assert result["status"] == "OK"
+    if missing_day == "2026-08-12":
+        assert result["day1"] is None
+        assert result["reaction_1d_pct"] is None
+    else:
+        assert result["day1"]["date"] == "2026-08-12"
+        assert result["reaction_1d_pct"] == pytest.approx(10)
+    if missing_day == "2026-08-18":
+        assert result["day5"] is None
+        assert result["reaction_5d_pct"] is None
+    else:
+        assert result["day5"]["date"] == "2026-08-18"
+        assert result["reaction_5d_pct"] == pytest.approx(25)
+
+
+def test_market_reaction_skips_b3_holiday_without_skipping_missing_session(tmp_path):
+    database = str(tmp_path / "reaction-holiday.db")
+    init_database(database)
+    with get_connection(database) as connection:
+        instrument_id = connection.execute(
+            "SELECT id FROM instruments WHERE symbol='BMOB3'"
+        ).fetchone()["id"]
+        source_id = connection.execute(
+            "SELECT id FROM sources WHERE code='B3'"
+        ).fetchone()["id"]
+        # Nov 20 is a B3 holiday; Nov 19 is an intentionally missing observation.
+        for day, price in [
+            ("2025-11-13", "24.90"), ("2025-11-14", "24.77"),
+            ("2025-11-17", "25.00"), ("2025-11-18", "25.00"),
+            ("2025-11-21", "24.88"), ("2025-11-24", "26.00"),
+        ]:
+            connection.execute(
+                """INSERT INTO market_prices(instrument_id, observed_at, trading_date,
+                   price_type, price, currency, source_id)
+                   VALUES (?, ?, ?, 'CLOSE', ?, 'BRL', ?)""",
+                (instrument_id, f"{day}T20:00:00Z", day, price, source_id),
+            )
+        connection.commit()
+    result = _market_reaction(database, "2025-11-13")
+    assert result["day1"]["date"] == "2025-11-14"
+    assert result["day5"]["date"] == "2025-11-21"
+    assert result["reaction_5d_pct"] == pytest.approx((24.88 / 24.90 - 1) * 100)

@@ -5,40 +5,33 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "frontend" / "src" / "EstimatedHistoryPage.tsx"
 STYLES = ROOT / "frontend" / "src" / "history-context.css"
 MAIN = ROOT / "frontend" / "src" / "main.tsx"
+CHART = ROOT / "frontend" / "src" / "DataChart.tsx"
+CHART_STYLES = ROOT / "frontend" / "src" / "chart.css"
 
 
 def test_history_preserves_context_and_adds_separate_value_chart() -> None:
     page = PAGE.read_text(encoding="utf-8")
-    styles = STYLES.read_text(encoding="utf-8")
     main = MAIN.read_text(encoding="utf-8")
 
     for token in (
-        "historyPercentileBand",
-        "historyMedianLine",
-        "historyChartTooltip",
+        "band={band}",
+        "stats.median_discount_pct",
+        "extraValues={x =>",
         "Avvik fra median",
         "percentileAssessment(stats?.current_percentile, period.label)",
         "historyPercentileAssessment",
         "Live ·",
         "Siste historiske observasjon",
-        "onPointerMove={handlePointerMove}",
+        "observations.get(x)",
     ):
         assert token in page
 
-    for token in (
-        ".historyPercentileBand",
-        ".historyMedianLine",
-        ".historyChartTooltip",
-    ):
-        assert token in styles
-
     assert '<span className="label">Gjennomsnitt</span>' not in page
-    assert "hovered.nav_per_share" in page
-    assert "estimatedNavLine" in page
+    assert "p?.nav_per_share" in page
+    assert 'label: "NAV per aksje"' in page
     assert 'mode="value"' in page
     assert 'mode="discount"' in page
     assert "historyTime" in page
-    assert "closestHistoryIndex" in page
     assert "historySegments" in page
     assert "/api/dashboard/nav-periods" in page
     assert "historicalScenario" in page
@@ -61,7 +54,7 @@ def test_history_dashboard_groups_analysis_cards_in_responsive_rows() -> None:
     assert "repeat(auto-fit,minmax(min(100%,520px),1fr))" in styles
     assert "justify-self:center" not in styles
     assert "max-width:1000px" not in styles
-    assert "@container (max-width:480px)" in styles
+    assert "@container (max-width: 440px)" in CHART_STYLES.read_text(encoding="utf-8")
 
 
 def test_history_overlays_use_daily_lookback_and_optional_official_news() -> None:
@@ -73,18 +66,12 @@ def test_history_overlays_use_daily_lookback_and_optional_official_news() -> Non
         assert token in styles
 
 
-def test_history_tooltip_stays_clear_of_active_point() -> None:
+def test_history_tooltip_uses_available_space_and_does_not_capture_pointer() -> None:
     page = PAGE.read_text(encoding="utf-8")
-    styles = STYLES.read_text(encoding="utf-8")
-    # Both chart modes share the exact active SVG x-coordinate and flip at midpoint.
-    assert 'data-tooltip-side={activeX >= width / 2 ? "left" : "right"}' in page
-    assert "${activeX / width * 100}%" in page
-    assert "left: calc(var(--history-tooltip-left, 50%) + 12px);" in styles
-    assert '.historyChartTooltip[data-tooltip-side="left"]' in styles
-    assert "right: calc(100% - var(--history-tooltip-left, 50%) + 12px);" in styles
-    assert "max-width: calc(50% - 12px);" in styles
-    assert "pointer-events: none;" in styles.split(".historyChartTooltip {", 1)[1].split("}", 1)[0]
-    narrow = styles.split("@container (max-width:480px)", 1)[1].split(".historyAnalysisChart .estimatedNavLine", 1)[0]
-    assert "position: static;" in narrow
-    assert "translateX(-50%)" not in styles
-    assert "left:50%" not in styles
+    chart = CHART.read_text(encoding="utf-8")
+    styles = CHART_STYLES.read_text(encoding="utf-8")
+    assert "<DataChart" in page
+    assert 'data-side={cursor > width / 2 ? "left" : "right"}' in chart
+    assert "tooltipBelow = narrow && selectedY < (top + bottom) / 2" in chart
+    assert ".dataChartTooltip[data-side=" in styles
+    assert "pointer-events: none;" in styles.split(".dataChartTooltip {", 1)[1].split("}", 1)[0]

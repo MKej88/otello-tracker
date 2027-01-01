@@ -1,88 +1,3 @@
-.historyPercentileBand {
-  fill: var(--ot-chart-band);
-  pointer-events: none;
-}
-
-.historyMedianLine {
-  stroke: var(--ot-chart-reference);
-  stroke-width: 1.5;
-  stroke-dasharray: 6 6;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.historyHoverGuide {
-  stroke: var(--ot-chart-guide);
-  stroke-width: 1;
-  stroke-dasharray: 3 4;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.historyHoverPoint {
-  fill: var(--ot-surface);
-  stroke: var(--ot-chart-point);
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.historyHoverPricePoint {
-  fill: var(--ot-surface);
-  stroke: var(--ot-chart-secondary);
-  stroke-width: 2.5;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
-}
-
-.historyChartInteraction:focus-visible {
-  border-radius: 8px;
-}
-
-.historyChartTooltip {
-  position: absolute;
-  left: calc(var(--history-tooltip-left, 50%) + 12px);
-  top: 18px;
-  z-index: 2;
-  box-sizing: border-box;
-  width: max-content;
-  max-width: calc(50% - 12px);
-  padding: 11px 13px;
-  display: grid;
-  gap: 7px;
-  background: var(--ot-surface-raised);
-  border: 1px solid var(--ot-border-strong);
-  border-radius: 10px;
-  box-shadow: var(--ot-shadow-overlay);
-  pointer-events: none;
-}
-
-.historyChartTooltip[data-tooltip-side="left"] {
-  left: auto;
-  right: calc(100% - var(--history-tooltip-left, 50%) + 12px);
-}
-
-.historyChartTooltip > strong {
-  font-size: 12px;
-}
-
-.historyChartTooltip span {
-  display: flex;
-  justify-content: space-between;
-  gap: 18px;
-  color: var(--ot-text-secondary);
-  font-size: 12px;
-}
-
-.historyChartTooltip em {
-  font-style: normal;
-}
-
-.historyChartTooltip b {
-  color: var(--ot-text);
-  font-variant-numeric: tabular-nums;
-}
-
 .axisChartLegend .percentileBandLegendItem::before {
   height: 8px;
   margin-bottom: 0;
@@ -97,10 +12,6 @@
 }
 
 @media (max-width: 760px) {
-  .historyChartTooltip {
-    padding: 9px 10px;
-  }
-
   .axisChartLegend {
     flex-wrap: wrap;
     row-gap: 8px;
@@ -112,28 +23,12 @@
 .historyV2 .historyAnalysisGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr)); gap:18px; min-width:0; align-items:stretch; }
 .historyV2 .historyAnalysisCard { width:100%; max-width:none; box-sizing:border-box; min-width:0; }
 .historyV2 .historyDetailGrid { gap:18px; }
-.historyV2 .historyAnalysisChart { container-type:inline-size; }
-.historyV2 .historyAnalysisChart svg { min-height:0; display:block; }
-.historyV2 .historyAnalysisChart .axisLabel { font-size:14px; }
+.historyAnalysisChart { margin-top: 12px; }
 .historyChartGrid .cardHeader { min-height:44px; }
 .historyChartGrid .historySelectedKpis > div { min-width:0; }
 .historyChartGrid .historySelectedKpis small.positive { color:var(--ot-positive); }
 .historyChartGrid .historySelectedKpis small.negative { color:var(--ot-negative); }
-@container (max-width:480px) {
-  .historyV2 .historyAnalysisChart .axisLabel { font-size:18px; }
-  .historyAnalysisChart .historyExtraTick { display:none; }
-  /* Narrow charts cannot reliably fit a tooltip beside the point. */
-  .historyAnalysisChart .historyChartTooltip {
-    position: static;
-    width: max-content;
-    max-width: 100%;
-    margin: 0 auto 10px;
-  }
-}
-.historyAnalysisChart .estimatedNavLine { fill:none; stroke:var(--ot-accent); stroke-width:2.5; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
-.historyAnalysisChart .estimatedDiscountLine { stroke:var(--ot-accent); stroke-width:2.5; }
-.historyAnalysisChart .historySinglePoint { fill:var(--ot-surface); }
-.axisChartLegend .navLegendItem::before { background:var(--ot-accent); }
+.axisChartLegend :is(.navLegendItem, .discountLegendItem)::before { background:var(--ot-accent-strong); }
 .historySelectedKpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0 0; }
 .historySelectedKpis > div { display:grid; gap:4px; padding:12px; border:1px solid var(--ot-border-soft); border-radius:10px; }
 .historySelectedKpis span,.historySelectedKpis small { font-size:var(--ot-type-meta); color:var(--ot-text-secondary); }
@@ -146,8 +41,6 @@
 .historyAnalysisTable tbody th { font-weight:600; }
 .historyAnalysisTable small { display:block; color:var(--ot-text-muted); font-weight:400; font-size:11px; margin-top:3px; }
 @media(max-width:650px) {
-  .historyAnalysisChart .historyExtraTick { display:none; }
-  .historyV2 .historyAnalysisChart .axisLabel { font-size:18px; }
   .historyAnalysisTable th,.historyAnalysisTable td { padding:9px 5px; font-size:12px; }
   .historyAnalysisTable { min-width:360px; }
   .historySelectedKpis { gap:8px; }
@@ -157,10 +50,6 @@
 .historyChartControls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; min-height:30px; margin-top:10px; color:var(--ot-text-secondary); font-size:var(--ot-type-meta); }
 .historyChartControls label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
 .historyChartControls input { accent-color:var(--ot-accent); }
-.historyRolling90,.historyRolling365 { fill:none; stroke-width:2; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
-.historyRolling90 { stroke:var(--ot-chart-secondary); }
-.historyRolling365 { stroke:var(--ot-warning); stroke-dasharray:5 3; }
-.historyRollingPoint { fill:var(--ot-surface); }
 .axisChartLegend .historyRolling90Legend::before { background:var(--ot-chart-secondary); }
 .axisChartLegend .historyRolling365Legend::before { background:transparent; border-top:2px dashed var(--ot-warning); height:0; }
 .historyEventMarker { cursor:pointer; }

@@ -176,47 +176,6 @@
   padding-top: 4px;
 }
 
-.fxChart {
-  display: block;
-  width: 100%;
-  min-height: 300px;
-  overflow: visible;
-}
-
-.fxGridLine {
-  stroke: var(--ot-border-soft);
-  stroke-width: 1;
-}
-
-.fxAxisLabel {
-  fill: var(--ot-text-muted);
-  font-size: var(--ot-type-meta);
-}
-
-.fxLine {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-
-.fxLineSpot {
-  stroke: var(--ot-accent-strong);
-  stroke-width: 2.4;
-}
-
-.fxLineMa50 {
-  stroke: var(--ot-chart-secondary);
-  stroke-width: 1.5;
-  opacity: 0.9;
-}
-
-.fxLineMa200 {
-  stroke: var(--ot-warning);
-  stroke-width: 1.4;
-  opacity: 0.85;
-}
-
 .fxLegend {
   display: flex;
   justify-content: center;
@@ -707,9 +666,6 @@
     border-top: 1px solid var(--ot-border-soft);
   }
 
-  .fxChart {
-    min-height: 230px;
-  }
 
   .fxLegend {
     flex-wrap: wrap;
@@ -801,10 +757,7 @@
     gap: 7px;
   }
 
-  .fxRangeButtons button {
-    min-width: 0;
-    min-height: 40px;
-  }
+  .fxRangeButtons button { min-width: 0; }
 
   .fxHistorySummary {
     gap: 8px;
@@ -836,11 +789,6 @@
   }
 
   /* The viewBox now follows its container width; no miniature chart labels. */
-  .fxChart {
-    height: auto;
-    min-height: 0;
-    max-width: 100%;
-  }
 
   .fxLegend {
     gap: 9px 14px;
@@ -997,7 +945,7 @@
 /* Compact investor layout, following the responsive history-page card grid. */
 .fxPage .fxPrimaryGrid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  align-items: stretch;
 }
 .fxPrimaryGrid .fxSectionHead { flex-wrap: wrap; gap: 10px; }
 .fxPrimaryGrid .fxHistorySummary { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
@@ -1005,7 +953,6 @@
 .fxPrimaryGrid .fxHistorySummary strong { overflow-wrap: anywhere; }
 .fxChartControls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 12px; }
 .fxChartControls label { font-size: 12px; color: var(--ot-text-secondary); display: flex; align-items: center; gap: 5px; }
-.fxChartReference { stroke: var(--ot-text-muted); stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
 .fxLegend i.reference { background: var(--ot-text-muted); }
 .fxDistributionTrack { position: relative; overflow: visible; margin: 12px 3px; }
 .fxDistributionTrack .fxDistributionBand { position: absolute; background: var(--ot-accent); opacity: .45; }

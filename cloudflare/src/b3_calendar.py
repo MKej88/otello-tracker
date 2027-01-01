@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 
-def _easter_sunday(year: int) -> date:
+def easter_sunday(year: int) -> date:
     """Gregorian Easter Sunday (Meeus/Jones/Butcher)."""
     a = year % 19
     b = year // 100
@@ -24,7 +24,7 @@ def _easter_sunday(year: int) -> date:
 
 
 def b3_market_holidays(year: int) -> set[date]:
-    easter = _easter_sunday(year)
+    easter = easter_sunday(year)
     return {
         date(year, 1, 1),
         easter - timedelta(days=48),
@@ -49,7 +49,7 @@ def is_b3_trading_day(day: date) -> bool:
 
 
 def is_ash_wednesday(day: date) -> bool:
-    return day == _easter_sunday(day.year) - timedelta(days=46)
+    return day == easter_sunday(day.year) - timedelta(days=46)
 
 
 def b3_opening(day: date) -> datetime:
@@ -57,3 +57,11 @@ def b3_opening(day: date) -> datetime:
         day, time(13) if is_ash_wednesday(day) else time(10),
         ZoneInfo("America/Sao_Paulo"),
     )
+
+
+def b3_equity_session(day: date) -> tuple[datetime, datetime]:
+    """BMOB3 regular session, including the closing call."""
+    opening = b3_opening(day)
+    # B3 aligns the regular equity close with the US seasonal schedule.
+    us_dst = datetime.combine(day, time(12), ZoneInfo("America/New_York")).dst()
+    return opening, opening.replace(hour=17 if us_dst else 18)

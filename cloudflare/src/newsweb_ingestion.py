@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Any, Awaitable, Callable
 
 from newsweb_client import NewsWebMessage, discover_otec_messages, fetch_message
+from otello_agenda import calendar_metadata
 from repository import D1WriteRepository
 
 DEFAULT_HISTORY_START = "2020-01-01"
@@ -159,6 +160,7 @@ def _metadata(message: NewsWebMessage, category: str, reason: str, review: bool)
     lifecycle = classify_buyback_lifecycle(message.title, message.body)
     return {
         **({"buyback_lifecycle": lifecycle} if lifecycle else {}),
+        **calendar_metadata(message),
         "source_quality": "OFFICIAL_ORIGINAL",
         "newsweb_message_id": message.message_id,
         "news_id": message.news_id,

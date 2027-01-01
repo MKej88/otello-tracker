@@ -50,7 +50,8 @@ def test_bemobi_primary_view_focuses_on_operations_and_valuation() -> None:
     assert 'completeTtm(quarters, "reported_net_income_parent_mbrl")' in page
     assert 'completeTtm(quarters, "adjusted_ebitda_mbrl")' in page
     assert 'fetchPreloadedJson<BemobiConsensus>("/api/bemobi/consensus")' in page
-    assert "estimateYears(brokerEstimates?.years ?? [], market?.price_date)" in page
+    assert "const currentYear = osloCalendarYear();" in page
+    assert "estimateYears(brokerEstimates?.years ?? [], currentYear)" in page
     assert "row.read(item)" in page
     assert "q => q.pe" in page
     assert "q => q.ev_ebitda" in page

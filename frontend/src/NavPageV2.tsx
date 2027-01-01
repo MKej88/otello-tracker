@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import LoadingPlaceholder from "./LoadingPlaceholder";
-import { discountHistoryUrl, investorPeriods, type InvestorPeriod } from "./investorPeriods";
+import { discountHistoryUrl, investorPeriods } from "./investorPeriods";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import { usePollingResource } from "./usePollingResource";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { NavCompositionChart, NavDiscountContext, NavWaterfallChart } from "./NavVisuals";
+import { ChartPeriodPicker } from "./ChartPeriodPicker";
+import { NavCompositionChart, NavWaterfallChart } from "./NavVisuals";
 import { navPriceScale, navValuation, type DiscountStatistics } from "./navVisualModel";
 import "./nav-visuals.css";
 
@@ -440,18 +441,6 @@ function driverHasChange(driver: DisplayDriver) {
   ));
 }
 
-function PeriodButtons({ selected, onChange }: { selected: InvestorPeriod; onChange: (period: InvestorPeriod) => void }) {
-  return (
-    <div className="periodButtons" aria-label="Velg periode">
-      {investorPeriods().map((period) => (
-        <button className={period.key === selected.key ? "active" : ""} key={period.key} onClick={() => onChange(period)} type="button">
-          {period.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export default function NavPageV2() {
   const periods = useMemo(() => investorPeriods(), []);
   const [period, setPeriod] = useState(periods[0]);
@@ -625,10 +614,6 @@ export default function NavPageV2() {
         </div>
       </section>
 
-      <NavDiscountContext stats={annualStats} from={annual?.from} to={annual?.to}
-        count={annual?.observation_count} liveDiscount={displayedDiscountPct}
-        failed={annualFailed} />
-
       <section className="card compositionCard">
         <div className="cardHeader">
           <div><span className="label">SAMMENSETNING</span><h2>Hva består NAV av i dag?</h2></div>
@@ -668,7 +653,8 @@ export default function NavPageV2() {
       <section className="card navDriversCard">
         <div className="cardHeader driverHeader">
           <div><span className="label">ENDRING</span><h2>Hva har flyttet NAV?</h2></div>
-          <PeriodButtons selected={period} onChange={setPeriod} />
+          <ChartPeriodPicker options={periods} selected={period.key}
+            onChange={key => setPeriod(periods.find(option => option.key === key)!)} />
         </div>
         {change?.ready && (
           <p className="dataNotice">

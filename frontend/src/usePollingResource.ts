@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { cachePreloadedJson, fetchPreloadedJson } from "./navigationDataPreload";
+import { cachePreloadedJson, fetchPreloadedJson, readPreloadedJson } from "./navigationDataPreload";
 import {
   getCachedDashboardComponentForUrl,
+  rememberDashboardPoll,
   subscribeDashboardRevalidation,
 } from "./dashboardBootstrapFetch";
 import { shouldRunScheduledPoll, subscribePageResumeRefresh } from "./pageResumeRefresh";
@@ -21,6 +22,7 @@ export function usePollingResource<T>(
 ): PollingResourceState<T> {
   const [data, setData] = useState<T | null>(() => (
     usePreloadedInitial ? getCachedDashboardComponentForUrl<T>(url)
+      ?? readPreloadedJson<T>(url)
       ?? readShortLivedResource<T>(url) : null
   ));
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -67,6 +69,7 @@ export function usePollingResource<T>(
         if (!retrySoon) {
           // A resume refresh bypasses the navigation cache. Keep the next view in sync.
           if (forceFresh && usePreloadedInitial) cachePreloadedJson(url, result);
+          if (usePreloadedInitial) rememberDashboardPoll(url, result);
           retainShortLivedResource(url, result);
         }
         setData(result);

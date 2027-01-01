@@ -22,6 +22,10 @@ class FakeRepository:
         self.fx = {"BRL": brl_date, "USD": usd_date}
 
     async def all(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        if "FROM job_runs" in sql:
+            assert set(params) == {"cloudflare_full_refresh", "cloudflare_fast_refresh"}
+            # The combined query does not guarantee row order.
+            return [self._job(job_name) for job_name in reversed(params)]
         if "FROM fx_rates" not in sql:
             return []
         return [
@@ -34,33 +38,35 @@ class FakeRepository:
             if latest_date is not None
         ]
 
+    @staticmethod
+    def _job(job_name: str) -> dict[str, Any]:
+        if job_name == "cloudflare_full_refresh":
+            return {
+                "id": 10,
+                "job_name": job_name,
+                "started_at": "2026-08-21T03:35:00Z",
+                "finished_at": "2026-08-21T03:44:00Z",
+                "status": "SUCCESS",
+                "records_written": 20,
+                "error_message": None,
+                "metadata_json": '{"target_date":"2026-08-20"}',
+            }
+        if job_name == "cloudflare_fast_refresh":
+            return {
+                "id": 11,
+                "job_name": job_name,
+                "started_at": "2026-08-21T06:00:00Z",
+                "finished_at": "2026-08-21T06:00:05Z",
+                "status": "SUCCESS",
+                "records_written": 2,
+                "error_message": None,
+                "metadata_json": "{}",
+            }
+        raise AssertionError(job_name)
+
     async def first(
         self, sql: str, params: tuple[Any, ...] = ()
     ) -> dict[str, Any] | None:
-        if "FROM job_runs" in sql:
-            job_name = params[0]
-            if job_name == "cloudflare_full_refresh":
-                return {
-                    "id": 10,
-                    "job_name": job_name,
-                    "started_at": "2026-08-21T03:35:00Z",
-                    "finished_at": "2026-08-21T03:44:00Z",
-                    "status": "SUCCESS",
-                    "records_written": 20,
-                    "error_message": None,
-                    "metadata_json": '{"target_date":"2026-08-20"}',
-                }
-            if job_name == "cloudflare_fast_refresh":
-                return {
-                    "id": 11,
-                    "job_name": job_name,
-                    "started_at": "2026-08-21T06:00:00Z",
-                    "finished_at": "2026-08-21T06:00:05Z",
-                    "status": "SUCCESS",
-                    "records_written": 2,
-                    "error_message": None,
-                    "metadata_json": "{}",
-                }
         if "FROM source_health" in sql:
             return {
                 "checked_at": "2026-08-21T03:44:00Z",

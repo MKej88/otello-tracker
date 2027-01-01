@@ -8,7 +8,12 @@ from typing import Any
 try:
     from .fast_refresh_diagnostic import public_fast_refresh_warning
     from .nav_quality_policy import _dashboard_quality_reasons, _expected_between_reports
-    from .nightly_trigger import nightly_is_overdue
+    from .nightly_trigger import (
+        NIGHTLY_GRACE,
+        nightly_due_at,
+        nightly_is_overdue,
+        nightly_target_date,
+    )
     from .dashboard_hot_snapshot import dashboard_hot_snapshot_status
     from .fx_freshness import expected_norges_bank_date, norges_bank_fx_coverage
     from .after_oslo_fx import fx_close_movement
@@ -16,7 +21,12 @@ try:
 except ImportError:
     from fast_refresh_diagnostic import public_fast_refresh_warning
     from nav_quality_policy import _dashboard_quality_reasons, _expected_between_reports
-    from nightly_trigger import nightly_is_overdue
+    from nightly_trigger import (
+        NIGHTLY_GRACE,
+        nightly_due_at,
+        nightly_is_overdue,
+        nightly_target_date,
+    )
     from dashboard_hot_snapshot import dashboard_hot_snapshot_status
     from fx_freshness import expected_norges_bank_date, norges_bank_fx_coverage
     from after_oslo_fx import fx_close_movement
@@ -320,18 +330,22 @@ def _guard_orphaned_full_job(
     }
 
 
-async def _latest_job(repository, job_name: str) -> dict[str, Any] | None:
-    return await repository.first(
+async def _latest_jobs(repository):
+    # Keep two bounded index seeks, but read both jobs in one D1 request.
+    rows = await repository.all(
         """
         SELECT id, job_name, started_at, finished_at, status,
                records_written, error_message, metadata_json
         FROM job_runs
-        WHERE job_name=?
-        ORDER BY id DESC
-        LIMIT 1
+        WHERE id IN (
+            (SELECT id FROM job_runs WHERE job_name=? ORDER BY id DESC LIMIT 1),
+            (SELECT id FROM job_runs WHERE job_name=? ORDER BY id DESC LIMIT 1)
+        )
         """,
-        (job_name,),
+        (FULL_JOB, FAST_JOB),
     )
+    by_name = {row["job_name"]: row for row in rows}
+    return by_name.get(FULL_JOB), by_name.get(FAST_JOB)
 
 
 async def _latest_norges_bank_health(repository) -> dict[str, Any] | None:
@@ -350,6 +364,32 @@ async def _writer_lock(repository) -> dict[str, Any] | None:
         "SELECT value, updated_at FROM runtime_state WHERE key=? LIMIT 1",
         (WRITER_LOCK_KEY,),
     )
+
+
+async def _missed_nightly_run(
+    repository, full: dict[str, Any], *, now: datetime,
+) -> bool:
+    if now < nightly_due_at(now) + NIGHTLY_GRACE:
+        return nightly_is_overdue(full.get("started_at"), now=now)
+
+    target_date = nightly_target_date(now)
+    if full.get("target_date") == target_date:
+        # A current attempt has its own status and freshness, including failures.
+        return False
+    if not full["available"]:
+        return True
+
+    # The latest job can be a backfill even when the nightly date already succeeded.
+    # Job start times are UTC and the data date cannot be later than the run date.
+    completed = await repository.first(
+        """SELECT id FROM job_runs INDEXED BY idx_job_runs_name_time
+           WHERE job_name=? AND started_at>=? AND status='SUCCESS'
+             AND CASE WHEN json_valid(metadata_json)
+                      THEN json_extract(metadata_json, '$.target_date') END=?
+           LIMIT 1""",
+        (FULL_JOB, target_date, target_date),
+    )
+    return completed is None
 
 
 async def _current_dashboard_quality(repository) -> dict[str, Any]:
@@ -502,8 +542,7 @@ async def runtime_status_summary(
 ) -> dict[str, Any]:
     current = (now or datetime.now(UTC)).astimezone(UTC)
     (
-        full_row,
-        fast_row,
+        (full_row, fast_row),
         writer_lock,
         norges_bank_health,
         fx,
@@ -511,8 +550,7 @@ async def runtime_status_summary(
         dashboard_quality,
         oslo_close_fx,
     ) = await asyncio.gather(
-        _latest_job(repository, FULL_JOB),
-        _latest_job(repository, FAST_JOB),
+        _latest_jobs(repository),
         _writer_lock(repository),
         _latest_norges_bank_health(repository),
         norges_bank_fx_coverage(repository),
@@ -528,7 +566,7 @@ async def runtime_status_summary(
         running_max_age=FULL_RUNNING_MAX_AGE,
     )
     full = _guard_orphaned_full_job(full, full_row, writer_lock, now=current)
-    if nightly_is_overdue(full.get("started_at"), now=current):
+    if await _missed_nightly_run(repository, full, now=current):
         full.update(stale=True, reason="missed_daily_run")
     fast = _job_payload(
         fast_row,
@@ -559,6 +597,7 @@ async def runtime_status_summary(
         or bool(full.get("stale"))
         or bool(fast.get("stale"))
         or not bool(hot_snapshot.get("valid"))
+        or hot_snapshot.get("nav_crosscheck", {}).get("status") == "mismatch"
         or full_status in {"FAILED", "PARTIAL"}
         or fast_status in {"FAILED", "PARTIAL"}
         or health_status in {"DOWN", "DEGRADED"}

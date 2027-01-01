@@ -50,10 +50,10 @@ async def fx_close_movement(repository: Any, close: datetime, current: datetime,
         (iso(close), iso(measured_until)),
     )
     latest_display: dict[str, Any] = {}
+    latest_at = timestamp(latest.get("observed_at")) if latest else None
     if latest:
         try:
             latest_rate = Decimal(str(latest["rate"]))
-            latest_at = timestamp(latest.get("observed_at"))
             if latest_rate.is_finite() and latest_rate > 0 and latest_at is not None:
                 latest_display = {
                     "latest_rate": float(latest_rate), "latest_at": iso(latest_at),
@@ -111,13 +111,14 @@ async def fx_close_movement(repository: Any, close: datetime, current: datetime,
     ):
         return {"ready": False, "reason": "invalid_oslo_close_fx_reference",
                 **latest_display}
-    if not latest:
+    # Clock tolerance can place the reference itself just after the auction.
+    movement_start = max(close, observed)
+    if not latest or (latest_at is not None and latest_at <= movement_start):
         return {"ready": False, "reason": "missing_fx_after_oslo_close",
                 "reference_rate": float(rate), "reference_at": iso(observed),
                 "reference_source": "EXCHANGERATE_DEV"}
     try:
         recent = Decimal(str(latest["rate"]))
-        latest_at = timestamp(latest.get("observed_at"))
     except (TypeError, ValueError, ArithmeticError):
         return {"ready": False, "reason": "invalid_latest_fx"}
     if not recent.is_finite() or recent <= 0 or latest_at is None:
@@ -133,7 +134,7 @@ async def fx_close_movement(repository: Any, close: datetime, current: datetime,
                  AND julianday(fr.observed_at)>julianday(?)
                  AND julianday(fr.observed_at)<=julianday(?)
                ORDER BY julianday(fr.observed_at) DESC, fr.id DESC LIMIT 320""",
-            (iso(close), iso(measured_until)),
+            (iso(movement_start), iso(measured_until)),
         )
         points = [{"at": iso(close), "change_pct": 0.0}]
         for quote in reversed(history):
@@ -142,7 +143,7 @@ async def fx_close_movement(repository: Any, close: datetime, current: datetime,
                 quote_rate = Decimal(str(quote.get("rate")))
             except (TypeError, ValueError, ArithmeticError):
                 continue
-            if (quote_at is None or not close < quote_at <= measured_until
+            if (quote_at is None or not movement_start < quote_at <= measured_until
                     or not quote_rate.is_finite() or quote_rate <= 0):
                 continue
             points.append({"at": iso(quote_at), "change_pct": float((quote_rate / rate - 1) * 100)})

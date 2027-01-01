@@ -1,3 +1,5 @@
+import { estimateYears } from "./bemobiAnalysisMetrics";
+
 type Year = {
   year: number;
   revenue_mbrl?: number;
@@ -21,15 +23,18 @@ const fields: { label: string; key: Exclude<keyof Year, "year">; suffix?: string
   {label:"Kontantkonvertering før arbeidskapital",key:"cash_conversion_floor_pct",suffix:" %",floor:true},
   {label:"Fri kontantstrøm (FCF)",key:"fcf_mbrl"},
 ];
-export default function ReviewedBrokerModels({ models }: { models: ReviewedBrokerModel[] }) {
+export default function ReviewedBrokerModels({ models, currentYear }: { models: ReviewedBrokerModel[]; currentYear: number }) {
   const newest = new Map<string, ReviewedBrokerModel>();
   for (const model of [...models].sort((a,b) => b.published_date.localeCompare(a.published_date))) {
     if (!newest.has(model.broker)) newest.set(model.broker,model);
   }
-  if (!newest.size) return null;
+  const currentModels = [...newest.values()]
+    .map(model => ({ ...model, years: estimateYears(model.years, currentYear) }))
+    .filter(model => model.years.length > 0);
+  if (!currentModels.length) return null;
   return <section className="card cardStandard consensusReviewedModels">
     <div className="cardHeader"><div><span className="label">SUPPLERENDE ÅRSMODELLER</span><h2>Flere meglerhus – separat kildegrunnlag</h2></div></div>
-    <div className="consensusReviewedGrid">{[...newest.values()].map(model => <article key={model.broker}>
+    <div className="consensusReviewedGrid">{currentModels.map(model => <article key={model.broker}>
       <h3>{model.broker}</h3><a href={model.source_url} target="_blank" rel="noreferrer">Rapport {model.published_date.split("-").reverse().join(".")} →</a>
       <div className="consensusTableWrap"><table className="consensusTable"><thead><tr><th>Mill. BRL der ikke annet er angitt</th>{model.years.map(y => <th key={y.year}>{y.year}E</th>)}</tr></thead><tbody>
       {fields.filter(f => f.key === "fcf_mbrl" || model.years.some(y => typeof y[f.key] === "number")).map(f => <tr key={f.key}><td>{f.label}</td>{model.years.map(y => <td key={y.year} className="numeric">{typeof y[f.key] === "number" && Number.isFinite(y[f.key]) ? (f.floor ? "> " : "") + number(y[f.key]) + (f.suffix ?? "") : "–"}</td>)}</tr>)}

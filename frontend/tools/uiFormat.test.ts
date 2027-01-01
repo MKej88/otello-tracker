@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatCompanyEventTitle, formatNumber } from "../src/uiFormat.ts";
+import { formatCompanyEventTitle, formatDate, formatNumber } from "../src/uiFormat.ts";
 
 test("tallformat bevarer norsk visning, avrunding og manglende verdier", () => {
   assert.equal(formatNumber(1234.5), "1\u00a0234,50");
@@ -32,4 +32,11 @@ test("kalender normaliserer eldre Bemobi-titler uten å endre andre hendelser", 
   assert.equal(formatCompanyEventTitle("Utbetaling av renter på egenkapital", "Bemobi"), "Utbetaling av renter på egenkapital");
   assert.equal(formatCompanyEventTitle("Betalingsdato for utbytte", "Bemobi"), "Betalingsdato for utbytte");
   assert.equal(formatCompanyEventTitle("Betalingsdato for JCP", "Otello"), "Betalingsdato for JCP");
+});
+
+test("NAV-tidspunkt vises med Oslo-dato også rundt midnatt", () => {
+  assert.equal(formatDate("2026-06-15T22:30:00.000Z"), "16.06.2026");
+  assert.equal(formatDate("2026-01-15T23:30:00.000Z"), "16.01.2026");
+  assert.equal(formatDate("2026-01-15T22:30:00.000Z"), "15.01.2026");
+  assert.equal(formatDate("2026-06-15"), "15.06.2026");
 });

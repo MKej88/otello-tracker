@@ -321,12 +321,14 @@ export default function NavSensitivityPage() {
     [customRange, autoBrlRates],
   );
 
+  const refreshFailed = summaryRefreshFailed || economicRefreshFailed;
+
   if (!inputs || bemobiPrices.length === 0 || brlRates.length === 0) {
     return (
       <div className="investorPage sensitivityPage">
         <section className="card sensitivityUnavailable">
           <span className="label">NAV-SENSITIVITET</span>
-          <h2>Venter på komplett NAV-grunnlag</h2>
+          <h2>{refreshFailed ? "Kunne ikke hente NAV-grunnlaget" : "Venter på komplett NAV-grunnlag"}</h2>
           <p>
             Siden trenger dagens Bemobi-kurs, BRL/NOK, Bemobi-beholdning, OTEC-kurs,
             aksjegrunnlag og opsjonsparametere for å bruke samme investor-NAV-logikk som resten av trackeren.
@@ -350,8 +352,6 @@ export default function NavSensitivityPage() {
   const currentScenario = makeScenario(inputs, inputs.currentBemobiPrice, inputs.currentBrlNok);
 
   const fixedPreOptionM = inputs.currentPreOptionTotalM - inputs.currentBemobiValueM;
-  const refreshFailed = summaryRefreshFailed || economicRefreshFailed;
-
   const scenarioFields = scenarioDraft ?? {
     bemobiPrice: String(selectedPoint.bemobiPrice).replace(".", ","),
     brlNok: String(selectedPoint.brlNok).replace(".", ","),

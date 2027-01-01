@@ -82,11 +82,12 @@ def _on_or_before(
 ) -> dict[str, Any] | None:
     if not series:
         return None
-    # Callers that look up thousands of dates can precompute this once;
-    # rebuilding the list in every lookup made the 5-year FX series quadratic.
+    # Sparse period lookups only need the dates visited by binary search.
+    # The dense daily loop still supplies its precomputed USD index.
     if dates is None:
-        dates = [str(item["date"]) for item in series]
-    index = bisect_right(dates, target_date) - 1
+        index = bisect_right(series, target_date, key=lambda row: str(row["date"])) - 1
+    else:
+        index = bisect_right(dates, target_date) - 1
     if index < 0:
         return None
     item = series[index]

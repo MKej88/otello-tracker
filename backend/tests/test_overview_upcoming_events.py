@@ -21,7 +21,8 @@ def test_overview_splits_nav_hero_and_shows_case_calendar() -> None:
     assert '"/api/bemobi/dashboard"' not in page
     assert 'event.importance.startsWith("Høy")' in page
     assert "upcomingEvents" in page
-    assert ".slice(0, 4)" in page
+    assert ".slice(0, 4)" not in page.split("function upcomingEvents")[1].split("function useCalendarSize")[0]
+    assert "Vis alle hendelser" in page
     assert "overviewHeroGrid" in css
     assert "grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)" in css
 
@@ -35,6 +36,6 @@ def test_overview_next_event_uses_oslo_day_and_countdown() -> None:
     assert 'return days > 1 ? `Om ${days} dager` : "";' in page
     assert 'typeBadge: companyEventType(event.category)' in page
     assert 'scopeBadge: event.company' in page
-    assert 'typeBadge: event.kind === "election" ? "Valg" : "Makro"' in page
-    assert 'scopeBadge: "Brasil"' in page
+    assert 'typeBadge: event.kind === "election" ? "Valg" : event.kind === "politics" ? "Politikk" : "Makro"' in page
+    assert 'scopeBadge: event.scope ?? "Brasil"' in page
     assert 'className="overviewEventBadges"' in page

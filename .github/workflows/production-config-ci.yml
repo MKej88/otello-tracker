@@ -52,6 +52,8 @@ jobs:
           CLOUDFLARE_R2_BUCKET_NAME: otello-source-archive
           CLOUDFLARE_CUSTOM_DOMAIN: nav.example.com
           CLOUDFLARE_PUBLIC_URL: https://nav.example.com
+          CLOUDFLARE_ACCOUNT_ID: 0123456789abcdef0123456789abcdef
+          CLOUDFLARE_RUM_SITE_TAG: abcdef0123456789abcdef0123456789
           CLOUDFLARE_STATUS_EMAIL_TO: owner@example.net
           CLOUDFLARE_STATUS_EMAIL_FROM: status@nav.example.com
           OTELLO_DEPLOYMENT_REVISION: 0123456789abcdef0123456789abcdef01234567
@@ -83,7 +85,7 @@ jobs:
           assert config['observability']['traces']['head_sampling_rate'] == 0.01
           assert config['limits']['cpu_ms'] == 60000
           assert config['limits']['subrequests'] == 50000
-          assert config['triggers']['crons'] == ['*/30 * * * *', '35 3 * * *', '37-43 14,15 * * mon-fri', '17-23 11,12 * * mon-fri', '47,55 14,15 * * mon-fri', '27,35 11,12 * * mon-fri']
+          assert config['triggers']['crons'] == ['*/30 * * * *', '35 3 * * *', '37-43 14,15 * * mon-fri', '17-23 11,12 * * mon-fri', '47,55 14,15 * * mon-fri', '27,35 11,12 * * mon-fri', '0 4,5 * * *']
           workflows = {item['binding']: item for item in config['workflows']}
           assert not workflows['FULL_REFRESH'].get('schedules')
           assert config['send_email'] == [

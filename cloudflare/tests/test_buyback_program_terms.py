@@ -154,6 +154,18 @@ class BuybackCapHistoryTest(unittest.IsolatedAsyncioTestCase):
             2,
         )
 
+    async def test_budget_in_next_sentence_does_not_replace_price_cap(self):
+        for price in ("30", "25.50", "25,50"):
+            with self.subTest(price=price):
+                message = announcement(
+                    f"Maximum price per share has been raised from NOK 20 to NOK {price}. "
+                    "The total programme budget remains NOK 100 million."
+                )
+                await ingest_program_cap_amendment(self.repo, message)
+                expected = price.replace(",", ".")
+                self.assertEqual(self.repo.current_cap(), expected)
+                self.assertEqual(self.repo.cap_as_of("2026-10-21"), expected)
+
     async def test_older_weekly_statement_does_not_restore_old_limit(self):
         await ingest_program_cap_amendment(self.repo, announcement())
         program = await self.repo.first("SELECT * FROM buyback_programs WHERE id=1")

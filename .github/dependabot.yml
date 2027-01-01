@@ -73,6 +73,9 @@ updates:
         applies-to: version-updates
         patterns:
           - "*"
+        # Keep Cloudflare build-tool constraints out of shared Python updates.
+        exclude-patterns:
+          - "workers-py"
         update-types:
           - "minor"
           - "patch"

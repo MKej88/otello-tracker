@@ -1,0 +1,150 @@
+.chartPeriodPicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chartPeriodPicker button {
+  background: var(--ot-control-soft);
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 8px;
+  color: var(--ot-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--ot-type-meta);
+  font-weight: 650;
+  min-height: 36px;
+  padding: 4px 11px;
+  white-space: nowrap;
+}
+
+.chartPeriodPicker button[aria-pressed="true"] {
+  background: var(--ot-interactive-active-bg);
+  border-color: var(--ot-accent-strong);
+  color: var(--ot-text);
+}
+
+@media (hover: hover) {
+  .chartPeriodPicker button[aria-pressed="false"]:hover {
+    background: var(--ot-interactive-hover-bg);
+    color: var(--ot-text);
+  }
+}
+
+@media (pointer: coarse) {
+  .chartPeriodPicker button { min-height: 44px; }
+}
+
+.dataChart {
+  --chart-color: var(--ot-accent-strong);
+  min-width: 0;
+  width: 100%;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dataChart:focus-visible {
+  outline: 2px solid var(--ot-accent-strong);
+  outline-offset: 2px;
+}
+
+.dataChartPlot { position: relative; }
+.dataChart .dataChartSvg {
+  display: block;
+  height: auto;
+  min-height: 0;
+  width: 100%;
+  touch-action: pan-y pinch-zoom;
+}
+
+.dataChart [data-tone="secondary"] { --chart-color: var(--ot-chart-secondary); }
+.dataChart [data-tone="warning"] { --chart-color: var(--ot-warning); }
+.dataChart [data-tone="light"] { --chart-color: var(--ot-chart-point); }
+.dataChart [data-tone="positive"] { --chart-color: var(--ot-positive); }
+.dataChart [data-tone="negative"] { --chart-color: var(--ot-negative); }
+
+.dataChartAxis {
+  fill: var(--ot-text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.dataChartValue {
+  fill: var(--ot-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dataChartGrid { stroke: var(--ot-border); }
+.dataChartBaseline { stroke: var(--ot-border-strong); }
+.dataChartBand { fill: var(--ot-chart-band); }
+
+.dataChartLine {
+  fill: none;
+  stroke: var(--chart-color);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dataChartBar { fill: var(--chart-color); opacity: .74; }
+.dataChartPoint, .dataChartLatestDot { fill: var(--chart-color); }
+.dataChartLatestHalo { fill: var(--chart-color); opacity: .22; }
+.dataChartLatestDot { stroke: var(--ot-surface); stroke-width: 1.5; }
+
+.dataChartReference {
+  stroke: var(--ot-text-muted);
+  stroke-dasharray: 5 5;
+  opacity: .65;
+}
+.dataChartReference[data-tone] { stroke: var(--chart-color); }
+.dataChartReference.solid { stroke-dasharray: none; }
+[data-series-style] .dataChartLine { stroke-width: 1.5; stroke-dasharray: 5 4; }
+[data-series-style="forecastLow"] { opacity: .48; }
+[data-series-style="forecastHigh"] { opacity: .7; }
+
+.dataChartCrosshair { pointer-events: none; }
+.dataChartCrosshair line { stroke: var(--ot-chart-guide); stroke-dasharray: 3 4; }
+.dataChartCrosshair circle { fill: var(--ot-surface); stroke: var(--chart-color); stroke-width: 2; }
+
+.dataChartTooltip {
+  position: absolute;
+  z-index: 1;
+  transform: translateX(10px);
+  width: max-content;
+  max-width: min(210px, 46%);
+  background: var(--ot-surface-raised);
+  color: var(--ot-text);
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 8px;
+  box-shadow: var(--ot-shadow-overlay);
+  pointer-events: none;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.dataChartTooltip[data-side="left"] { transform: translateX(calc(-100% - 10px)); }
+.dataChartTooltip > strong { display: block; margin-bottom: 4px; }
+.dataChartReadout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 9px; align-items: baseline; }
+.dataChartReadout > span, .dataChartReadout > small { color: var(--ot-text-secondary); }
+.dataChartReadout > span[data-tone]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--chart-color);
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.dataChartReadout b { white-space: nowrap; }
+.dataChartReadout small { grid-column: 1 / -1; }
+
+@container (max-width: 440px) {
+  .dataChartTooltip, .dataChartTooltip[data-side="left"] {
+    left: 50%;
+    max-width: calc(100% - 16px);
+    transform: translateX(-50%);
+  }
+}
+.dataChart { container-type: inline-size; }

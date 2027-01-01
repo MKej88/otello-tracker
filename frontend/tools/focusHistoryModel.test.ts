@@ -1,23 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {focusYAxis,focusDateTicks,nearestFocusIndex,focusChange,focusComparison} from "../src/focusHistoryModel.ts";
+import {focusChange,focusComparison,focusRatePathForYear} from "../src/focusHistoryModel.ts";
 const points = [{date:"2026-08-31",value:12},{date:"2026-10-28",value:12.5},{date:"2026-11-20",value:12.75},{date:"2026-11-27",value:13}];
-test("axis covers observed rate, currency, negative and flat values",()=>{
-  for (const values of [[11.63,13],[5.2,5.25],[-2,-1],[13,13],[0,0]]) {
-    const a=focusYAxis(values.map((value,i)=>({date:points[i].date,value})));
-    assert.ok(a.min<Math.min(...values)&&a.max>Math.max(...values));
-    assert.ok(a.ticks.length>=3&&a.ticks.length<=8);
-    assert.ok(a.ticks.every((v,i)=>i===0||v>a.ticks[i-1]));
-  }
-});
-test("date axis uses real calendar dates, including short and long series",()=>{
-  const t=focusDateTicks(points[0].date,points.at(-1)!.date,5);
-  assert.equal(t.length,5);assert.equal(t[0],"2026-08-31");assert.equal(t.at(-1),"2026-11-27");
-  assert.deepEqual(focusDateTicks("2026-11-26","2026-11-27",5),["2026-11-26","2026-11-27"]);
-});
-test("selection uses closest real observation and revisions do not invent missing values",()=>{
-  assert.equal(nearestFocusIndex(points,Date.parse("2026-11-25")),3);
-  assert.equal(nearestFocusIndex([],0),-1);
+test("revisions do not invent missing observations",()=>{
   assert.deepEqual(focusChange(points,7),{delta:0.25,date:"2026-11-20"});
   assert.deepEqual(focusChange(points,30),{delta:0.5,date:"2026-10-28"});
   assert.equal(focusChange(points,180),null);
@@ -27,4 +12,23 @@ test("comparison exposes the exact prior level and uses the same delta as chart 
   assert.deepEqual(focusComparison(points,30),{delta:0.5,date:"2026-10-28",previous:12.5,current:13});
   assert.equal(focusComparison(points,90),null);
   assert.deepEqual(focusComparison([{date:"2026-11-20",value:5.5},{date:"2026-11-27",value:5.5}],7),{delta:0,date:"2026-11-20",previous:5.5,current:5.5});
+});
+
+test("a December Focus snapshot keeps estimates attached to their original forecast years", () => {
+  const december = {
+    current: 15,
+    current_year_estimate: 14.5,
+    next_year_estimate: 12,
+    expected_change_to_current_year_bp: -50,
+    expected_change_to_next_year_bp: -300,
+  };
+  const selic = { "2026": { median: 14.5 }, "2027": { median: 12 } };
+  assert.deepEqual(focusRatePathForYear(2026, 2026, selic, december), december);
+  assert.deepEqual(focusRatePathForYear(2027, 2026, selic, december), {
+    current: 15,
+    current_year_estimate: 12,
+    next_year_estimate: null,
+    expected_change_to_current_year_bp: -300,
+    expected_change_to_next_year_bp: null,
+  });
 });

@@ -9,6 +9,7 @@ from typing import Any
 from app.buybacks.forecast import LOOKBACK_DAYS, SAFE_HARBOUR_SHARE, buyback_forecast
 from app.db.connection import get_connection
 from app.estimated_nav_history import _share_count_driver
+from app.marketdata.oslo_calendar import oslo_bors_trading_days
 
 FULL_CALCULATION_VERSION = "full-market-nav-daily-v2"
 
@@ -71,9 +72,10 @@ def _completion(
 
 
 
-def _latest_week_metrics(connection, latest) -> dict[str, int | float | None]:
-    empty = {
+def _latest_week_metrics(connection, latest) -> dict[str, Any]:
+    empty: dict[str, Any] = {
         "market_volume_shares": None,
+        "daily_market_volume": [],
         "volume_share_pct": None,
         "safe_harbour_capacity_shares": None,
         "safe_harbour_utilization_pct": None,
@@ -88,11 +90,23 @@ def _latest_week_metrics(connection, latest) -> dict[str, int | float | None]:
         SELECT ma.trading_date, ma.volume_shares
         FROM market_activity ma
         JOIN instruments i ON i.id=ma.instrument_id
-        WHERE i.symbol='OTEC' AND ma.trading_date BETWEEN ? AND ? AND ma.volume_shares > 0
+        WHERE i.symbol='OTEC' AND ma.trading_date BETWEEN ? AND ? AND ma.volume_shares >= 0
         ORDER BY ma.trading_date
         """,
         (start, end),
     ).fetchall()
+    empty["daily_market_volume"] = [
+        {"date": str(row["trading_date"]), "shares": int(row["volume_shares"])}
+        for row in period_activity
+    ]
+    # Keep the coverage and capacity calculations on the established positive-volume basis.
+    period_activity = [row for row in period_activity if row["volume_shares"] > 0]
+    # The reported purchases cover the whole period, even if a daily file is missing.
+    expected_days = oslo_bors_trading_days(date.fromisoformat(start), date.fromisoformat(end))
+    observed_dates = {row["trading_date"] for row in period_activity}
+    if any(day.isoformat() not in observed_dates for day in expected_days):
+        return empty
+
     market_volume = sum(int(row["volume_shares"]) for row in period_activity)
     actual = int(latest["shares"] or 0)
     result = {

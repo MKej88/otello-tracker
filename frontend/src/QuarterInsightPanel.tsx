@@ -1,3 +1,5 @@
+import { DataChart } from "./DataChart";
+import type { ChartPoint } from "./chartScale";
 import { useState } from "react";
 import { buildNextQuarterConsensus, type NextQuarterEstimate } from "./nextQuarterConsensus";
 import { compareQuarterMetric, type ReportedQuarter } from "./quarterComparison";
@@ -14,7 +16,6 @@ const main = [
 const fmt = (v: number | null | undefined) => v != null && Number.isFinite(v) ? v.toLocaleString("nb-NO", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) : "–";
 const signed = (v: number | null | undefined, unit = "%") => v == null || !Number.isFinite(v) ? "–" : (v > 0 ? "+" : "") + fmt(v) + " " + unit;
 const tone = (v: number | null | undefined) => v == null || v === 0 ? "neutral" : v > 0 ? "positive" : "negative";
-const dateLabel = (v: string) => v.split("-").reverse().join(".");
 const keyFor = (m: typeof main[number]) => m.metric + ":" + m.unit;
 const sameBrokers = (a: string[], b: string[]) => a.length === b.length && a.every((name, i) => name === b[i]);
 
@@ -44,13 +45,11 @@ export default function QuarterInsightPanel({ period, preview, priorYear, snapsh
   const results = beatMiss.flatMap(row => row.metrics.filter(r => (r.metric === m.metric || (m.metric === "revenue_mbrl" && r.metric === "adjusted_net_revenue_mbrl")) && Number.isFinite(r.actual) && Number.isFinite(r.estimate)).map(r => ({ ...r, period: row.period, broker: r.broker ?? row.broker, source_url: r.source_url ?? row.source_url })));
   const unit = m.unit === "pct" ? "%" : "R$ mill.";
   const changeUnit = m.unit === "pct" ? "pp." : "%";
-  const ys = points.map(p => p.value);
-  const min = ys.length ? Math.min(...ys) : 0, max = ys.length ? Math.max(...ys) : 0;
-  const pad = Math.max((max-min)*0.1, Math.abs(max)*0.01, 0.1);
-  const t0 = points.length ? Date.parse(points[0].date) : 0;
-  const t1 = latest ? Date.parse(latest.date) : 0;
-  const x = (date: string) => 56 + (Date.parse(date)-t0)/Math.max(1,t1-t0)*286;
-  const y = (v: number) => 112-(v-min+pad)/(max-min+2*pad)*96;
+  const segments: ChartPoint[][] = [];
+  points.forEach((point, index) => {
+    if (index === 0 || !sameBrokers(points[index - 1].brokers, point.brokers)) segments.push([]);
+    segments.at(-1)!.push({ x: Date.parse(point.date), value: point.value, detail: point.brokers.join(", ") });
+  });
   return <>
     <section className="card cardStandard quarterInsightSummary">
       <div className="cardHeader"><div><span className="label">KVARTALSFORVENTNINGER</span><h2>{period ?? "Neste kvartal"}</h2></div><small>{preview.brokers.length} meglerhus med offentlig estimat</small></div>
@@ -67,13 +66,8 @@ export default function QuarterInsightPanel({ period, preview, priorYear, snapsh
       <section className="card cardStandard">
         <div className="cardHeader"><div><span className="label">ESTIMATUTVIKLING</span><h2>Dokumenterte observasjoner</h2></div><select aria-label="Velg måltall" value={index} onChange={e => setIndex(Number(e.target.value))}>{main.map((metric,i) => <option key={metric.metric} value={i}>{metric.label}</option>)}</select></div>
         {points.length >= 2 ? <>
-          <svg viewBox="0 0 360 155" width="100%" role="img" aria-label={m.label + " – historiske estimatobservasjoner i " + unit}>
-            <text x="4" y="10" fontSize="10" fill="currentColor">{unit}</text>
-            {[min-pad, (min+max)/2, max+pad].map(v => <g key={v}><line x1="56" y1={y(v)} x2="342" y2={y(v)} stroke="currentColor" opacity=".15"/><text x="50" y={y(v)+3} textAnchor="end" fontSize="10" fill="currentColor">{fmt(v)}</text></g>)}
-            {points.slice(1).map((p,i) => sameBrokers(points[i].brokers,p.brokers) ? <line key={p.date} x1={x(points[i].date)} y1={y(points[i].value)} x2={x(p.date)} y2={y(p.value)} stroke="var(--ot-accent-strong)" strokeWidth="2"/> : null)}
-            {points.map(p => <circle key={p.date} cx={x(p.date)} cy={y(p.value)} r="3.5" fill="var(--ot-accent-strong)"><title>{dateLabel(p.date)}: {fmt(p.value)} {unit}; {p.brokers.join(", ")}</title></circle>)}
-            <text x="56" y="132" fontSize="10" fill="currentColor">{dateLabel(points[0].date)}</text><text x="342" y="132" textAnchor="end" fontSize="10" fill="currentColor">{dateLabel(latest!.date)}</text>
-          </svg>
+          <DataChart key={m.metric} label={m.label + " – historiske estimatobservasjoner"} unit={unit} size="compact"
+            series={[{ label: m.label, segments }]} />
           <div className="quarterInsightKpis quarterInsightChanges">{[7,30,90].map(days => <div key={days}><span>{days} dager</span><strong className={tone(daysChange(days))}>{signed(daysChange(days), changeUnit)}</strong></div>)}</div>
         </> : <p className="consensusEmptyInline">{points.length === 1 ? "Én dokumentert observasjon. Grafen vises når flere finnes." : "Ingen lagret estimathistorikk for dette kvartalet ennå."}</p>}
         <p className="consensusNote">Kun lagrede observasjoner. Brudd i linjen ved endret meglerdekning. Endringer sammenlignes med samme meglerutvalg; ingen rekonstruert historikk.</p>

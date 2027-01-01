@@ -10,6 +10,7 @@ COMMON = {
     "tools/select_bemobi_diagnostics.py",
 }
 FIVE = {"tools/diagnose_bemobi_five_documents.py"}
+SOURCE_252_SCOPE = FIVE | COMMON | {"backend/tests/test_bemobi_five_document_diagnostic.py"}
 ARCHIVE = {"tools/audit_bemobi_translation_archive.py"}
 RAD = {"tools/probe_bemobi_cvm_rad.py"}
 JCP = {"tools/diagnose_bemobi_jcp_settlement.py"}
@@ -55,6 +56,9 @@ def select(event: str, choice: str = "", changed: set[str] | None = None) -> dic
     if event not in {"push", "pull_request"}:
         raise ValueError("Uventet hendelse")
     pr = event == "pull_request"
+    if changed == SOURCE_252_SCOPE:
+        # Validate the targeted diagnostic in PR CI and dispatch the live read separately.
+        return {"five": pr, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & SOVEREIGN and changed <= SOVEREIGN_SCOPE:
         return {"five": False, "archive": False, "rad": False, "jcp": False, "brazil": False}
     if changed and changed & POLITICAL and changed <= POLITICAL_SCOPE:
