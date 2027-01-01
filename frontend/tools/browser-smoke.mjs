@@ -286,14 +286,22 @@ async function checkRichMobileViews(session) {
             Boolean(document.querySelector('.buybackProgressChart svg .dataChartLatestDot')) &&
             document.querySelectorAll('.buybackDetail .dataChartBar').length > 0 &&
             document.querySelectorAll('.buybackForecastArchive').length === 1 &&
-            document.querySelectorAll('.buybackForecastArchive tbody tr').length === 2 &&
-            document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Rekonstruert') &&
-            document.querySelector('.buybackForecastArchive .buybackHeroFacts > div:first-child strong')?.textContent === '1' &&
-            document.querySelector('.buybackForecastArchive tbody')?.textContent?.includes('Avstemt') &&
+            document.querySelectorAll('.buybackForecastArchive .forecastWeek').length === 1 &&
+            document.querySelector('.forecastWeek')?.textContent?.includes('Avstemt') &&
+            document.querySelector('.buybackForecastArchive .buybackHeroFacts > div:last-child strong')?.textContent === '1 av 1' &&
+            Boolean(document.querySelector('.forecastChart polygon')) &&
             !document.querySelector('.buybackBacktestChart, .buybackHistoricalValidation') &&
             Boolean(document.querySelector('.buybackProgramHistory:not(.buybackForecastArchive)')) &&
             Boolean(document.querySelector('.buybackHero [role="progressbar"]'))`,
             "datarik tilbakekjøpsgraf, pristak og NAV-kalkulator");
+          await session.evaluate("document.querySelector('.buybackForecastArchive button').click()");
+          await waitFor(session, `document.querySelectorAll('.buybackForecastArchive .forecastWeek').length === 1 &&
+            document.querySelector('.forecastWeek')?.textContent?.includes('Rekonstruert') &&
+            Boolean(document.querySelector('.forecastChart svg')) &&
+            !document.querySelector('.buybackForecastArchive .buybackHeroFacts, .forecastChart polygon')`,
+            "historisk simulering uten prognosetreff");
+          await session.evaluate("document.querySelector('.buybackForecastArchive button').click()");
+          await waitFor(session, "Boolean(document.querySelector('.forecastChart polygon'))", "tilbake til prognosetreff");
         }
         if (slug === "brasil") {
           await waitFor(session, `Boolean(document.querySelector('.brazilFocusChart')) &&
