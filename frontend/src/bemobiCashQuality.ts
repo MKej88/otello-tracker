@@ -18,6 +18,7 @@ export type BemobiValuationNetCash = {
   }>;
 };
 export type BemobiDistribution = {
+  booked?: boolean;
   type?: string | null;
   announcement_date?: string | null;
   ex_date?: string | null;
@@ -105,16 +106,22 @@ export function reportedQ3Jcp(distribution: BemobiDistribution | null | undefine
 export function jcp2026Quarter(
   distributions: BemobiDistribution[] | null | undefined,
   latest: BemobiDistribution | null | undefined,
-  quarter: 3 | 4,
+  quarter: 1 | 2 | 3 | 4,
 ): BemobiDistribution | null {
   const rows = distributions ?? (latest ? [latest] : []);
-  const ex = quarter === 3 ? "2026-11-18" : "2026-12-17";
+  const ex = ["2026-05-18", "2026-08-17", "2026-11-18", "2026-12-17"][quarter - 1];
   const matching = rows.filter(item => item.type === "JCP" && item.ex_date === ex);
   if (matching.length !== 1) return null;
   const item = matching[0];
   const gross = item.gross_total_mbrl;
-  const month = quarter === 3 ? "2026-11-" : "2026-12-";
-  if (!item.announcement_date?.startsWith(month) || !item.source_url
+  const month = ex.slice(0, 8);
+  if ((quarter !== 1 && !item.announcement_date?.startsWith(month)) || !item.source_url
     || gross == null || !Number.isFinite(gross) || gross <= 0 || gross >= 200) return null;
   return item;
+}
+
+export function jcpStatus(action: BemobiDistribution | null, asOf?: string | null) {
+  if (!action) return "Avventer";
+  if (!asOf || !action.payment_date || action.payment_date > asOf) return "Annonsert";
+  return action.booked ? "Utbetalt" : "Dato passert";
 }

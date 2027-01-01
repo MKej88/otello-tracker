@@ -1,12 +1,13 @@
-import { CashHistory, Matrix, Simulator, Waterfall } from "./CashAnalysis";
+import { CashHistory, Simulator, Waterfall } from "./CashAnalysis";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPreloadedJson } from "./navigationDataPreload";
 import LoadingPlaceholder from "./LoadingPlaceholder";
 import ResourceNotice from "./ResourceNotice";
 import { formatDate, formatInteger, formatNumber } from "./uiFormat";
 import { usePageUpdate } from "./pageUpdateStatus";
-import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
+import { currentPeriodNetCash, netCashUnavailableReason, jcp2026Quarter, jcpStatus, verifiedReportedCash, type BemobiDistribution } from "./bemobiCashQuality";
 import { isCompletedBuybackProgram, type BuybackProgramCompletion } from "./buybackProgramCompletion";
+import { netDividend } from "./cashScenarios";
 import { cashCapacityShares } from "./buybackAnalysisModel";
 import "./cash-page.css";
 
@@ -114,10 +115,6 @@ type EconomicDashboard = {
 const AUTO_REFRESH_MS = 2 * 60 * 1000;
 const INTEREST_SENSITIVITY_RATE_PCT = 14.25;
 const JCP_WITHHOLDING_RATE_PCT = 15;
-const JCP_1Q26_ACTUAL_MBRL = 16.0;
-const JCP_2Q26_ACTUAL_MBRL = 16.0;
-const JCP_4Q26_ESTIMATE_MBRL = 16.0;
-
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`API-feil ${response.status} for ${url}`);
@@ -171,6 +168,7 @@ function statusLabel(input?: string | null) {
 }
 
 export default function CashPage() {
+  const [scenario, setScenario] = useState(true);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [bemobi, setBemobi] = useState<BemobiDashboard | null>(null);
   const [economic, setEconomic] = useState<EconomicDashboard | null>(null);
@@ -372,10 +370,6 @@ export default function CashPage() {
 
   const cashAsOfDate = economic.as_of_date ?? summary.as_of_date;
   const cashBridge = economic.cash_bridge;
-  const directShare = metrics.combinedM && metrics.directCashM != null
-    ? metrics.directCashM / metrics.combinedM * 100
-    : null;
-  const indirectShare = directShare == null ? null : 100 - directShare;
   const netCash = currentPeriodNetCash(bemobi.latest_result, bemobi.valuation);
   const interestProxyMbrl =
     metrics.bemobiCashMbrl == null
@@ -401,51 +395,22 @@ export default function CashPage() {
       : "Tilgjengelig cash begrenser tilbakekjøpet";
 
   const distribution = bemobi.distribution_estimate;
-  const distributionSharePct = distribution?.otello_distribution_share_pct ?? metrics.ownershipPct;
   const distributionBrlNok = distribution?.brl_nok ?? metrics.brlNok;
 
-  const jcpEstimate = (bemobiGrossMbrl: number | null) => {
-    const grossOtecMbrl = distributionSharePct == null || bemobiGrossMbrl == null
-      ? null
-      : bemobiGrossMbrl * distributionSharePct / 100;
-    const netOtecMbrl = grossOtecMbrl == null
-      ? null
-      : grossOtecMbrl * (1 - JCP_WITHHOLDING_RATE_PCT / 100);
-    const netOtecMnok = netOtecMbrl == null || distributionBrlNok == null
-      ? null
-      : netOtecMbrl * distributionBrlNok;
-    return { netOtecMnok };
-  };
-
-  const q3Action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, 3);
-  const q4Action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, 4);
-  const jcp3QGrossMbrl = q3Action?.gross_total_mbrl ?? null;
-  const jcp4QGrossMbrl = q4Action?.gross_total_mbrl ?? JCP_4Q26_ESTIMATE_MBRL;
-  // Bruk vedtakets egen beregnede netto, ikke dagens utdelingsandel på historiske vedtak.
-  const announcedNet = (action: BemobiDistribution | null) => {
-    const net = action?.otello_treaty_net_mbrl;
-    return net != null && Number.isFinite(net) && net >= 0 && distributionBrlNok != null
-      ? net * distributionBrlNok : null;
-  };
-  const jcp3Q = { netOtecMnok: announcedNet(q3Action) };
-  const jcp4Q = q4Action ? { netOtecMnok: announcedNet(q4Action) } : jcpEstimate(jcp4QGrossMbrl);
-  const jcp2H26GrossMbrl = jcp3QGrossMbrl == null
-    ? null : jcp3QGrossMbrl + jcp4QGrossMbrl;
-  const jcp2H26NetOtecMnok =
-    jcp3Q.netOtecMnok == null || jcp4Q.netOtecMnok == null
-      ? null
-      : jcp3Q.netOtecMnok + jcp4Q.netOtecMnok;
-  const jcpFullYearGrossMbrl = jcp3QGrossMbrl == null
-    ? null
-    : JCP_1Q26_ACTUAL_MBRL + JCP_2Q26_ACTUAL_MBRL
-      + jcp3QGrossMbrl + jcp4QGrossMbrl;
-
-  const payments = [
-    { quarter: 1, gross: JCP_1Q26_ACTUAL_MBRL, net: null, action: null },
-    { quarter: 2, gross: JCP_2Q26_ACTUAL_MBRL, net: null, action: null },
-    { quarter: 3, gross: jcp3QGrossMbrl, net: jcp3Q.netOtecMnok, action: q3Action },
-    { quarter: 4, gross: jcp4QGrossMbrl, net: jcp4Q.netOtecMnok, action: q4Action },
-  ];
+  const payments = ([1, 2, 3, 4] as const).map(quarter => {
+    const action = jcp2026Quarter(bemobi.jcp_2026_distributions, bemobi.latest_distribution, quarter);
+    const gross = action?.gross_total_mbrl ?? null;
+    const historicalNet = action?.otello_treaty_net_mbrl;
+    const share = distribution?.otello_distribution_share_pct;
+    const projected = gross != null && share != null && distributionBrlNok != null
+      ? netDividend(gross, share, JCP_WITHHOLDING_RATE_PCT, distributionBrlNok, 100)
+      : null;
+    const net = historicalNet != null && historicalNet >= 0 && distributionBrlNok != null
+      ? historicalNet * distributionBrlNok : null;
+    return { quarter, gross, action, net: scenario ? projected : net };
+  });
+  const yearTotal = (field: "net" | "gross") => payments.reduce<number | null>((sum, row) =>
+    sum == null || row[field] == null ? null : sum + row[field], 0);
   const tax = distribution?.ordinary_dividend_withholding_rate_pct ?? 10;
   const brl = (value?: number | null) => value == null ? "–" : `R$ ${formatNumber(value, 1)} mill.`;
 
@@ -549,38 +514,6 @@ export default function CashPage() {
         </article>
         <Simulator cash={metrics.directCashM} shares={metrics.shares} nav={summary.nav_per_share} price={summary.otec_price} />
       </section>
-        <article className="card cardStandard cashCompositionCard">
-          <div className="cardHeader">
-            <div>
-              <span className="label">KONTANTSTRUKTUR</span>
-              <h2>Direkte versus indirekte cash</h2>
-            </div>
-            <span className="pill">LOOK-THROUGH</span>
-          </div>
-          {metrics.combinedM != null && (
-            <div className="cashSplitBar" aria-label="Fordeling direkte og indirekte cash">
-              <span className="cashSplitDirect" style={{ width: `${directShare ?? 0}%` }} />
-              <span className="cashSplitIndirect" style={{ width: `${indirectShare ?? 0}%` }} />
-            </div>
-          )}
-          <div className="cashLegendRows">
-            <div>
-              <span><i className="cashLegendSwatch direct" />Otello disponerer direkte</span>
-              <strong className="numeric">{moneyM(metrics.directCashM)}</strong>
-              <small className="numeric">{pct(directShare)} av look-through cash</small>
-            </div>
-            <div>
-              <span><i className="cashLegendSwatch indirect" />Bundet i Bemobi</span>
-              <strong className="numeric">{moneyM(metrics.bemobiLookthroughMnok)}</strong>
-              <small className="numeric">{pct(indirectShare)} av look-through cash</small>
-            </div>
-          </div>
-          <p className="cashNote">
-            Bemobi-andelen er økonomisk look-through-verdi, ikke kontanter Otello kan disponere før Bemobi faktisk distribuerer kapitalen.
-            Den inngår også i markedsverdien av Bemobi-aksjene og må ikke legges til NAV på nytt.
-          </p>
-        </article>
-
       <CashHistory date={cashAsOfDate} report={cashBridge?.report_date}
         estimate={metrics.directCashM} perStock={metrics.directPerShare} />
 
@@ -644,43 +577,47 @@ export default function CashPage() {
         </article>
       </section>
 
-      <Matrix result={distribution?.reported_net_income_ttm_mbrl} share={distribution?.otello_distribution_share_pct}
-        tax={tax} fx={distributionBrlNok} shares={metrics.shares} />
-
       <section className="card cardStandard cashDistributionCard cashPayments">
         <div className="cardHeader">
           <div>
             <span className="label">KVARTALSVISE RENTER PÅ EGENKAPITAL</span>
-            <h2>Utbetalinger fra Bemobi i 2026</h2>
+            <h2>Utbetalinger fra Bemobi</h2>
           </div>
           <span className="pill">15 % KILDESKATT</span>
         </div>
-        <table aria-label="Renter på egenkapital i 2026">
+        <div className="cashToggle">
+          <button aria-pressed={!scenario} onClick={() => setScenario(false)}>2026</button>
+          <button aria-pressed={scenario} onClick={() => setScenario(true)}>2027 · estimat</button>
+        </div>
+        <p className="cashNote">{scenario
+          ? "Scenario med samme bruttobeløp som i tilsvarende kvartal i 2026. Ingen vekst er lagt inn. Tallene er ikke vedtatte utdelinger."
+          : "Utbetalt betyr at innbetalingen er registrert i kontantmodellen på betalingsdatoen. Det er ikke en bankbekreftelse."}</p>
+        <table aria-label={scenario ? "Estimerte renter på egenkapital i 2027" : "Renter på egenkapital i 2026"}>
           <thead><tr><th><span className="cashQuarter">Kvartal</span><span className="cashQuarterShort">Kv.</span></th><th>Status</th><th>Bemobi brutto</th><th>Estimert netto til Otello</th></tr></thead>
           <tbody>
             {payments.map(({ quarter, gross, net, action }) => {
-              const estimated = quarter === 4 && !action;
+              const status = scenario && action ? "Estimat" : jcpStatus(action, cashAsOfDate);
               return <tr key={quarter}>
                 <th scope="row">Q{quarter}</th>
                 <td>
-                  <span className={gross == null || estimated ? "cashPending" : "cashAnnounced"}>
-                    {gross == null ? "Avventer" : estimated ? "Estimat" : "Annonsert"}
+                  <span className={gross == null || scenario ? "cashPending" : "cashAnnounced"}>
+                    {status}
                   </span>
-                  {action?.source_url && <a href={action.source_url} target="_blank" rel="noreferrer">Kilde Q{quarter}</a>}
+                  {!scenario && action?.source_url && <a href={action.source_url} target="_blank" rel="noreferrer">Kilde Q{quarter}</a>}
                 </td>
                 <td>{brl(gross)}</td><td>{moneyM(net)}</td>
               </tr>;
             })}
           </tbody>
-          <tfoot><tr><th scope="row" colSpan={2}>Q3 + Q4</th><td>{brl(jcp2H26GrossMbrl)}</td><td>{moneyM(jcp2H26NetOtecMnok)}</td></tr></tfoot>
+          <tfoot><tr><th scope="row" colSpan={2}>Sum {scenario ? "2027" : "2026"}</th><td>{brl(yearTotal("gross"))}</td><td>{moneyM(yearTotal("net"))}</td></tr></tfoot>
         </table>
-        <p className="cashNote">Utdelingene inngår i utbyttemodellen. Bankoppgjør er ikke bekreftet. Nettoanslaget dekker bare Q3 og Q4.</p>
+        <p className="cashNote">Renter på egenkapital inngår i samlet utdeling. Netto er omregnet med BRL/NOK {formatNumber(distributionBrlNok, 3)}.
+          {scenario && <> Distribusjonsandel {pct(distribution?.otello_distribution_share_pct, 2)}.</>}
+        </p>
         <details className="cashBreakdown">
-          <summary>Årssum, skatt og betalingsdatoer</summary>
-          <p>Bemobi brutto i 2026{!q4Action && " med estimert Q4"} · {brl(jcpFullYearGrossMbrl)}</p>
-          <p>Distribusjonsandel {pct(distributionSharePct, 2)} · BRL/NOK {formatNumber(distributionBrlNok, 3)}</p>
+          <summary>Grunnlag og betalingsdatoer i 2026</summary>
           {payments.map(({ quarter, action }) => action && <p key={quarter}>
-            Q{quarter} · Vedtatt {formatDate(action.announcement_date)} · Ex-dato {formatDate(action.ex_date)} · Betalingsdato {formatDate(action.payment_date)}
+            Q{quarter}{action.announcement_date && ` · Vedtatt ${formatDate(action.announcement_date)}`} · Ex-dato {formatDate(action.ex_date)} · Betalingsdato {formatDate(action.payment_date)}
             {action.withholding_rate_pct != null && ` · Publisert standardskatt ${pct(action.withholding_rate_pct)}`}
           </p>)}
         </details>
@@ -840,7 +777,7 @@ export default function CashPage() {
         <p className="cashNote">Otellos kontantmodell bygger på siste rapport og etterfølgende bevegelser. Bemobi-tall hentes fra kvartalsrapporter og selskapsmeldinger.</p>
           <div className="cashMethodGrid">
             <div><strong>Direkte cash</strong><span>Samme estimerte kontantbeholdning og cash per aksje som på Oversikt, hentet fra den økonomiske cash-bridgen.</span></div>
-            <div><strong>Look-through cash</strong><span>Otellos eierandel av Bemobis siste rapporterte cash, omregnet med siste BRL/NOK i tracker.</span></div>
+            <div><strong>Look-through cash</strong><span>Otellos andel av Bemobis kontanter inngår i markedsverdien av Bemobi og skal ikke legges til NAV på nytt.</span></div>
             <div><strong>Utbyttemodell</strong><span>TTM-resultat × gjeldende payout-policy × Otellos distribusjonsandel, der hovedscenarioet antar ordinært utbytte og {tax === 10 ? "10 % KILDESKATT" : pct(tax)} på ordinært utbytte.</span></div>
             <div><strong>Estimat for renter på egenkapital</strong><span>Renter på egenkapital vises separat med 15 % kildeskatt som timing/form på deler av samme payout, og skal ikke dobbelttelles mot utbyttemodellen.</span></div>
           </div>
