@@ -1,12 +1,10 @@
 import { DataChart } from "./DataChart";
-import { buildNavBridge, finite, visualDomain, waterfallDomain, type DiscountStatistics, type VisualItem } from "./navVisualModel";
-import { percentileAssessment } from "./percentileAssessment";
-import { formatNumber, formatDate } from "./uiFormat";
+import { buildNavBridge, finite, visualDomain, waterfallDomain, type VisualItem } from "./navVisualModel";
+import { formatNumber } from "./uiFormat";
 
 const fmt = (n?: number | null, digits = 2) => finite(n) ? formatNumber(n, digits) : "–";
 const kr = (n?: number | null) => finite(n) ? `${fmt(n)} kr` : "–";
 const signedKr = (n: number) => `${n >= 0.005 ? "+" : n <= -0.005 ? "−" : ""}${fmt(Math.abs(n))} kr`;
-const percent = (n?: number | null) => finite(n) ? `${fmt(n, 1)} %` : "–";
 
 function RangeBar({ from, to, low, high, tone }: { from: number; to: number; low: number; high: number; tone: string }) {
   const x = (n: number) => (n - low) / (high - low) * 100;
@@ -77,41 +75,4 @@ export function NavWaterfallChart({ start, end, drivers }: { start?: number | nu
     </div>
     <p className="navVisualCaption">{baseline !== 0 ? "Avkortet Y-akse. " : ""}Blå: total NAV · grønn: positivt bidrag · rød: negativt bidrag. Fullstendige verdier og forklaringer i tabellen nedenfor.</p>
   </div>;
-}
-
-export function NavDiscountContext({ stats, from, to, count, liveDiscount, failed }: {
-  stats?: DiscountStatistics; from?: string; to?: string; count?: number; liveDiscount?: number | null; failed: boolean;
-}) {
-  const percentile = stats?.current_percentile;
-  const validPercentile = finite(percentile) && percentile >= 0 && percentile <= 100;
-  const assessment = percentileAssessment(percentile, "siste 12 måneder");
-  const p10 = stats?.p10_discount_pct, p90 = stats?.p90_discount_pct, median = stats?.median_discount_pct;
-  const historical = stats?.current_discount_pct;
-  const rangeReady = finite(p10) && finite(p90) && finite(median) && p10 <= median && median <= p90;
-  const values = [p10, p90, median, liveDiscount].filter(finite);
-  const lo = values.length ? Math.min(...values) : 0, hi = values.length ? Math.max(...values) : 1;
-  const pad = Math.max((hi - lo) * 0.08, 0.5);
-  const x = (n: number) => 4 + (n - lo + pad) / (hi - lo + 2 * pad) * 92;
-  return <section className="card navDiscountContext">
-    <div className="cardHeader"><div><span className="label">VERDSETTELSE</span><h2>Historisk NAV-rabatt · 12 måneder</h2></div></div>
-    {!stats ? <p className="dataNotice">{failed ? "Kunne ikke hente historisk verdsettelse." : "Venter på historiske NAV-observasjoner."}</p> : <>
-      <div className="navDiscountKpis">
-        <div><span>10. persentil</span><strong className="numeric">{percent(p10)}</strong></div>
-        <div><span>Median</span><strong className="numeric">{percent(median)}</strong></div>
-        <div><span>90. persentil</span><strong className="numeric">{percent(p90)}</strong></div>
-        <div><span>Siste historiske plassering</span><strong className="numeric">{validPercentile ? `${fmt(percentile, 0)}. persentil` : "–"}</strong></div>
-      </div>
-      {rangeReady && <div className="navDiscountRange">
-        <svg viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">
-          <rect className="navVisualTrack" x="4" y="5" width="92" height="6" rx="1" />
-          <rect className="navDiscountBand" x={x(p10)} y="5" width={x(p90) - x(p10)} height="6" />
-          <line className="navDiscountMedian" x1={x(median)} x2={x(median)} y1="2" y2="14" />
-          {finite(liveDiscount) && <line className="navDiscountCurrent" x1={x(liveDiscount)} x2={x(liveDiscount)} y1="1" y2="15" />}
-        </svg>
-        <div className="navDiscountLegend"><span>10.–90. persentil: {percent(p10)} – {percent(p90)}</span><span>Stiplet: median</span><span>Heltrukket: vist rabatt {percent(liveDiscount)}</span></div>
-      </div>}
-      {validPercentile && <p className="methodNote">{assessment.label}. {assessment.explanation} Historisk rabatt: {percent(historical)}. Persentilen gjelder siste historiske observasjon, ikke nødvendigvis intradag.</p>}
-      <p className="methodNote">{formatDate(from)} – {formatDate(to)} · {finite(count ?? stats.count) ? (count ?? stats.count)!.toLocaleString("nb-NO") : "–"} dagsobservasjoner. {failed ? "Siste tilgjengelige historikk vises etter oppdateringsfeil." : "Statistikk fra eksisterende historikk-API."}</p>
-    </>}
-  </section>;
 }

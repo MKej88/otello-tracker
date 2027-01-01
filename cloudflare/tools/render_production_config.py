@@ -31,6 +31,8 @@ def render_config(
     status_email_from: str | None = None,
     public_url: str | None = None,
     deployment_revision: str | None = None,
+    traffic_account: str | None = None,
+    traffic_site_tag: str | None = None,
 ) -> dict[str, Any]:
     config = json.loads(json.dumps(base))
     config["name"] = _required(worker_name, "worker_name")
@@ -97,6 +99,9 @@ def render_config(
         config.pop("routes", None)
 
     variables = config.setdefault("vars", {})
+    if traffic_account and traffic_site_tag:
+        variables["TRAFFIC_ANALYTICS_ACCOUNT"] = traffic_account.strip()
+        variables["TRAFFIC_ANALYTICS_SITE_TAG"] = traffic_site_tag.strip()
     # Provider permission for OtelloTracker's public rate display/API was
     # confirmed by the site owner on 2026-10-26. The source still remains
     # optional and can be disabled using the production environment variable.
@@ -154,6 +159,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--status-email-from", default=os.getenv("CLOUDFLARE_STATUS_EMAIL_FROM"))
     parser.add_argument("--public-url", default=os.getenv("CLOUDFLARE_PUBLIC_URL"))
     parser.add_argument("--deployment-revision", default=os.getenv("OTELLO_DEPLOYMENT_REVISION"))
+    parser.add_argument("--traffic-account", default=os.getenv("CLOUDFLARE_ACCOUNT_ID"))
+    parser.add_argument("--traffic-site-tag", default=os.getenv("CLOUDFLARE_RUM_SITE_TAG"))
     return parser
 
 
@@ -171,6 +178,8 @@ def main() -> None:
         status_email_from=args.status_email_from,
         public_url=args.public_url,
         deployment_revision=args.deployment_revision,
+        traffic_account=args.traffic_account,
+        traffic_site_tag=args.traffic_site_tag,
     )
     output = Path(args.output)
     output.write_text(json.dumps(rendered, indent=2) + "\n", encoding="utf-8")

@@ -30,6 +30,10 @@ MAX_NB_DEVIATION = Decimal("0.12")
 MIN_RATE, MAX_RATE = Decimal("0.5"), Decimal("5")
 
 
+class DelayedObservation(ValueError):
+    """The source answered, but the observation is too old for live NAV."""
+
+
 def _timestamp(raw: Any) -> datetime:
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError("EXR missing observation timestamp")
@@ -56,10 +60,12 @@ def parse_brl_nok(payload: bytes | str | dict[str, Any], *, now: datetime) -> di
         raise ValueError("EXR BRL/NOK is outside sanity range")
     observed = _timestamp((data.get("effective_at") or {}).get("NOK"))
     now_utc = now.astimezone(UTC)
-    if not timedelta(0) <= now_utc - observed <= MAX_OBSERVATION_AGE:
-        raise ValueError("EXR observation is future-dated or too old")
+    if observed > now_utc:
+        raise ValueError("EXR observation is future-dated")
+    if now_utc - observed > MAX_OBSERVATION_AGE:
+        raise DelayedObservation("EXR observation is too old")
     if observed.astimezone(OSLO).date() != now_utc.astimezone(OSLO).date():
-        raise ValueError("EXR does not have an observation for current Oslo date")
+        raise DelayedObservation("EXR does not have an observation for current Oslo date")
     return {
         "rate": rate,
         "observed_at": observed.isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -179,6 +185,7 @@ async def refresh_exchangerate_dev_brl_nok(
     if fetcher is None:
         from workers import fetch
         fetcher = fetch
+    market: dict[str, str] = {}
     try:
         headers = {"Accept": "application/json"}
         if api_key and api_key.strip():
@@ -186,9 +193,20 @@ async def refresh_exchangerate_dev_brl_nok(
         response = await fetcher(URL, headers=headers)
         if not bool(getattr(response, "ok", False)):
             raise RuntimeError(f"HTTP {getattr(response, 'status', 'unknown')}")
-        payload = await read_response_bytes(
-            response, max_bytes=MAX_RESPONSE_BYTES, label="EXR BRL/NOK"
+        payload = json.loads(
+            await read_response_bytes(response, max_bytes=MAX_RESPONSE_BYTES, label="EXR BRL/NOK")
         )
+        if not isinstance(payload, dict):
+            raise ValueError("EXR unexpected response or currency")
+        if payload.get("result") == "success" and payload.get("base") == "BRL":
+            session = payload.get("market_session")
+            if session in ("open", "weekend", "interbank_closed"):
+                market["market_session"] = session
+            if session in ("weekend", "interbank_closed"):
+                market["quote_state"] = "market_closed"
+            stale = payload.get("stale")
+            if session == "open" and isinstance(stale, dict) and stale.get("NOK") is True:
+                market["quote_state"] = "delayed"
         quote = parse_brl_nok(payload, now=moment)
 
         # Guard against a gross outlier before allowing it to influence NAV.
@@ -215,7 +233,10 @@ async def refresh_exchangerate_dev_brl_nok(
             (SOURCE_CODE,),
         )
         if previous and quote["observed_at"] <= str(previous["observed_at"]):
-            return {"status": "skipped", "reason": "observation_not_newer", "network_fetches_avoided": False}
+            return {
+                "status": "skipped", "reason": "observation_not_newer",
+                "network_fetches_avoided": False, **market,
+            }
 
         source_id = await repository.source_id(SOURCE_CODE)
         await repository.run(
@@ -234,12 +255,16 @@ async def refresh_exchangerate_dev_brl_nok(
             "age_minutes": quote["age_minutes"],
             "derived": quote["derived"],
             "network_fetches_avoided": False,
+            **market,
         }
     except Exception as exc:
         # Important: no API key or raw response in job metadata or logs.
+        delayed = isinstance(exc, DelayedObservation)
         return {
             "status": "skipped",
             "reason": "provider_unavailable_or_invalid",
-            "error_type": type(exc).__name__,
+            "error_type": "ValueError" if delayed else type(exc).__name__,
             "network_fetches_avoided": False,
+            **market,
+            "quote_state": "delayed" if delayed else market.get("quote_state", "error"),
         }

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import brazil_dashboard as brazil_base
 from brazil_focus_resilience import apply_cached_event_expectations
+from overview_market_expectations import apply_market_expectations
 from bemobi_agenda import agenda_events, merge_agenda_events
 
 OSLO_TZ = ZoneInfo("Europe/Oslo")
@@ -55,13 +56,20 @@ def _event(
         "id": event_id,
         "date": event_date,
         "company": company,
+        "country": "Norge" if company == "Otello" else "Brasil",
         "title": title,
         "category": category,
         "importance": importance,
         "date_label": date_label,
         "confirmed": confirmed,
-        "source": source,
-        "url": str(url) if url else None,
+        "source": source or company,
+        "url": str(url)
+        if url
+        else (
+            "https://www.otellocorp.com/ir/ir-home"
+            if company == "Otello"
+            else "https://ri.bemobi.com.br/"
+        ),
     }
 
 
@@ -76,10 +84,10 @@ async def _company_events(repository: Any, *, today: date) -> list[dict[str, Any
         FROM buyback_programs p
         LEFT JOIN source_documents sd ON sd.id=p.source_document_id
         LEFT JOIN sources s ON s.id=sd.source_id
-        WHERE p.end_date >= ? AND p.status='ACTIVE'
+        WHERE (p.end_date >= ? OR p.start_date >= ?) AND p.status='ACTIVE'
         ORDER BY p.start_date, p.id
         """,
-        (today_iso,),
+        (today_iso, today_iso),
     )
     for row in programs:
         start_date = row.get("start_date")
@@ -97,6 +105,8 @@ async def _company_events(repository: Any, *, today: date) -> list[dict[str, Any
                     url=row.get("url"),
                 )
             )
+        if not row.get("end_date") or str(row["end_date"]) < today_iso:
+            continue
         events.append(
             _event(
                 event_id=f"buyback-end-{row['id']}",
@@ -193,7 +203,7 @@ async def _company_events(repository: Any, *, today: date) -> list[dict[str, Any
         ),
         None,
     )
-    if active_program:
+    if active_program and active_program.get("end_date"):
         days_until_monday = (7 - today.weekday()) % 7 or 7
         expected_date = today + timedelta(days=days_until_monday)
         if expected_date <= date.fromisoformat(str(active_program["end_date"])):
@@ -226,14 +236,130 @@ async def _company_events(repository: Any, *, today: date) -> list[dict[str, Any
             comparable_periods.add(f"20{match[2]}Q{match[1]}")
         payload = _decode_payload(next_quarter.get("payload_json"))
         for event in events:
-            if (event.get("company") == "Bemobi" and event.get("category") == "RESULTS"
-                    and event.get("period") in comparable_periods):
+            if (
+                event.get("company") == "Bemobi"
+                and event.get("category") == "RESULTS"
+                and event.get("period") in comparable_periods
+            ):
                 event["quarter_preview"] = {
                     "period": period,
                     "status": payload.get("status"),
                     "estimates": payload.get("estimates") or [],
                 }
-    return events[:40]
+    return events
+
+
+def _combine_calendars(state, today, companies, brazil):
+    """Replace a publication series, including old dates moved earlier or later."""
+    day = today.isoformat()
+    end = (today + timedelta(days=190)).isoformat()
+    official = []
+    for snapshot in state.values():
+        if not isinstance(snapshot, dict) or str(snapshot.get("observed")) > day:
+            continue
+        rows = snapshot.get("rows")
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(k), str)
+                for k in (
+                    "date",
+                    "scope",
+                    "name",
+                    "kind",
+                    "source",
+                    "source_url",
+                    "importance",
+                )
+            ):
+                continue
+            if row["scope"] == "Otello":
+                if row["date"] >= day:
+                    companies.append(
+                        _event(
+                            event_id=f"otec-{row['date']}-{row['name']}",
+                            event_date=row["date"],
+                            company="Otello",
+                            title=row["name"],
+                            category=row["kind"],
+                            importance="HIGH",
+                            date_label="Finanskalender",
+                            source=row["source"],
+                            url=row["source_url"],
+                        )
+                    )
+            elif row["date"] <= end:
+                official.append(row)
+
+    def series(row):
+        return row["kind"], "15" in row["name"] if row["kind"] == "inflation" else False
+
+    # Retain exact reference labels for the existing D1 consensus lookup.
+    fallback = []
+    covered_until = {}
+    seeded = {(x["date"], series(x)): x for x in brazil}
+    for row in official:
+        if row["scope"] != "Brasil":
+            continue
+        key = series(row)
+        covered_until[key] = max(covered_until.get(key, ""), row["date"])
+        previous = seeded.get((row["date"], key))
+        if previous:
+            row["reference"] = previous.get("reference")
+    for row in brazil:
+        key = series(row)
+        if key in covered_until and (
+            row["date"] <= covered_until[key]
+            or row["date"][:7] == covered_until[key][:7]
+        ):
+            continue
+        fallback.append(
+            dict(row, scope="Brasil", date_status=row.get("date_status", "confirmed"))
+        )
+    return fallback + [row for row in official if row["date"] >= day]
+
+
+def _upcoming(rows, now):
+    unique = {}
+    for row in rows:
+        if row.get("company") == "Bemobi":
+            row["country"] = "Brasil"
+        matched_time = (row.get("expectation") or {}).get("release_at_utc")
+        start = row.get("starts_at_utc") or matched_time
+        if matched_time and row.get("time_status") == "ESTIMATED":
+            start = matched_time
+            row["time_status"] = "CONFIRMED"
+        if start:
+            try:
+                instant = datetime.fromisoformat(start)
+                if instant.tzinfo:
+                    if instant <= now and row.get("time_status") != "ESTIMATED":
+                        continue
+                    row["date"] = instant.astimezone(OSLO_TZ).date().isoformat()
+                    row["starts_at_utc"] = instant.astimezone(UTC).isoformat()
+                    if row.get("time_status") == "NOT_PUBLISHED":
+                        row["time_status"] = "CONFIRMED"
+            except (TypeError, ValueError):
+                row["starts_at_utc"] = None
+        key = (
+            row["date"],
+            row.get("company") or row.get("scope"),
+            row.get("title") or row.get("name"),
+        )
+        if key not in unique or row.get(
+            "confirmed", row.get("date_status") == "confirmed"
+        ):
+            unique[key] = row
+    return sorted(
+        unique.values(),
+        key=lambda x: (
+            x["date"],
+            x.get("starts_at_utc") or "",
+            x["importance"] not in ("HIGH", "Høy"),
+            x.get("title") or x.get("name"),
+        ),
+    )
 
 
 async def overview_events(
@@ -241,19 +367,25 @@ async def overview_events(
     *,
     as_of_date: str | None = None,
 ) -> dict[str, Any]:
-    """Return first-screen events without live calls to external macro providers.
-
-    Company dates are read directly from D1. The Brazil calendar comes from the
-    maintained official-date seed/rolling preview, while release time and true
-    event consensus are restored only from the last-good D1 cache populated by
-    the normal Brazil refresh path. Keep this request path read-only and free of
-    external network dependencies so it remains suitable for first-screen bootstrap.
-    """
+    """Read only D1 and the existing Brazil fallback, never external providers."""
     today = date.fromisoformat(as_of_date) if as_of_date else _current_oslo_date()
     today_iso = today.isoformat()
 
     company_events = await _company_events(repository, today=today)
     macro_calendar = brazil_base.calendar_events(as_of_date=today_iso, focus={})
+    try:
+        cache = await repository.first(
+            "SELECT value FROM runtime_state WHERE key=?", ("overview_calendar_v1",)
+        )
+    except Exception:  # The independent calendar must not break the existing overview.
+        cache = None
+    state = _decode_payload((cache or {}).get("value"))
+    macro_calendar = _combine_calendars(
+        state,
+        today,
+        company_events,
+        macro_calendar,
+    )
     try:
         macro_calendar, restored = await apply_cached_event_expectations(
             repository,
@@ -263,11 +395,18 @@ async def overview_events(
     except Exception:  # noqa: BLE001 - dates remain usable if cache read fails
         restored = 0
 
+    apply_market_expectations(macro_calendar, state, today)
+
+    now = (
+        datetime.fromisoformat(today_iso).replace(tzinfo=OSLO_TZ)
+        if as_of_date
+        else datetime.now(UTC)
+    )
     return {
         "ready": True,
         "as_of_date": today_iso,
-        "events": company_events,
-        "calendar": macro_calendar[:40],
+        "events": _upcoming(company_events, now),
+        "calendar": _upcoming(macro_calendar, now),
         "meta": {
             "source": "D1_LAST_GOOD",
             "cached_macro_expectations_restored": restored,
