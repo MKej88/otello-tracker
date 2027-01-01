@@ -1,3 +1,4 @@
+import { CashHistory, Matrix, Simulator, Waterfall } from "./CashAnalysis";
 import MobileDetails from "./MobileDetails";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPreloadedJson } from "./navigationDataPreload";
@@ -443,14 +444,7 @@ export default function CashPage() {
   return (
     <div className="investorPage cashPage">
       <section className="card cardPrimary cashHero">
-        <div>
-          <span className="label">CASH & KAPITALALLOKERING</span>
-          <h2>Hvor mye cash finnes – og hva kan den gjøre for NAV?</h2>
-          <p>
-            Direkte Otello-cash skilles fra Otellos økonomiske andel av Bemobis cash.
-            Siden viser også forventede utdelinger og effekten av tilbakekjøp under dagens NAV.
-          </p>
-        </div>
+        <h2>Hvor mye kan Otello disponere?</h2>
         <div className="cashHeroMeta">
           <span className="pill">OTEC + BMOB3</span>
           <span className="numeric">OTEC-estimat {formatDate(cashAsOfDate)}</span>
@@ -478,7 +472,7 @@ export default function CashPage() {
       )}
 
       <section className="cashKpiGrid">
-        <article className="card cardPrimary cashKpi">
+        <article className="card cardPrimary cashKpi cashKpiEmphasis">
           <span className="label">OTEC direkte cash</span>
           <strong className="numeric">{moneyM(metrics.directCashM)}</strong>
           <small className="numeric">{formatNumber(metrics.directPerShare, 2)} kr per OTEC-aksje</small>
@@ -490,7 +484,7 @@ export default function CashPage() {
             R$ {formatNumber(metrics.bemobiLookthroughMbrl, 1)}m · {formatNumber(metrics.ownershipPct, 2)} % eierandel
           </small>
         </article>
-        <article className="card cardPrimary cashKpi cashKpiEmphasis">
+        <article className="card cardPrimary cashKpi">
           <span className="label">Samlet look-through cash</span>
           <strong className="numeric">{moneyM(metrics.combinedM)}</strong>
           <small className="numeric">{formatNumber(metrics.combinedPerShare, 2)} kr per OTEC-aksje</small>
@@ -503,6 +497,50 @@ export default function CashPage() {
       </section>
 
       <section className="cashMainGrid">
+        <article className="card cardStandard cashModelCard">
+          <div className="cardHeader">
+            <div>
+              <span className="label">OTELLO CASH-MODELL</span>
+              <h2>Estimert cash i dag</h2>
+            </div>
+            <span className="pill">{statusLabel(summary.cash_quality)}</span>
+          </div>
+          <div className="cashModelValue">
+            <strong className="numeric">{moneyM(metrics.directCashM)}</strong>
+            <span className="numeric">per {formatDate(cashAsOfDate)}</span>
+          </div>
+          <strong className="estimatedCashPerShare numeric">
+            {metrics.directPerShare == null || !Number.isFinite(metrics.directPerShare)
+              ? "–"
+              : `${formatNumber(metrics.directPerShare, 2)} kr / OTEC-aksje`}
+          </strong>
+          <Waterfall start={cashBridge?.reported_cash_mnok} end={metrics.directCashM} movements={cashBridge?.movements} />
+          <div className="cashBridgeRows">
+            <div>
+              <span>Rapportert kontantbeholdning</span>
+              <strong className="numeric">{moneyM(cashBridge?.reported_cash_mnok)}</strong>
+            </div>
+            {(cashBridge?.movements ?? []).map((movement) => (
+              <div key={movement.key}>
+                <span>{movement.label}</span>
+                <strong className={`numeric ${movementTone(movement.amount_mnok)}`}>
+                  {signedMoneyM(movement.amount_mnok)}
+                </strong>
+              </div>
+            ))}
+            <div className="cashBridgeChange">
+              <span>Endring siden siste rapport</span>
+              <strong className={`numeric ${movementTone(cashBridge?.change_since_report_mnok)}`}>
+                {signedMoneyM(cashBridge?.change_since_report_mnok)}
+              </strong>
+            </div>
+          </div>
+          <small className="estimatedCashFootnote numeric">
+            Siste rapporterte kontantbeholdning: {formatDate(cashBridge?.report_date)}
+          </small>
+        </article>
+        <Simulator cash={metrics.directCashM} shares={metrics.shares} nav={summary.nav_per_share} price={summary.otec_price} />
+      </section>
         <article className="card cardStandard cashCompositionCard">
           <div className="cardHeader">
             <div>
@@ -535,48 +573,8 @@ export default function CashPage() {
           </p>
         </article>
 
-        <article className="card cardStandard cashModelCard">
-          <div className="cardHeader">
-            <div>
-              <span className="label">OTELLO CASH-MODELL</span>
-              <h2>Estimert cash i dag</h2>
-            </div>
-            <span className="pill">{statusLabel(summary.cash_quality)}</span>
-          </div>
-          <div className="cashModelValue">
-            <strong className="numeric">{moneyM(metrics.directCashM)}</strong>
-            <span className="numeric">per {formatDate(cashAsOfDate)}</span>
-          </div>
-          <strong className="estimatedCashPerShare numeric">
-            {metrics.directPerShare == null || !Number.isFinite(metrics.directPerShare)
-              ? "–"
-              : `${formatNumber(metrics.directPerShare, 2)} kr / OTEC-aksje`}
-          </strong>
-          <div className="cashBridgeRows">
-            <div>
-              <span>Rapportert kontantbeholdning</span>
-              <strong className="numeric">{moneyM(cashBridge?.reported_cash_mnok)}</strong>
-            </div>
-            {(cashBridge?.movements ?? []).map((movement) => (
-              <div key={movement.key}>
-                <span>{movement.label}</span>
-                <strong className={`numeric ${movementTone(movement.amount_mnok)}`}>
-                  {signedMoneyM(movement.amount_mnok)}
-                </strong>
-              </div>
-            ))}
-            <div className="cashBridgeChange">
-              <span>Endring siden siste rapport</span>
-              <strong className={`numeric ${movementTone(cashBridge?.change_since_report_mnok)}`}>
-                {signedMoneyM(cashBridge?.change_since_report_mnok)}
-              </strong>
-            </div>
-          </div>
-          <small className="estimatedCashFootnote numeric">
-            Siste rapporterte kontantbeholdning: {formatDate(cashBridge?.report_date)}
-          </small>
-        </article>
-      </section>
+      <CashHistory date={cashAsOfDate} report={cashBridge?.report_date}
+        estimate={metrics.directCashM} perStock={metrics.directPerShare} />
 
       <section className="cashMainGrid">
         <article className="card cardStandard cashEngineCard">
@@ -689,6 +687,9 @@ export default function CashPage() {
           </p>
         </article>
       </section>
+
+      <Matrix result={distribution?.reported_net_income_ttm_mbrl} share={distribution?.otello_distribution_share_pct}
+        tax={distribution?.ordinary_dividend_withholding_rate_pct ?? 10} fx={distributionBrlNok} shares={metrics.shares} />
 
       <MobileDetails title="Utdelinger og renteinntekter fra Bemobi">
         <section className="cashMainGrid">
