@@ -363,3 +363,18 @@ async def history_events(repository) -> dict:
     today = datetime.now(ZoneInfo("Europe/Oslo")).date().isoformat()
     return build_history_events(programs, reports, as_of_date=today,
                                 announcements=announcements, purchases=purchases)
+
+
+
+CASH_HISTORY_QUERY = """
+SELECT c.as_of_date, c.amount_nok,
+       (SELECT s.outstanding_shares FROM otello_share_counts s
+        WHERE s.effective_from <= c.as_of_date
+          AND (s.effective_to IS NULL OR s.effective_to >= c.as_of_date)
+        ORDER BY s.effective_from DESC, s.id DESC LIMIT 1) AS shares
+FROM cash_anchors c
+WHERE c.anchor_type = 'REPORTED'
+  AND c.id = (SELECT MAX(a.id) FROM cash_anchors a
+              WHERE a.anchor_type = 'REPORTED' AND a.as_of_date = c.as_of_date)
+ORDER BY c.as_of_date
+"""

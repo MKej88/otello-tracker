@@ -646,3 +646,41 @@
     margin-inline: 0;
   }
 }
+
+.cashPage > *, .cashAnalysis { min-width: 0; }
+.cashPage .cashAnalysis { padding: var(--ot-card-standard-padding); }
+.cashAnalysis .cardHeader, .cashToggle { display: flex; flex-wrap: wrap; gap: 8px; }
+.cashAnalysis button, .cashAnalysis summary { color: inherit; cursor: pointer; }
+.cashAnalysis button {
+  padding: 8px 10px;
+  background: var(--ot-surface-inset);
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 7px;
+}
+.cashAnalysis button[aria-pressed=true], .cashCurrent { outline: 2px solid var(--ot-accent); }
+.cashControl { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 20px 0; }
+.cashControl input { grid-column: 1/-1; width: 100%; accent-color: var(--ot-accent); }
+.cashReset { margin-top: 14px; }
+.cashAnalysis table {
+  width: 100%;
+  margin: 16px 0;
+  font-size: clamp(.78rem, 2vw, .95rem);
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+}
+.cashAnalysis :is(th,td) { text-align: right; padding: 10px 4px; border-bottom: 1px solid var(--ot-border-inset); }
+.cashAnalysis tr > :first-child { text-align: left; }
+.cashPlot { overflow-x: auto; }
+.cashPlot svg { width: 100%; min-width: 540px; display: block; }
+.cashPlot text { fill: currentColor; font-size: 12px; }
+.cashFalls {
+  display: flex;
+  gap: 6px;
+  padding: 28px 0 68px;
+  overflow-x: auto;
+  font-size: .8rem;
+}
+.cashFalls > div { position: relative; flex: 1 0 70px; height: 130px; text-align: center; }
+.cashFalls b { position: absolute; inset-inline: 0; min-height: 1px; border-radius: 3px; }
+.cashFalls span, .cashFalls small { position: absolute; inset-inline: 0; bottom: calc(100% + 4px); }
+.cashFalls small { top: calc(100% + 6px); bottom: auto; overflow-wrap: anywhere; }

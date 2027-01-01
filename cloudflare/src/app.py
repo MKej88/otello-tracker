@@ -54,6 +54,7 @@ CACHE_POLICIES = {
     "/api/brazil/dashboard": ("public, max-age=300", "public, max-age=1800, stale-while-revalidate=3600"),
     "/api/news-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/dashboard/history-events": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
+    "/api/dashboard/cash-history": ("public, max-age=60", "public, max-age=300, stale-while-revalidate=600"),
     "/api/market/quotes": ("public, max-age=30", "public, max-age=300, stale-while-revalidate=1800"),
     "/api/market/status": ("public, max-age=15", "public, max-age=15"),
     "/api/market/bemobi-after-oslo": ("public, max-age=15", "public, max-age=15"),
@@ -575,6 +576,13 @@ async def get_brazil_market(request: Request) -> dict:
     except Exception:
         # Optional market data must not affect the macro dashboard.
         return {"ready": False, "reason": "market_data_unavailable"}
+
+
+@app.get("/api/dashboard/cash-history")
+async def get_cash_history(request: Request) -> dict:
+    from history_events import CASH_HISTORY_QUERY
+
+    return {"points": await _repository(request).all(CASH_HISTORY_QUERY)}
 
 
 @app.get("/api/dashboard/history-events")

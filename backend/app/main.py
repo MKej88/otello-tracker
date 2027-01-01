@@ -307,6 +307,15 @@ def bemobi_news_status() -> dict:
     return bemobi_cvm_news_status(settings.database_path)
 
 
+@app.get("/api/dashboard/cash-history")
+async def get_cash_history() -> dict:
+    from app.db.connection import get_connection
+    from app.history_events import CASH_HISTORY_QUERY
+
+    with get_connection(settings.database_path) as connection:
+        return {"points": [dict(row) for row in connection.execute(CASH_HISTORY_QUERY)]}
+
+
 @app.get("/api/dashboard/history-events")
 async def get_history_events() -> dict:
     from app.db.connection import get_connection
