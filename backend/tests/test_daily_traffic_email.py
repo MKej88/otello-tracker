@@ -180,6 +180,7 @@ def test_partial_analytics_is_not_reported_as_zero_traffic():
         ("transport", "request_error", None, "utilgjengelige"),
         ("unauthorized", "http_error", 401, "utilgjengelige"),
         ("forbidden", "http_error", 403, "utilgjengelige"),
+        ("redirect", "http_error", 302, "utilgjengelige"),
         ("upstream_error", "http_error", 502, "utilgjengelige"),
         ("graphql_error", "graphql_error", None, "utilgjengelige"),
         ("no_account", "missing_data", None, "utilgjengelige"),
@@ -225,7 +226,10 @@ def test_scheduled_traffic_saves_safe_diagnostics(
         return_value=sensitive if case == "invalid_json" else json.dumps(payload)
     )
 
-    async def cloudflare_fetch(*args, **kwargs):
+    async def cloudflare_fetch(url, *, method, redirect, **kwargs):
+        # Workerd rejects the error mode on our compatibility date before sending.
+        if redirect != "manual":
+            raise TypeError("Unsupported redirect mode")
         if case == "timeout":
             await asyncio.sleep(60)
         if case == "transport":
@@ -284,6 +288,7 @@ def test_scheduled_traffic_saves_safe_diagnostics(
     status = "sent_data_unavailable" if report_line == "utilgjengelige" else "sent"
     asyncio.run(run())
     fetch.assert_awaited_once()
+    assert fetch.await_args.kwargs["redirect"] == "manual"
     send.assert_awaited_once()
     message = send.await_args.args[0]
     assert report_line in message["text"]
