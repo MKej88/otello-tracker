@@ -131,10 +131,11 @@ async def fetch_analytics(account: str, site: str, token: str, day: date) -> dic
     from workers import fetch
 
     async def request() -> dict:
+        # Block redirect following on the configured Workers compatibility date.
         response = await fetch(
             GRAPHQL,
             method="POST",
-            redirect="error",
+            redirect="manual",
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
